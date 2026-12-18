@@ -17,7 +17,7 @@ Die visuelle Gestaltung ist an den [Kyffhäuserbund](https://www.kyffhaeuserbund
 ## Fachlicher Ablauf
 
 - Veranstalter konfigurieren Ort, Stände, parallele Kapazität, Disziplinen, Gebühren und Startdauer pro Wettkampf. Mitgliedermeldeschluss, Vereinsprüffrist, offizielle Abgabe und Ergebnisabgabe bleiben getrennt.
-- Mitglieder wählen Disziplin, Startzeit und Mannschaftswunsch. Eingereichte Meldungen reservieren Plätze vorläufig; Vereinsbestätigung macht sie verbindlich. Offene Reservierungen laufen spätestens zum Ende der Vereinsprüffrist ab.
+- Mitglieder wählen Disziplin, Startzeit und die konkrete Standnummer über Kacheln für freie und belegte Stände. Bei Luftgewehr um 09:00 Uhr können beispielsweise die Stände 1 bis 10 angezeigt werden. Eingereichte Meldungen reservieren die gewählten Stände vorläufig; Vereinsbestätigung macht sie verbindlich. Offene Reservierungen laufen spätestens zum Ende der Vereinsprüffrist ab.
 - Der Vereinsschießwart prüft Meldungen und bildet Mannschaften. Der Landesschießwart gibt den Gesamtstartplan frei. Dann stehen Startkarten bereit und die persönliche PDF-Rechnung wird je Mitglied erzeugt. Eine reine Zeitverschiebung ändert den Rechnungsbetrag nicht.
 - Startkarten enthalten Name, Kameradschaft, Start- und Kontrollzeit, Disziplin, Stand und ein Freifeld für Scheibennummern. Einzel- und Sammeldruck sind vorgesehen.
 - Die persönliche Rechnung wird per Überweisung bezahlt, Zahlungseingänge werden zunächst manuell abgeglichen. Die lokale Rechnung ist getrennt von der offiziellen Bundesrechnung an den Landesschießwart.
@@ -26,9 +26,9 @@ Die visuelle Gestaltung ist an den [Kyffhäuserbund](https://www.kyffhaeuserbund
 
 ## Ausbaureihenfolge
 
-1. **Startstand:** React und Docker, klickbarer Ablauf vom Meldeentwurf bis zur Startplanfreigabe, druckbare Demo-Startkarten und Abrechnungsvorschau.
+1. **Startstand:** React und Docker, Standkacheln, Testlogin mit CSV-Mitgliederimport, Konfiguration von Wettkampf und Rechnungsdaten, Freigabe und druckbare Musterrechnung. Die Vorschau unterstützt einen konfigurierbaren Wettkampftag.
 2. **Gemeinsame Daten:** API, Datenbank und echte Rollen. Wettkämpfe konfigurieren; Reservierungen samt Fristen und Kapazitätsprüfung auf dem Server durchsetzen.
-3. **Druck und Übergabe:** Persönliche Rechnung automatisch erzeugen, Einzel- und Sammeldruck fertigstellen, Excel-Ausgabe an der Gütersloher Vorlage prüfen und die Übergabe an das Klub-Programm fachlich klären.
+3. **Druck und Übergabe:** Verbindlichen Rechnungsnummernkreis, steuerliche Behandlung und Versand mit dem Aussteller klären. Persönliche Rechnung serverseitig erzeugen, Einzel- und Sammeldruck fertigstellen, Excel-Ausgabe an der Gütersloher Vorlage prüfen und die Übergabe an das Klub-Programm fachlich klären.
 4. **Auswertung:** Ergebnisse erfassen, Ranglisten und Mannschaftswertungen berechnen sowie Prüfung und Veröffentlichung umsetzen.
 
 Vor dem Einsatz mit Echtdaten sind die Stammdatenquelle, die Qualifikationsprüfung und die Sichtbarkeit der Live-Rangliste zu klären. Der Zugang per Mitgliedsnummer und Geburtsdatum ist gewünscht; ein zusätzlicher Einmalcode ist zur Abstimmung vorgesehen. Die widersprüchliche Altersuntergrenze der Freien Pistole Klasse I in der BM-Ausschreibung 2026 bleibt bis zur fachlichen Klärung von der automatischen Zulassungsprüfung ausgenommen.

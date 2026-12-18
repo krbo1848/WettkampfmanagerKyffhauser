@@ -26,11 +26,13 @@ Vite zeigt die Adresse der lokalen Vorschau an. Der Produktionsbuild landet in `
 
 ## Demo durchspielen
 
-1. Luftgewehr um 09:00 hinzufügen. Luftpistole um 09:30 überschneidet sich damit; um 10:30 ist die Meldung möglich.
-2. Mannschaftswunsch setzen, Meldung einreichen und in der Vereinsprüfung bei Bedarf `M1` oder `M2` zuordnen.
-3. Meldung bestätigen und anschließend als Landesschießwart den Startplan freigeben.
-4. Die Startkarten oder die persönliche Demo-Abrechnung öffnen und über den Browser drucken oder als PDF speichern.
+1. Mit Testmitglied `1001` und `01.01.1980` anmelden. Bei Luftgewehr um 09:00 Uhr erscheinen zehn Standkacheln; Stand 2, 5 und 8 sind belegt. Einen freien Stand hinzufügen. Luftpistole um 09:30 überschneidet sich damit; um 10:30 ist die Meldung möglich.
+2. Mannschaftswunsch setzen und Meldung einreichen. Als Testmitglied `1002` (gleiches Geburtsdatum, anderer Verein) ist die reservierte Standnummer belegt.
+3. Meldungen in der Vereinsprüfung aufrufen, bei Bedarf `M1` oder `M2` zuordnen und bestätigen. Anschließend den Startplan freigeben.
+4. Im eigenen Startplan Startkarten mit Verein und Standnummer oder die Musterrechnung mit Anschriften, Rechnungsdaten, Positionen und Zahlungsangaben öffnen und als PDF speichern.
 
-Die Demo speichert ihren Zustand im aktuellen Browser. Rollen sind simuliert, die Abrechnung ist eine Vorschau und die Anzahl freier Plätze basiert auf festgelegten Beispieldaten. Der gemeinsame Mehrbenutzerbetrieb ist der nächste Ausbauschritt.
+Unter **Konfiguration** lassen sich Wettkampf, Disziplinen, Durchgänge, Anzahl der Stände sowie Aussteller- und Überweisungsdaten hinterlegen. Mitglieder werden über eine UTF‑8-CSV mit der dort verfügbaren Vorlage ergänzt. Der Import ist für Testdaten gedacht; ungültige Zeilen und doppelte Mitgliedsnummern führen dazu, dass die Datei nicht übernommen wird.
+
+Die Demo speichert ihren Zustand im aktuellen Browser. Der Login mit Mitgliedsnummer und Geburtsdatum simuliert das spätere Portal, bietet aber keinen Zugriffsschutz für Echtdaten. Belegte Beispieldurchgänge und eingereichte Meldungen teilen sich die Standkapazität im gleichen Browser. Wettkampf- und Rechnungsdaten sind bei vorhandenen Starts gesperrt. Der gemeinsame Mehrbenutzerbetrieb mit Datenbank, serverseitiger Anmeldung, Rollen und Buchungssperren ist der nächste Ausbauschritt.
 
 Fachliche Entscheidungen, Vorbilder und der weitere Ausbau stehen in [docs/PROJEKT.md](docs/PROJEKT.md).

@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowDown, ArrowRight, CalendarDays, Check, ChevronRight, ClipboardList, Clock3,
-  FileText, Flag, LayoutDashboard, ListChecks, MapPin, Printer, Trophy, UsersRound,
+  Flag, LayoutDashboard, ListChecks, MapPin, Printer, Settings, Trophy, UsersRound,
 } from 'lucide-react';
 import {
-  available, bookingError, demoMember, disciplines, formatFee, formatTime, initialDemo,
-  loadDemo, resolveEntry, saveDemo, slots, statusLabels, totalFee,
+  bookingError, emptyRegistration, formatDate, formatFee, formatTime, initialDemo,
+  loadDemo, occupiedLanes, releasePlan, resolveEntry, saveDemo, statusLabels, submissionError, totalFee,
 } from './demo';
+import Configuration from './Configuration';
+import Invoice from './Invoice';
 import './styles.css';
 
 const navigation = [
@@ -15,6 +17,7 @@ const navigation = [
   { id: 'registration', label: 'Meldung', icon: ClipboardList },
   { id: 'review', label: 'Prüfung & Freigabe', icon: ListChecks },
   { id: 'schedule', label: 'Startplan', icon: CalendarDays },
+  { id: 'configuration', label: 'Konfiguration', icon: Settings },
 ];
 
 const progress = [
@@ -31,35 +34,36 @@ function Tower({ className }) {
   );
 }
 
-function Overview({ demo, navigate }) {
+function Overview({ demo, registration, navigate }) {
+  const { event, disciplines, slots } = demo.config;
   const action = {
     draft: ['registration', 'Starts melden'],
     submitted: ['review', 'Zur Vereinsprüfung'],
     confirmed: ['review', 'Zur Freigabe'],
     released: ['schedule', 'Zum Startplan'],
-  }[demo.status];
+  }[registration.status];
   return (
     <>
       <section className="hero">
         <div className="hero-content">
           <div className="eyebrow hero-label"><Flag size={14} /> WETTKAMPFORGANISATION</div>
-          <h1>Bundesmeisterschaft<br />Gütersloh 2026</h1>
+          <h1>{event.title}</h1>
           <p>Von der ersten Meldung bis zum freigegebenen Startplan – alles an einem Ort.</p>
-          <div className="hero-meta"><span><MapPin size={17} /> Gütersloh</span><span><CalendarDays size={17} /> Beispielwettkampf</span></div>
+          <div className="hero-meta"><span><MapPin size={17} /> {event.place}</span><span><CalendarDays size={17} /> {formatDate(event.date)}</span></div>
           <button className="button hero-button" onClick={() => navigate(action[0])}>{action[1]} <ArrowRight size={17} /></button>
         </div>
         <div className="hero-art" aria-hidden="true"><div className="art-ring"><Tower /></div></div>
       </section>
       <div className="metrics">
         <Metric icon={Trophy} label="Disziplinen" value={disciplines.length} />
-        <Metric icon={Clock3} label="Buchbare Durchgänge" value={slots.filter((slot) => available(slot, demo.entries) > 0).length} />
-        <Metric icon={ClipboardList} label={demo.status === 'draft' ? 'Starts im Entwurf' : 'Gemeldete Starts'} value={demo.entries.length} />
+        <Metric icon={Clock3} label="Durchgänge mit freiem Stand" value={slots.filter((slot) => occupiedLanes(slot, demo).size < resolveEntry({ slotId: slot.id }, demo.config).discipline.capacity).length} />
+        <Metric icon={ClipboardList} label={registration.status === 'draft' ? 'Starts im Entwurf' : 'Gemeldete Starts'} value={registration.entries.length} />
       </div>
       <section className="panel">
-        <div className="section-heading"><div><div className="eyebrow">ABLAUF</div><h2>Dein Weg zum Start</h2></div><Status demo={demo} /></div>
+        <div className="section-heading"><div><div className="eyebrow">ABLAUF</div><h2>Dein Weg zum Start</h2></div><Status registration={registration} /></div>
         <ol className="steps">
           {progress.map((step, index) => {
-            const done = step.completed.includes(demo.status);
+            const done = step.completed.includes(registration.status);
             return <li key={step.title}><span className={done ? 'step-number done' : 'step-number'}>{done ? <Check size={18} /> : index + 1}</span><div><strong>{step.title}</strong><small>{step.role}</small></div></li>;
           })}
         </ol>
@@ -72,25 +76,25 @@ function Metric({ icon: Icon, label, value }) {
   return <div className="metric"><span className="metric-icon"><Icon size={20} /></span><div><strong>{value}</strong><small>{label}</small></div></div>;
 }
 
-function Status({ demo }) {
-  return <span className="status">{statusLabels[demo.status]}</span>;
+function Status({ registration }) {
+  return <span className="status">{statusLabels[registration.status]}</span>;
 }
 
 function PageHeading({ section, title, description, children }) {
   return <div className="page-heading"><div><div className="eyebrow">{section}</div><h1>{title}</h1><p>{description}</p></div>{children}</div>;
 }
 
-function EntryTable({ entries, draft, remove, updateTeam }) {
+function EntryTable({ entries, config, draft, remove, updateTeam }) {
   return (
     <div className="table-scroll">
       <table>
         <thead><tr><th>Disziplin</th><th>Uhrzeit</th><th>Stand</th><th>Mannschaft</th><th>Startgeld</th>{draft && <th>Aktion</th>}</tr></thead>
         <tbody>
-          {entries.map(resolveEntry).map(({ slot, discipline, teamRequested, team }) => (
+          {entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, lane, teamRequested, team }) => (
             <tr key={slot.id}>
               <td><strong>{discipline.name}</strong><small>{discipline.category}</small></td>
               <td>{formatTime(slot.minutes)} Uhr</td>
-              <td>{discipline.range}</td>
+              <td><strong>Stand {lane}</strong><small>{discipline.range}</small></td>
               <td>
                 {updateTeam ? (
                   <select aria-label={`Mannschaft für ${discipline.name}`} value={team ?? ''} onChange={(event) => updateTeam(slot.id, event.target.value)}>
@@ -109,23 +113,29 @@ function EntryTable({ entries, draft, remove, updateTeam }) {
   );
 }
 
-function Registration({ demo, change, navigate }) {
+function Registration({ demo, member, registration, change, navigate }) {
+  const { config } = demo;
+  const { disciplines, slots } = config;
   const [disciplineId, setDisciplineId] = useState(disciplines[0].id);
   const [slotId, setSlotId] = useState('');
+  const [lane, setLane] = useState(null);
   const [teamRequested, setTeamRequested] = useState(false);
   const [notice, setNotice] = useState('');
-  const draft = demo.status === 'draft';
+  const draft = registration.status === 'draft';
+  const closed = Object.values(demo.registrations).some(({ status }) => status === 'released');
   const discipline = disciplines.find(({ id }) => id === disciplineId);
+  const slot = slots.find(({ id }) => id === slotId);
+  const occupied = slot ? occupiedLanes(slot, demo, member.number) : new Set();
 
   function add(event) {
     event.preventDefault();
-    const error = bookingError(slots.find(({ id }) => id === slotId), demo.entries);
+    const error = bookingError(slot, lane, registration.entries, demo, member.number);
     if (error) {
       setNotice(error);
       return;
     }
-    if (change({ ...demo, entries: [...demo.entries, { slotId, teamRequested }] })) {
-      setSlotId('');
+    if (change({ ...registration, entries: [...registration.entries, { slotId, lane, teamRequested }] })) {
+      setLane(null);
       setTeamRequested(false);
       setNotice('Start zum Entwurf hinzugefügt.');
     }
@@ -133,44 +143,67 @@ function Registration({ demo, change, navigate }) {
 
   return (
     <>
-      <PageHeading section="MITGLIED" title="Meine Meldung" description={`${demoMember.name} · ${demoMember.club}`}><Status demo={demo} /></PageHeading>
-      {draft && (
+      <PageHeading section="MITGLIED" title="Meine Meldung" description={`${member.name} · ${member.club}`}><Status registration={registration} /></PageHeading>
+      {draft && closed && <p className="notice spaced">Der Startplan ist freigegeben. Neue Meldungen sind geschlossen.</p>}
+      {draft && !closed && (
         <section className="panel spaced">
           <h2>Start hinzufügen</h2>
           <form onSubmit={add}>
             <div className="fields">
-              <label>Disziplin<select value={disciplineId} onChange={(event) => { setDisciplineId(event.target.value); setSlotId(''); setNotice(''); }}>
+              <label>Disziplin<select value={disciplineId} onChange={(event) => { setDisciplineId(event.target.value); setSlotId(''); setLane(null); setNotice(''); }}>
                 {disciplines.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select></label>
-              <label>Startzeit<select required value={slotId} onChange={(event) => { setSlotId(event.target.value); setNotice(''); }}>
+              <label>Startzeit<select required value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
                 <option value="">Zeit auswählen</option>
-                {slots.filter((slot) => slot.disciplineId === disciplineId).map((slot) => {
-                  const free = available(slot, demo.entries);
-                  return <option key={slot.id} value={slot.id} disabled={free === 0}>{formatTime(slot.minutes)} Uhr · {free > 0 ? `${free} frei` : 'ausgebucht'}</option>;
+                {slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes).map((time) => {
+                  const free = discipline.capacity - occupiedLanes(time, demo, member.number).size;
+                  return <option key={time.id} value={time.id}>{formatTime(time.minutes)} Uhr · {free > 0 ? `${free} frei` : 'ausgebucht'}</option>;
                 })}
               </select></label>
             </div>
             <p className="form-detail">{discipline.range} · {discipline.duration} Minuten · {formatFee(discipline.fee)} Startgeld</p>
+            {slot && <fieldset className="lane-picker">
+              <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
+              <div className="lane-grid">
+                {Array.from({ length: discipline.capacity }, (_, index) => {
+                  const number = index + 1;
+                  const blocked = occupied.has(number);
+                  return <button key={number} type="button" className="lane-tile" disabled={blocked} aria-pressed={lane === number} onClick={() => { setLane(number); setNotice(''); }}>
+                    <strong>Stand {number}</strong><small>{blocked ? 'Belegt' : lane === number ? 'Ausgewählt' : 'Frei'}</small>
+                  </button>;
+                })}
+              </div>
+            </fieldset>}
             <label className="checkbox"><input type="checkbox" checked={teamRequested} onChange={(event) => setTeamRequested(event.target.checked)} /> Ich möchte in einer Mannschaft starten.</label>
-            <button className="button" type="submit">Start hinzufügen <ArrowDown size={16} /></button>
-            {notice && <p className="notice" role="status">{notice}</p>}
+            <button className="button" type="submit" disabled={!lane}>Start hinzufügen <ArrowDown size={16} /></button>
           </form>
         </section>
       )}
       <section className="panel">
-        <div className="section-heading"><h2>Gewählte Starts</h2><strong>{formatFee(totalFee(demo.entries))}</strong></div>
-        {demo.entries.length ? <EntryTable entries={demo.entries} draft={draft} remove={(id) => {
-          if (change({ ...demo, entries: demo.entries.filter(({ slotId }) => slotId !== id) })) setNotice('');
+        <div className="section-heading"><h2>Gewählte Starts</h2><strong>{formatFee(totalFee(registration.entries, config))}</strong></div>
+        {registration.entries.length ? <EntryTable entries={registration.entries} config={config} draft={draft} remove={(id) => {
+          if (change({ ...registration, entries: registration.entries.filter(({ slotId }) => slotId !== id) })) setNotice('');
         }} /> : <p className="empty">Du hast noch keine Starts hinzugefügt.</p>}
-        {draft && <div className="panel-actions"><button className="button" disabled={!demo.entries.length} onClick={() => {
-          if (change({ ...demo, status: 'submitted' })) navigate('review');
+        {draft && !closed && <div className="panel-actions"><button className="button" disabled={!registration.entries.length} onClick={() => {
+          const error = submissionError(registration.entries, demo);
+          if (error) setNotice(error);
+          else if (change({ ...registration, status: 'submitted' })) navigate('review');
         }}>Meldung einreichen <ArrowRight size={17} /></button></div>}
+        {notice && <p className="notice" role="status">{notice}</p>}
       </section>
     </>
   );
 }
 
-function Review({ demo, change, navigate }) {
+function Review({ demo, change, updateRegistration, member, navigate }) {
+  const submittedMembers = demo.members.filter(({ number }) =>
+    (demo.registrations[number]?.status ?? 'draft') !== 'draft'
+  );
+  const [selected, setSelected] = useState(member?.number);
+  const target = submittedMembers.find(({ number }) => number === selected) ?? submittedMembers[0];
+  const registration = demo.registrations[target?.number] ?? emptyRegistration;
+  const pending = submittedMembers.filter(({ number }) => demo.registrations[number].status === 'submitted').length;
+  const update = (next) => updateRegistration(target.number, next);
   const details = {
     draft: 'Reiche zuerst eine Meldung ein, damit der Verein sie prüfen kann.',
     submitted: 'Prüfe die reservierten Starts und ordne bei Bedarf eine Mannschaft zu.',
@@ -179,56 +212,65 @@ function Review({ demo, change, navigate }) {
   };
   return (
     <>
-      <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description="In der Demo kannst du beide Rollen ausprobieren."><Status demo={demo} /></PageHeading>
+      <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description="In der Demo kannst du die Meldungen aller Vereine prüfen."><Status registration={registration} /></PageHeading>
       <section className="panel">
-        <div className="section-heading"><h2>{demo.status === 'confirmed' || demo.status === 'released' ? 'Landesschießwart' : 'Vereinsschießwart'}</h2><UsersRound size={23} /></div>
-        <p>{details[demo.status]}</p>
-        {!!demo.entries.length && demo.status !== 'draft' && <EntryTable entries={demo.entries} updateTeam={demo.status === 'submitted' ? (id, team) => change({
-          ...demo, entries: demo.entries.map((entry) => entry.slotId === id ? { ...entry, team } : entry),
+        <div className="section-heading"><h2>{registration.status === 'confirmed' || registration.status === 'released' ? 'Landesschießwart' : 'Vereinsschießwart'}</h2><UsersRound size={23} /></div>
+        <p>{details[registration.status]}</p>
+        {target && <label>Meldung <select value={target.number} onChange={(event) => setSelected(event.target.value)}>
+          {submittedMembers.map(({ number, name, club }) => <option key={number} value={number}>{name} · {club}</option>)}
+        </select></label>}
+        {!!registration.entries.length && <EntryTable entries={registration.entries} config={demo.config} updateTeam={registration.status === 'submitted' ? (id, team) => update({
+          ...registration, entries: registration.entries.map((entry) => entry.slotId === id ? { ...entry, team } : entry),
         }) : undefined} />}
+        {registration.status === 'confirmed' && pending > 0 && <p>Vor der Freigabe müssen noch {pending} Meldung(en) geprüft werden.</p>}
         <div className="panel-actions">
-          {demo.status === 'draft' && <button className="button" onClick={() => navigate('registration')}>Zur Meldung <ArrowRight size={17} /></button>}
-          {demo.status === 'submitted' && <button className="button" onClick={() => change({ ...demo, status: 'confirmed' })}>Meldung bestätigen <Check size={17} /></button>}
-          {demo.status === 'confirmed' && <button className="button" onClick={() => {
-            if (change({ ...demo, status: 'released' })) navigate('schedule');
+          {registration.status === 'draft' && <button className="button" onClick={() => navigate('registration')}>Zur Meldung <ArrowRight size={17} /></button>}
+          {registration.status === 'submitted' && <button className="button" onClick={() => update({ ...registration, status: 'confirmed' })}>Meldung bestätigen <Check size={17} /></button>}
+          {registration.status === 'confirmed' && <button className="button" disabled={pending > 0} onClick={() => {
+            if (change(releasePlan(demo))) navigate('schedule');
           }}>Startplan freigeben <Check size={17} /></button>}
-          {demo.status === 'released' && <button className="button" onClick={() => navigate('schedule')}>Zum Startplan <ArrowRight size={17} /></button>}
+          {registration.status === 'released' && <button className="button" onClick={() => navigate('schedule')}>Zum Startplan <ArrowRight size={17} /></button>}
         </div>
       </section>
     </>
   );
 }
 
-function StartCards({ entries }) {
-  return entries.map(resolveEntry).map(({ slot, discipline, team }, index) => (
+function StartCards({ entries, member, config }) {
+  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, lane, team }, index) => (
     <article key={slot.id} className="start-card">
       <div className="eyebrow">DEMO · STARTKARTE {String(index + 1).padStart(2, '0')}</div>
       <h3>{discipline.name}</h3>
-      <p>{demoMember.name} · {demoMember.club}</p>
+      <p>{config.event.title} · {formatDate(config.event.date)}</p>
+      <dl>
+        <div><dt>Name</dt><dd>{member.name}</dd></div>
+        <div><dt>Verein / Kameradschaft</dt><dd>{member.club}</dd></div>
+      </dl>
       <p>{discipline.category} · {discipline.range}{team && ` · Mannschaft ${team}`}</p>
-      <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(slot.minutes - 30)} Uhr</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div></dl>
+      <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' (Vortag)'}</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div><div><dt>Gebuchter Stand</dt><dd>Stand {lane}</dd></div></dl>
       <p className="write-in">Scheibennummern: __________________________________</p>
     </article>
   ));
 }
 
-function Schedule({ demo }) {
+function Schedule({ demo, member, registration }) {
   const [document, setDocument] = useState('cards');
-  const released = demo.status === 'released';
-  const entries = [...demo.entries].sort((a, b) => resolveEntry(a).slot.minutes - resolveEntry(b).slot.minutes);
+  const { config } = demo;
+  const released = registration.status === 'released';
+  const entries = [...registration.entries].sort((a, b) => resolveEntry(a, config).slot.minutes - resolveEntry(b, config).slot.minutes);
   return (
     <>
-      <PageHeading section="WETTKAMPFTAG" title="Startplan" description="Gütersloh · Beispielwettkampf 2026"><Status demo={demo} /></PageHeading>
+      <PageHeading section="WETTKAMPFTAG" title="Startplan" description={`${config.event.place} · ${formatDate(config.event.date)}`}><Status registration={registration} /></PageHeading>
       <section className="panel spaced">
         <h2>{released ? 'Freigegebene Starts' : 'Geplante Durchgänge'}</h2>
-        {released ? <EntryTable entries={entries} /> : (
+        {released ? <EntryTable entries={entries} config={config} /> : (
           <>
             <p>Persönliche Startkarten sind nach der Freigabe verfügbar.</p>
             <div className="table-scroll"><table>
-              <thead><tr><th>Uhrzeit</th><th>Disziplin</th><th>Stand</th><th>Freie Plätze</th></tr></thead>
-              <tbody>{[...slots].sort((a, b) => a.minutes - b.minutes).map((slot) => {
-                const { discipline } = resolveEntry({ slotId: slot.id });
-                return <tr key={slot.id}><td>{formatTime(slot.minutes)} Uhr</td><td>{discipline.name}</td><td>{discipline.range}</td><td>{available(slot, demo.entries)} von {discipline.capacity}</td></tr>;
+              <thead><tr><th>Uhrzeit</th><th>Disziplin</th><th>Standbereich</th><th>Freie Stände</th></tr></thead>
+              <tbody>{[...config.slots].sort((a, b) => a.minutes - b.minutes).map((slot) => {
+                const { discipline } = resolveEntry({ slotId: slot.id }, config);
+                return <tr key={slot.id}><td>{formatTime(slot.minutes)} Uhr</td><td>{discipline.name}</td><td>{discipline.range}</td><td>{discipline.capacity - occupiedLanes(slot, demo).size} von {discipline.capacity}</td></tr>;
               })}</tbody>
             </table></div>
           </>
@@ -243,18 +285,36 @@ function Schedule({ demo }) {
             </div>
             <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>
           </div>
-          {document === 'cards' ? <div className="cards"><StartCards entries={entries} /></div> : (
-            <article className="invoice">
-              <div className="eyebrow">DEMO · KEINE ZAHLUNG ERFORDERLICH</div>
-              <h2><FileText size={22} /> Persönliche Abrechnung</h2>
-              <p>{demoMember.name} · {demoMember.club}</p>
-              <ul>{entries.map(resolveEntry).map(({ slot, discipline }) => <li key={slot.id}>{discipline.name}<strong>{formatFee(discipline.fee)}</strong></li>)}</ul>
-              <p className="invoice-total">Gesamt<strong>{formatFee(totalFee(entries))}</strong></p>
-              <small>Zahlungsart für den späteren Betrieb: Überweisung.</small>
-            </article>
-          )}
+          {document === 'cards' ? <div className="cards"><StartCards entries={entries} member={member} config={config} /></div> :
+            <Invoice config={config} member={member} invoice={registration.invoice} entries={entries} />}
         </section>
       )}
+    </>
+  );
+}
+
+function Login({ members, onLogin }) {
+  const [notice, setNotice] = useState('');
+  return (
+    <>
+      <PageHeading section="MITGLIED" title="Mitglied anmelden" description="Für die Vorschau stehen zwei Testkonten zur Verfügung." />
+      <section className="panel">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const member = members.find(({ number, birthDate }) => number === data.get('number').trim() && birthDate === data.get('birthDate'));
+          if (member) onLogin(member.number);
+          else setNotice('Mitgliedsnummer und Geburtsdatum passen nicht zusammen.');
+        }}>
+          <div className="fields">
+            <label>Mitgliedsnummer<input name="number" autoComplete="username" required /></label>
+            <label>Geburtsdatum<input name="birthDate" type="date" autoComplete="bday" required /></label>
+          </div>
+          <button className="button">Anmelden <ArrowRight size={17} /></button>
+          {notice && <p className="notice" role="alert">{notice}</p>}
+        </form>
+        <p>Testkonten: <strong>1001</strong> oder <strong>1002</strong> · Geburtsdatum jeweils <strong>01.01.1980</strong>.</p>
+      </section>
     </>
   );
 }
@@ -263,6 +323,9 @@ function App() {
   const [demo, setDemo] = useState(loadDemo);
   const [page, setPage] = useState('overview');
   const [error, setError] = useState('');
+  const [memberNumber, setMemberNumber] = useState(null);
+  const member = demo.members.find(({ number }) => number === memberNumber);
+  const registration = demo.registrations[memberNumber] ?? emptyRegistration;
 
   function change(next) {
     try {
@@ -281,6 +344,10 @@ function App() {
     window.scrollTo(0, 0);
   }
 
+  function updateRegistration(number, next) {
+    return change({ ...demo, registrations: { ...demo.registrations, [number]: next } });
+  }
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -294,16 +361,25 @@ function App() {
         <div className="sidebar-footer"><Flag size={16} /><span>Interne Projektvorschau</span></div>
       </aside>
       <div className="workspace">
-        <header className="topbar"><span>Wettkampfverwaltung</span><span className="demo-badge"><span /> Demomodus</span></header>
+        <header className="topbar"><span>Wettkampfverwaltung</span><div className="account">
+          <span className="demo-badge"><span /> Demomodus</span>
+          {member ? <><span>{member.name}</span><button className="text-button" onClick={() => { setMemberNumber(null); navigate('overview'); }}>Abmelden</button></> :
+            <button className="text-button" onClick={() => navigate('registration')}>Mitglied anmelden</button>}
+        </div></header>
         <main className="content">
           {error && <p className="error" role="alert">{error}</p>}
-          {page === 'overview' && <Overview demo={demo} navigate={navigate} />}
-          {page === 'registration' && <Registration demo={demo} change={change} navigate={navigate} />}
-          {page === 'review' && <Review demo={demo} change={change} navigate={navigate} />}
-          {page === 'schedule' && <Schedule demo={demo} />}
-          <footer className="page-footer"><span>Beispieldaten · lokal in diesem Browser</span>{(demo.entries.length > 0 || demo.status !== 'draft') && <button className="text-button" onClick={() => {
-            if (window.confirm('Alle Meldungen in dieser Demo zurücksetzen?') && change(initialDemo)) navigate('overview');
-          }}>Demo zurücksetzen</button>}</footer>
+          {page === 'overview' && <Overview demo={demo} registration={registration} navigate={navigate} />}
+          {page === 'registration' && (member ? <Registration demo={demo} member={member} registration={registration} change={(next) => updateRegistration(member.number, next)} navigate={navigate} /> :
+            <Login members={demo.members} onLogin={setMemberNumber} />)}
+          {page === 'review' && <Review demo={demo} change={change} updateRegistration={updateRegistration} member={member} navigate={navigate} />}
+          {page === 'schedule' && <Schedule demo={demo} member={member} registration={registration} />}
+          {page === 'configuration' && <Configuration demo={demo} change={change} />}
+          <footer className="page-footer"><span>Beispieldaten · lokal in diesem Browser</span><button className="text-button" onClick={() => {
+            if (window.confirm('Konfiguration, Mitglieder und Meldungen dieser Demo zurücksetzen?') && change(initialDemo)) {
+              setMemberNumber(null);
+              navigate('overview');
+            }
+          }}>Demo zurücksetzen</button></footer>
         </main>
       </div>
     </div>
