@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import express from 'express';
+import { createApi } from './api.js';
+import { eligibleClass } from '../src/demo.js';
+import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
+
+test('classes, role boundaries and simultaneous reservations use the shared database', async (t) => {
+  const app = express();
+  app.use('/api', createApi(':memory:'));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+
+  function client() {
+    let cookie = '';
+    return async (path, method = 'GET', body) => {
+      const response = await fetch(base + path, {
+        method,
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const next = response.headers.get('set-cookie');
+      if (next) cookie = next.split(';')[0];
+      return { status: response.status, data: await response.json() };
+    };
+  }
+
+  const alex = client();
+  const kim = client();
+  const admin = client();
+  const club = client();
+  const otherClub = client();
+  const state = client();
+  const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
+  const [alexLogin, kimLogin, adminLogin] = await Promise.all([
+    login(alex, '1001'), login(kim, '1002', '1970-01-01'), login(admin, '9003'),
+    login(club, '9001'), login(otherClub, '9004'), login(state, '9002'),
+  ]);
+  assert.deepEqual(alexLogin.data.eligibleClasses, { lg: 'Damen Alters', lp: 'Damen Alters' });
+  assert.deepEqual(kimLogin.data.eligibleClasses, { lg: 'Senioren', lp: 'Senioren' });
+  assert.equal(alexLogin.data.members.length, 1);
+  assert.ok(alexLogin.data.config.disciplines.every(({ classes }) => classes === undefined));
+
+  const invalidConfig = structuredClone(adminLogin.data.config);
+  invalidConfig.disciplines[0].classes[0].max = 12;
+  assert.equal((await admin('/config', 'PUT', invalidConfig)).status, 400);
+  assert.equal((await alex('/config', 'PUT', invalidConfig)).status, 403);
+  const updated = structuredClone(adminLogin.data.config);
+  updated.disciplines.push({
+    ...kyffhaeuserTemplates.find(({ id }) => id === 'fp'), range: 'Standbereich C', fee: 0, duration: 75, capacity: 4,
+  });
+  updated.slots.push({ id: 'fp-1030', disciplineId: 'fp', minutes: 630, occupied: [] });
+  const savedConfig = await admin('/config', 'PUT', updated);
+  assert.equal(savedConfig.status, 200, savedConfig.data.error);
+
+  const youth = client();
+  const added = await admin('/members', 'POST', [{
+    number: '2000', birthDate: '2010-01-01', division: 'w', name: 'Testperson', street: 'Musterweg 1',
+    postalCode: '33330', city: 'Gütersloh', club: 'Muster-Kameradschaft',
+  }]);
+  assert.equal(added.status, 200);
+  const youthLogin = await login(youth, '2000', '2010-01-01');
+  assert.equal(youthLogin.data.eligibleClasses.lg, 'Jungschützen Mädchen');
+  assert.equal(youthLogin.data.eligibleClasses.fp, null);
+  const invalidRegistration = { status: 'submitted', entries: [{ slotId: 'fp-1030', lane: 4, teamRequested: false }] };
+  assert.equal((await youth('/registration', 'PUT', invalidRegistration)).status, 400);
+  const selection = { status: 'submitted', entries: [{ slotId: 'lg-0900', lane: 4, teamRequested: false, category: 'fremde Klasse' }] };
+  const draft = { ...selection, status: 'draft' };
+  assert.equal((await alex('/registration', 'PUT', draft)).status, 200);
+  assert.equal((await kim('/registration', 'PUT', draft)).status, 200);
+  const results = await Promise.all([alex('/registration', 'PUT', selection), kim('/registration', 'PUT', selection)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
+  const firstWon = results[0].status === 200;
+  const winner = firstWon ? alex : kim;
+  const winnerClub = firstWon ? club : otherClub;
+  const otherReviewer = firstWon ? otherClub : club;
+  const winnerNumber = firstWon ? '1001' : '1002';
+  const winnerCategory = firstWon ? 'Damen Alters' : 'Senioren';
+
+  for (const account of [alex, kim]) {
+    const { data } = await account('/state');
+    assert.ok(data.occupiedBySlot['lg-0900'].includes(4));
+  }
+  assert.equal(results.find(({ status }) => status === 200).data.registrations[winnerNumber].entries[0].category, winnerCategory);
+  assert.equal((await otherReviewer('/review', 'POST', { number: winnerNumber, confirm: true })).status, 403);
+  assert.equal((await state('/release', 'POST', {})).status, 409);
+  assert.equal((await winnerClub('/review', 'POST', { number: winnerNumber, confirm: true })).status, 200);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  assert.equal((await state('/release', 'POST', {})).status, 409);
+  const { data: released } = await winner('/state');
+  assert.equal(released.registrations[winnerNumber].status, 'released');
+  assert.ok(released.registrations[winnerNumber].invoice.number.startsWith('DEMO-'));
+});
+
+test('Kyffhäuser templates use the year of birth, the division and specified birthdays', () => {
+  const lg = kyffhaeuserTemplates.find(({ id }) => id === 'lg');
+  const ordonnanz = kyffhaeuserTemplates.find(({ id }) => id === 'gk-k1');
+  const eventDate = '2026-09-05';
+  for (const [division, expected] of [['w', 'Damen Alters'], ['m', 'Alters'], ['d', null], ['', null]]) {
+    assert.equal(eligibleClass(lg, eventDate, { birthDate: '1985-12-01', division }), expected);
+    assert.equal(eligibleClass(ordonnanz, eventDate, { birthDate: '1985-12-01', division }), 'Klasse II');
+  }
+  assert.equal(eligibleClass(ordonnanz, eventDate, { birthDate: '2008-09-06', division: 'w' }), null);
+  assert.equal(eligibleClass(ordonnanz, eventDate, { birthDate: '2008-09-05', division: 'w' }), 'Klasse I');
+});

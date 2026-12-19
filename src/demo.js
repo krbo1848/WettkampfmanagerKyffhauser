@@ -1,13 +1,18 @@
+import { kyffhaeuserTemplates } from './kyffhaeuser-rules.js';
+
+const lg = kyffhaeuserTemplates.find(({ id }) => id === 'lg');
+const lp = kyffhaeuserTemplates.find(({ id }) => id === 'lp');
+
 export const initialConfig = {
-  event: { title: 'Bundesmeisterschaft Gütersloh 2026', place: 'Gütersloh', date: '2026-09-19' },
+  event: { title: 'Bundesmeisterschaft Gütersloh 2026', place: 'Gütersloh', date: '2026-09-05' },
   issuer: {
     name: 'Wettkampforganisation Musterverein', street: 'Musterweg 1', postalCode: '33330',
-    city: 'Gütersloh', taxId: 'DEMO', paymentDays: 14, iban: '', bic: '',
+    city: 'Gütersloh', taxId: 'DEMO', paymentDays: 14, iban: '', bic: '', vatRate: null,
     taxNote: 'Steuerliche Behandlung vor Echtbetrieb festlegen.',
   },
   disciplines: [
-    { id: 'lg', name: 'Luftgewehr', category: 'Demo-Klasse I', fee: 600, duration: 45, range: 'Standbereich A', capacity: 10 },
-    { id: 'lp', name: 'Luftpistole', category: 'Demo-Klasse I', fee: 500, duration: 45, range: 'Standbereich B', capacity: 4 },
+    { ...lg, fee: 600, duration: 45, range: 'Standbereich A', capacity: 10 },
+    { ...lp, fee: 500, duration: 45, range: 'Standbereich B', capacity: 4 },
   ],
   slots: [
     { id: 'lg-0900', disciplineId: 'lg', minutes: 540, occupied: [2, 5, 8] },
@@ -20,17 +25,16 @@ export const initialConfig = {
 };
 
 const demoMember = {
-  number: '1001', birthDate: '1980-01-01', name: 'Alex Demoperson', club: 'Muster-Kameradschaft',
+  number: '1001', birthDate: '1980-01-01', division: 'w', name: 'Alex Demoperson', club: 'Muster-Kameradschaft',
   street: 'Beispielstraße 12', postalCode: '33330', city: 'Gütersloh',
 };
 export const emptyRegistration = { status: 'draft', entries: [] };
 export const initialDemo = {
   config: initialConfig,
-  members: [demoMember, { ...demoMember, number: '1002', name: 'Kim Beispiel', club: 'Beispiel-Schützenverein' }],
+  members: [demoMember, { ...demoMember, number: '1002', birthDate: '1970-01-01', division: 'm', name: 'Kim Beispiel', club: 'Beispiel-Schützenverein' }],
   registrations: {},
 };
 
-const storageKey = 'kyffhaeuser-wettkampf:demo:v2';
 export const statusLabels = {
   draft: 'Noch nicht gemeldet',
   submitted: 'Vorläufig reserviert',
@@ -38,37 +42,15 @@ export const statusLabels = {
   released: 'Startplan freigegeben',
 };
 
-export function loadDemo() {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) return JSON.parse(saved);
-    const previous = JSON.parse(localStorage.getItem('kyffhaeuser-wettkampf:demo:v1'));
-    if (!previous?.entries.length) return initialDemo;
-    const occupiedCounts = [7, 10, 2, 2, 3, 0];
-    const config = {
-      ...initialConfig,
-      slots: initialConfig.slots.map((slot, index) => ({
-        ...slot, occupied: Array.from({ length: occupiedCounts[index] }, (_, lane) => lane + 1),
-      })),
-    };
-    const registration = {
-      ...previous,
-      entries: previous.entries.map((entry) => ({
-        ...entry,
-        lane: config.slots.find(({ id }) => id === entry.slotId).occupied.length + 1,
-      })),
-    };
-    const migrated = { ...initialDemo, config, registrations: { [demoMember.number]: registration } };
-    return previous.status === 'released'
-      ? releasePlan({ ...migrated, registrations: { [demoMember.number]: { ...registration, status: 'confirmed' } } })
-      : migrated;
-  } catch {
-    return initialDemo;
-  }
-}
-
-export function saveDemo(demo) {
-  localStorage.setItem(storageKey, JSON.stringify(demo));
+export function eligibleClass(discipline, eventDate, { birthDate, division }) {
+  const age = Number(eventDate.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  const birthdayAge = age - Number(eventDate.slice(5) < birthDate.slice(5));
+  const matches = discipline.classes?.filter((rule) =>
+    age >= rule.min && (rule.max == null || age <= rule.max) &&
+    (!rule.division || rule.division === 'offen' || rule.division === division) &&
+    (rule.minAgeOnDate == null || birthdayAge >= rule.minAgeOnDate)
+  );
+  return matches?.length === 1 ? matches[0].name : null;
 }
 
 export function resolveEntry(entry, config) {
@@ -82,9 +64,9 @@ function overlaps(first, second) {
     && second.slot.minutes < first.slot.minutes + first.discipline.duration;
 }
 
-export function occupiedLanes(slot, { config, registrations }, memberNumber) {
+export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, memberNumber) {
   const target = resolveEntry({ slotId: slot.id }, config);
-  const occupied = new Set(slot.occupied);
+  const occupied = new Set(occupiedBySlot?.[slot.id] ?? slot.occupied);
   for (const [number, registration] of Object.entries(registrations)) {
     if (registration.status === 'draft' && number !== memberNumber) continue;
     for (const entry of registration.entries.map((entry) => resolveEntry(entry, config))) {

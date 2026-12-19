@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Papa from 'papaparse';
 import { formatTime, parseTime } from './demo';
+import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 
 const memberColumns = {
   Mitgliedsnummer: 'number', Geburtsdatum: 'birthDate', Name: 'name', Verein: 'club',
@@ -26,12 +27,17 @@ function importMembers(text, existing) {
       throw new Error(`Datenzeile ${index + 1}: Bitte alle Felder und das Geburtsdatum als JJJJ-MM-TT oder TT.MM.JJJJ angeben.`);
     }
     if (numbers.has(member.number)) throw new Error(`Die Mitgliedsnummer ${member.number} ist bereits vorhanden oder doppelt angegeben.`);
+    const division = (row.Geschlecht ?? '').trim().toLowerCase();
+    member.division = ({ weiblich: 'w', männlich: 'm', divers: 'd' })[division] ?? division;
+    if (!['', 'w', 'm', 'd'].includes(member.division)) {
+      throw new Error(`Datenzeile ${index + 1}: Für Geschlecht bitte w, m, d oder leer verwenden.`);
+    }
     numbers.add(member.number);
     return member;
   });
 }
 
-function Members({ demo, save }) {
+function Members({ demo, save, changeDivision }) {
   const [notice, setNotice] = useState('');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +48,7 @@ function Members({ demo, save }) {
     setBusy(true);
     try {
       const members = importMembers(await file.text(), demo.members);
-      if (save(members)) setNotice(`${members.length} Mitglieder importiert.`);
+      if (await save(members)) setNotice(`${members.length} Mitglieder importiert.`);
     } catch (error) {
       setNotice(error.message);
     } finally {
@@ -53,16 +59,27 @@ function Members({ demo, save }) {
   return (
     <section className="panel spaced">
       <h2>Mitglieder importieren</h2>
-      <p>UTF-8-CSV aus Excel oder der Vereinsverwaltung. Bitte nur Testdaten verwenden.</p>
-      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
+      <p>UTF-8-CSV mit Testdaten. Für getrennte Wertungen wird die Spalte „Geschlecht“ benötigt (w, m oder d). Ein fehlender Eintrag wird nicht aus dem Namen abgeleitet.</p>
+      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
       <form className="import-form" onSubmit={submit}>
         <label>Mitgliederdatei <input required type="file" accept=".csv,text/csv" onChange={(event) => { setFile(event.target.files[0]); setNotice(''); }} /></label>
         <button className="button" disabled={!file || busy}>CSV importieren</button>
       </form>
       {notice && <p role="status">{notice}</p>}
       <div className="table-scroll"><table>
-        <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th></tr></thead>
-        <tbody>{demo.members.map((member) => <tr key={member.number}><td>{member.number}</td><td>{member.name}</td><td>{member.club}</td></tr>)}</tbody>
+        <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th><th>Geschlecht</th></tr></thead>
+        <tbody>{demo.members.map((member) => (
+          <tr key={member.number}>
+            <td>{member.number}</td><td>{member.name}</td><td>{member.club}</td>
+            <td><select aria-label={`Geschlecht für ${member.name}`} value={member.division ?? ''}
+              onChange={(event) => changeDivision({ number: member.number, division: event.target.value })}>
+              <option value="">Nicht hinterlegt</option>
+              <option value="w">Weiblich</option>
+              <option value="m">Männlich</option>
+              <option value="d">Divers</option>
+            </select></td>
+          </tr>
+        ))}</tbody>
       </table></div>
     </section>
   );
@@ -70,7 +87,9 @@ function Members({ demo, save }) {
 
 function fields(section, specs) {
   return specs.map(([name, label, type = 'text', options = {}]) => (
-    <label key={name}>{label}<input name={`${section}.${name}`} type={type} required {...options} /></label>
+    <label key={name}>{label}{type === 'textarea' ?
+      <textarea name={`${section}.${name}`} rows="3" required {...options} /> :
+      <input name={`${section}.${name}`} type={type} required {...options} />}</label>
   ));
 }
 
@@ -87,17 +106,25 @@ function readConfig(form, config, rows) {
 
   const disciplines = [];
   const slots = [];
-  for (const { id } of rows) {
-    const values = group(id, ['name', 'range', 'category', 'capacity', 'duration', 'fee', 'times']);
-    const { name, range, category } = values;
+  for (const { id, reference, note } of rows) {
+    const values = group(id, ['name', 'range', 'classes', 'capacity', 'duration', 'fee', 'times']);
+    const { name, range } = values;
     const capacity = Number(values.capacity);
     const duration = Number(values.duration);
-    if (!name || !range || !category) throw new Error('Bitte Name, Standbereich und Wertungsklasse je Disziplin ausfüllen.');
+    if (!name || !range) throw new Error('Bitte Name und Standbereich je Disziplin ausfüllen.');
+    const classes = values.classes.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
+      const [className, from, to, division = 'offen', birthday = '', ...extra] = line.split('|').map((field) => field.trim());
+      if (extra.length || !className || !/^\d+$/.test(from ?? '') || !/^(\d+|\+)$/.test(to ?? '') ||
+        !['offen', 'w', 'm', 'd'].includes(division) || (birthday && !/^\d+$/.test(birthday))) {
+        throw new Error(`${name}: Bitte das Format Name | von | bis | offen/w/m/d | optionales Mindestalter am Wettkampftag verwenden.`);
+      }
+      return { name: className, min: Number(from), max: to === '+' ? null : Number(to), division, minAgeOnDate: birthday ? Number(birthday) : null };
+    });
     const times = values.times.split(/[,;\s]+/).filter(Boolean);
     if (!times.length || times.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) {
       throw new Error(`${name}: Bitte Startzeiten im Format HH:MM durch Kommas trennen.`);
     }
-    disciplines.push({ id, name, range, category, capacity, duration, fee: Math.round(Number(values.fee) * 100) });
+    disciplines.push({ id, name, range, classes, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
     for (const time of times) {
       const minutes = parseTime(time);
       if (minutes + duration > 1440) throw new Error(`${name}: Ein Durchgang reicht über das Ende des Wettkampftags hinaus.`);
@@ -120,17 +147,18 @@ function readConfig(form, config, rows) {
   return { event, issuer, disciplines, slots };
 }
 
-export default function Configuration({ demo, change }) {
+export default function Configuration({ demo, saveConfig, saveMembers, changeDivision }) {
   const { config } = demo;
-  const locked = Object.values(demo.registrations).some(({ entries }) => entries.length);
+  const locked = demo.configurationLocked;
   const [rows, setRows] = useState(config.disciplines);
+  const [templateId, setTemplateId] = useState('');
   const [notice, setNotice] = useState('');
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     if (locked) return;
     try {
-      if (change({ ...demo, config: readConfig(new FormData(event.currentTarget), config, rows) })) {
+      if (await saveConfig(readConfig(new FormData(event.currentTarget), config, rows))) {
         setNotice('Konfiguration gespeichert.');
       }
     } catch (error) {
@@ -149,7 +177,7 @@ export default function Configuration({ demo, change }) {
   return (
     <>
       <div className="page-heading"><div><div className="eyebrow">VERWALTUNG</div><h1>Konfiguration</h1><p>Wettkampf, Rechnungen und Mitgliederdaten für den Demobetrieb.</p></div></div>
-      <Members demo={demo} save={(members) => change({ ...demo, members: [...demo.members, ...members] })} />
+      <Members demo={demo} save={saveMembers} changeDivision={changeDivision} />
       {locked && <p className="notice spaced">Wettkampf und Rechnungsdaten sind gesperrt, solange Starts vorliegen. So ändern sich gebuchte Stände und Beträge nicht nachträglich.</p>}
       <form onSubmit={submit}>
         <fieldset className="configuration-set" disabled={locked}>
@@ -159,14 +187,29 @@ export default function Configuration({ demo, change }) {
           </section>
           <section className="panel spaced">
             <h2>Disziplinen, Durchgänge und Stände</h2>
+            <p>Klassen je Disziplin: Name | Mindestalter | Höchstalter (+ für unbegrenzt) | offen/w/m/d | optionales Mindestalter am Wettkampftag. Das Klassenalter wird aus Wettkampfjahr minus Geburtsjahr bestimmt.</p>
+            <div className="fields">
+              <label>Kyffhäuser-Vorlage (BM 2026)
+                <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+                  <option value="">Disziplin auswählen</option>
+                  {kyffhaeuserTemplates.filter(({ id }) => !rows.some((row) => row.id === id)).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+            </div>
+            <button type="button" className="button" disabled={!templateId} onClick={() => {
+              const template = kyffhaeuserTemplates.find(({ id }) => id === templateId);
+              setRows([...rows, { ...template, capacity: 10 }]);
+              setTemplateId('');
+            }}>Aus Vorlage hinzufügen</button>
             {rows.map((row) => (
               <fieldset key={row.id} className="discipline-settings">
                 <legend>{row.name || 'Neue Disziplin'}</legend>
+                {row.reference && <p>Vorlage: {row.reference}{row.note && ` · ${row.note}`}</p>}
                 <div className="fields">
                   {fields(row.id, [
                     ['name', 'Disziplin', 'text', { defaultValue: row.name }],
                     ['range', 'Standbereich', 'text', { defaultValue: row.range }],
-                    ['category', 'Wertungsklasse', 'text', { defaultValue: row.category }],
+                    ['classes', 'Wertungsklassen', 'textarea', { defaultValue: row.classes?.map(({ name, min, max, division = 'offen', minAgeOnDate }) => [name, min, max ?? '+', division, ...(minAgeOnDate == null ? [] : [minAgeOnDate])].join(' | ')).join('\n') }],
                     ['capacity', 'Anzahl Stände', 'number', { min: 1, max: 100, defaultValue: row.capacity }],
                     ['duration', 'Dauer in Minuten', 'number', { min: 1, max: 720, defaultValue: row.duration }],
                     ['fee', 'Startgeld in Euro', 'number', { min: 0, max: 9999, step: '.01', defaultValue: (row.fee ?? 0) / 100 }],

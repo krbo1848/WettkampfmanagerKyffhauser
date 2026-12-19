@@ -10,7 +10,7 @@ Voraussetzung: Docker mit Compose.
 docker compose up --build -d
 ```
 
-Danach [localhost:8080](http://localhost:8080) öffnen. Bei einem belegten Port `WEB_PORT` in der Umgebung oder in einer lokalen `.env` ändern. `docker compose down` stoppt die Vorschau. Compose bindet die App nur lokal; auf einem Server kann ein HTTPS-Reverse-Proxy sie über `127.0.0.1:8080` bereitstellen.
+Danach [localhost:8080](http://localhost:8080) öffnen. Bei einem belegten Port `WEB_PORT` in der Umgebung oder in einer lokalen `.env` ändern. `docker compose down` stoppt die Vorschau. Das Compose-Volume `portal-data` enthält die SQLite-Datei. Compose bindet die App nur lokal; die Demo ist für interne Tests mit Beispieldaten gedacht.
 
 ## Ohne Docker entwickeln
 
@@ -20,19 +20,30 @@ Mit Node.js 24:
 npm ci
 npm run dev
 npm run build
+npm start
 ```
 
-Vite zeigt die Adresse der lokalen Vorschau an. Der Produktionsbuild landet in `dist/`.
+Vite zeigt die Adresse der Entwicklungsvorschau an. `npm start` liefert den Build aus `dist/` und die API unter [localhost:4173](http://localhost:4173/) aus. Die SQLite-Datei liegt lokal unter `.data/portal.sqlite`; `KYFF_DATABASE` überschreibt den Pfad.
 
 ## Demo durchspielen
 
-1. Mit Testmitglied `1001` und `01.01.1980` anmelden. Bei Luftgewehr um 09:00 Uhr erscheinen zehn Standkacheln; Stand 2, 5 und 8 sind belegt. Einen freien Stand hinzufügen. Luftpistole um 09:30 überschneidet sich damit; um 10:30 ist die Meldung möglich.
-2. Mannschaftswunsch setzen und Meldung einreichen. Als Testmitglied `1002` (gleiches Geburtsdatum, anderer Verein) ist die reservierte Standnummer belegt.
-3. Meldungen in der Vereinsprüfung aufrufen, bei Bedarf `M1` oder `M2` zuordnen und bestätigen. Anschließend den Startplan freigeben.
-4. Im eigenen Startplan Startkarten mit Verein und Standnummer oder die Musterrechnung mit Anschriften, Rechnungsdaten, Positionen und Zahlungsangaben öffnen und als PDF speichern.
+| Testkonto | Geburtsdatum | Rolle |
+|---|---|---|
+| `1001` | 01.01.1980 | Mitglied der Muster-Kameradschaft |
+| `1002` | 01.01.1970 | Mitglied des Beispiel-Schützenvereins |
+| `9001` / `9004` | 01.01.1980 | Vereinsschießwart der jeweiligen Kameradschaft bzw. des Vereins |
+| `9002` | 01.01.1980 | Landesschießwart |
+| `9003` | 01.01.1980 | Verwaltung und CSV-Import |
 
-Unter **Konfiguration** lassen sich Wettkampf, Disziplinen, Durchgänge, Anzahl der Stände sowie Aussteller- und Überweisungsdaten hinterlegen. Mitglieder werden über eine UTF‑8-CSV mit der dort verfügbaren Vorlage ergänzt. Der Import ist für Testdaten gedacht; ungültige Zeilen und doppelte Mitgliedsnummern führen dazu, dass die Datei nicht übernommen wird.
+1. Mit `1001` anmelden und Luftgewehr auswählen. Um 09:00 Uhr erscheinen zehn Standkacheln. Bei Luftgewehr gilt für dieses Mitglied „Damen Alters“.
+2. Einen freien Stand auswählen und die Meldung einreichen. In einem zweiten Browserkonto (`1002`) ist dieselbe Standnummer jetzt belegt, obwohl dieses Konto beim Luftgewehr in „Senioren“ startet.
+3. Die Meldungen mit dem jeweiligen Vereinszugang prüfen und bestätigen. Mit `9002` den gemeinsamen Startplan freigeben.
+4. Im eigenen Startplan die Startkarten mit Verein, Klasse und Standnummer oder die Musterrechnung öffnen und als PDF speichern.
 
-Die Demo speichert ihren Zustand im aktuellen Browser. Der Login mit Mitgliedsnummer und Geburtsdatum simuliert das spätere Portal, bietet aber keinen Zugriffsschutz für Echtdaten. Belegte Beispieldurchgänge und eingereichte Meldungen teilen sich die Standkapazität im gleichen Browser. Wettkampf- und Rechnungsdaten sind bei vorhandenen Starts gesperrt. Der gemeinsame Mehrbenutzerbetrieb mit Datenbank, serverseitiger Anmeldung, Rollen und Buchungssperren ist der nächste Ausbauschritt.
+Unter **Konfiguration** lassen sich Disziplinen und ihre Klassen aus den Vorlagen der Kyffhäuser-BM 2026 übernehmen. Startzeiten, Dauer, Standzahl und Gebühren werden für den jeweiligen Wettkampf eingetragen. Das Klassenalter ergibt sich aus Wettkampfjahr minus Geburtsjahr; bestimmte Klassen können zusätzlich ein am Wettkampftag bereits erreichtes Alter verlangen. Parallele weibliche und männliche Klassen mit gleichem Altersbereich sind möglich. Eine offene Klasse gilt ohne Geschlechtstrennung. Ohne passende Klasse ist die Meldung für diese Disziplin gesperrt.
+
+Mitglieder werden über die UTF-8-CSV-Vorlage ergänzt. Die Spalte `Geschlecht` unterstützt `w`, `m`, `d` und leere Werte; ohne eine passende Wertungsgruppe findet keine automatische Zuordnung zu einer getrennten Klasse statt. Ungültige Zeilen oder doppelte Mitgliedsnummern führen dazu, dass die ganze Datei abgelehnt wird. Entwürfe blockieren keinen Stand; beim Einreichen wird er serverseitig auf Verfügbarkeit geprüft und vorläufig reserviert.
+
+Frühere lokale Browser-Demostände bleiben im Browserspeicher; die gemeinsame Datenbank startet mit den Server-Beispieldaten. Der Testlogin mit festen Demokonten ist nicht für Echtdaten oder eine öffentliche Freigabe gedacht.
 
 Fachliche Entscheidungen, Vorbilder und der weitere Ausbau stehen in [docs/PROJEKT.md](docs/PROJEKT.md).

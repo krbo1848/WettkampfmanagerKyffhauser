@@ -4,3 +4,4 @@ dist
 .env*
 docs
 npm-debug.log*
+.data

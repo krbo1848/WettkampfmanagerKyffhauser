@@ -3,4 +3,8 @@ services:
     build: .
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    volumes:
+      - portal-data:/app/.data
     restart: unless-stopped
+volumes:
+  portal-data:
