@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { formatDate, formatFee, formatTime, totalFee } from '../src/demo.js';
+import { formatRings, programLabel } from '../src/scoring.js';
 import { starts, standings } from './results.js';
 
 export function pdf(res, day, user, kind, query) {
@@ -17,10 +18,11 @@ export function pdf(res, day, user, kind, query) {
       .fontSize(11).text(event.place).moveDown();
   }
   if (kind === 'cards') {
-    for (const { member, slot, discipline, lane, category, team, targets, startNumber } of rows) {
+    for (const { member, slot, discipline, lane, category, team, targets, startNumber, program } of rows) {
       page(`Startkarte · Nr. ${startNumber}`);
       doc.fontSize(17).text(member.name).fontSize(13).text(`${member.club} · Nr. ${member.number}`).moveDown()
         .text(`${discipline.name} · ${category} ${team ?? ''}`).text(`${discipline.range} · Stand ${lane}`)
+        .text(programLabel(program))
         .text(`Kontrolle ${formatTime(slot.minutes - 30)} Uhr · Start ${formatTime(slot.minutes)} Uhr`).moveDown(2)
         .text(`Scheibennummern: ${targets || '__________________________________'}`);
     }
@@ -72,7 +74,7 @@ export function pdf(res, day, user, kind, query) {
         page('Urkunde');
         doc.moveDown(5).fontSize(26).text(score.name, { align: 'center' }).fontSize(16).text(score.club, { align: 'center' })
           .moveDown(2).text(`${group.name} · ${group.category} · ${group.kind}`, { align: 'center' })
-          .moveDown().fontSize(22).text(`${score.rank}. Platz · ${score.total} Ringe`, { align: 'center' });
+          .moveDown().fontSize(22).text(`${score.rank}. Platz · ${formatRings(score.total, group.program)} Ringe`, { align: 'center' });
       }
     }
   }

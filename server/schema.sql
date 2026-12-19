@@ -38,8 +38,18 @@ CREATE TABLE IF NOT EXISTS starts (
 CREATE TABLE IF NOT EXISTS controls (start_number text PRIMARY KEY REFERENCES starts, data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS results (start_number text PRIMARY KEY REFERENCES starts, revision integer NOT NULL, data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS score_series (
-  start_number text REFERENCES results, pos integer, score numeric NOT NULL, PRIMARY KEY(start_number,pos)
+  start_number text REFERENCES results, pos integer, tenths integer NOT NULL, PRIMARY KEY(start_number,pos)
 );
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='score_series'::regclass AND attname='score' AND NOT attisdropped) THEN
+    IF EXISTS (SELECT FROM score_series WHERE score*10 <> trunc(score*10)) THEN
+      RAISE EXCEPTION 'Serien mit mehr als einer Nachkommastelle prüfen';
+    END IF;
+    ALTER TABLE score_series ALTER COLUMN score TYPE integer USING (score*10)::integer;
+    ALTER TABLE score_series RENAME COLUMN score TO tenths;
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS invoices (
   event text, member text, number text UNIQUE NOT NULL, data jsonb NOT NULL,
   PRIMARY KEY(event,member), FOREIGN KEY(event,member) REFERENCES registrations

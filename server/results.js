@@ -1,4 +1,5 @@
 import { resolveEntry } from '../src/demo.js';
+import { complete, mixedBand, sameProgram, sum } from '../src/scoring.js';
 
 export function starts(day, statuses = ['released']) {
   const rows = [];
@@ -12,16 +13,19 @@ export function starts(day, statuses = ['released']) {
   return rows.sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
 }
 
-export const sum = (series) => series.reduce((a, b) => a + Math.round(b * 10), 0) / 10;
-
 export function teams(rows) {
   const groups = new Map();
   for (const row of rows.filter(({ team }) => team)) {
-    const key = JSON.stringify([row.member.club, row.discipline.id, row.category, row.team]);
+    const band = row.team.startsWith('G') ? mixedBand(row.discipline.id, row.category) : row.category;
+    const key = JSON.stringify([row.member.club, row.discipline.id, band, row.team]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
   return [...groups.values()];
+}
+
+export function teamLeader(group) {
+  return group.find((r) => group.filter((other) => other.category === r.category).length >= 2) ?? group[0];
 }
 
 function compare(a, b) {
@@ -38,31 +42,26 @@ export function standings(day, days = [day]) {
   const rows = days.flatMap((d) => starts({ ...d, members: day.members }));
   const groups = new Map();
   function add(row, kind, score) {
-    const key = JSON.stringify([row.discipline.id, row.category, kind]);
-    if (!groups.has(key)) groups.set(key, { name: row.discipline.name, category: row.category, kind, scores: [] });
+    const { version, blocks, size, mode } = row.program;
+    const key = JSON.stringify([row.discipline.id, row.category, kind, version, blocks, size, mode]);
+    if (!groups.has(key)) groups.set(key, { name: row.discipline.name, category: row.category, kind, program: row.program, scores: [] });
     groups.get(key).scores.push({ ...score, club: row.member.club });
   }
   for (const row of rows) {
-    if (row.series?.length) add(row, 'Einzel', { name: row.member.name, series: row.series, total: sum(row.series) });
+    if (complete(row)) add(row, 'Einzel', { name: row.member.name, series: row.series, total: sum(row.series) });
   }
   for (const group of days.flatMap((d) => teams(starts({ ...d, members: day.members })))) {
-    if (group.length !== 3 || !group.every(({ series }) => series?.length)) continue;
+    if (group.length !== 3 || !group.every((r) => complete(r) && sameProgram(r.program, group[0].program) &&
+      r.program.version === group[0].program.version)) continue;
     const totals = group.map(({ series }) => sum(series));
-    add(group[0], 'Mannschaft', { name: group[0].team, series: totals, total: sum(totals),
+    add(teamLeader(group), 'Mannschaft', { name: group[0].team, series: totals, total: sum(totals),
       spread: Math.round((Math.max(...totals) - Math.min(...totals)) * 10) / 10 });
   }
   for (const { scores } of groups.values()) {
-    // Different block lengths are not comparable for tied totals.
-    const sizes = new Map();
-    for (const score of scores) {
-      if (!sizes.has(score.total)) sizes.set(score.total, new Set());
-      sizes.get(score.total).add(score.series.length);
-    }
-    const order = (a, b) => a.total === b.total && sizes.get(a.total).size > 1 ? 0 : compare(a, b);
-    scores.sort(order);
+    scores.sort(compare);
     for (const [i, score] of scores.entries()) {
       const previous = scores[i - 1];
-      const equal = previous && !order(previous, score);
+      const equal = previous && !compare(previous, score);
       score.rank = equal ? previous.rank : i + 1;
       if (equal) previous.review = score.review = true;
     }

@@ -2,6 +2,7 @@ import { eligibleClass, initialDemo, parseTime, resolveEntry } from '../src/demo
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
 import { siegenDemo } from './siegen.js';
+import { programFor, validScore } from '../src/scoring.js';
 
 const berlin = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short' });
 export const today = () => berlin.format(new Date());
@@ -45,8 +46,8 @@ export function newSeason(seed, full) {
       example.registrations[number] = {
         status: 'released', invoice: { number: `DEMO-2026-000${i + 1}`, date: '2026-06-15', due: '2026-06-29' },
         entries: [{ slotId: 'gk-l2-0900', lane: i + 1, category: cat, teamRequested: true, team: 'M1',
-          fee: 1400, present: true, checked: true, targets: `${i * 3 + 1}–${i * 3 + 3}`,
-          series: [[90, 94, 92], [90, 93, 93], [92, 96, 95]][i] }],
+          fee: 1400, present: true, checked: true, targets: `${i * 2 + 1}–${i * 2 + 2}`,
+          series: [[90, 94], [90, 93], [92, 96]][i] }],
       };
     }
     example.publication = 'preliminary';
@@ -78,6 +79,15 @@ export function prepareSeason(data) {
   }
   for (const day of root.events) {
     day.series ??= day.id;
+    for (const d of day.config.disciplines) {
+      if (d.program) continue;
+      const template = kyffhaeuserTemplates.find((t) => t.id === d.id);
+      d.program = template ? { ...template.program } : { version: 'Altbestand', mode: 'whole', blocks: 3, size: 10 };
+      for (const c of d.classes) {
+        const rule = template?.classes.find((r) => r.name === c.name);
+        if (rule?.blocks) c.blocks = rule.blocks;
+      }
+    }
     if (!root.championships.some((c) => c.id === day.series)) {
       const { title, date } = day.config.event;
       const year = Number(date.slice(0, 4));
@@ -88,6 +98,18 @@ export function prepareSeason(data) {
     for (const reg of Object.values(day.registrations)) {
       for (const entry of reg.entries) {
         entry.startNumber ??= String(++root.startSequence).padStart(6, '0');
+        if (!entry.program) {
+          const { discipline } = resolveEntry(entry, day.config);
+          const p = programFor(discipline, entry.category);
+          const values = entry.series ?? [];
+          if (values.length && (values.length > p.blocks || values.some((n) => !validScore(n, p)) ||
+            (day.publication === 'final' && values.length !== p.blocks))) {
+            p.version = 'Altbestand';
+            p.blocks = values.length;
+            if (values.some((n) => !validScore(n, p))) p.mode = 'tenth';
+          }
+          entry.program = p;
+        }
       }
     }
   }

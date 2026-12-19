@@ -4,6 +4,7 @@ import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, hasLane, parseTime, rangeKey } from './demo';
 import { standplans } from './standplans';
 import { withLimits } from './limits';
+import { maxBlock, modes, programFor, programLabel, standardProgram } from './scoring';
 import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 
 const memberColumns = {
@@ -139,7 +140,7 @@ function readConfig(form, config, rows, ranges, blocks) {
   for (const area of ranges) {
     if (!rows.some((row) => row.area === area.id)) throw new Error(`${area.name}: Bitte eine Disziplin zuordnen oder den leeren Bereich entfernen.`);
   }
-  for (const { id, reference, note, area, classes, times } of rows) {
+  for (const { id, reference, note, area, classes, times, program } of rows) {
     const values = group(id, ['name', 'duration', 'fee']);
     const { name } = values;
     const selected = ranges.find((item) => item.id === area);
@@ -148,13 +149,14 @@ function readConfig(form, config, rows, ranges, blocks) {
     const firstLane = Number(selected.firstLane);
     const duration = Number(values.duration);
     if (!name || !range) throw new Error('Bitte Name und Standbereich je Disziplin ausfüllen.');
-    const rules = classes.map(({ name, min, max, division, minAgeOnDate, fee, minimum, teamMinimum, manual }) => ({
+    const rules = classes.map(({ name, min, max, division, minAgeOnDate, fee, minimum, teamMinimum, manual, mode, blocks }) => ({
+      ...(mode && { mode }), ...(blocks && { blocks: Number(blocks) }),
       name: name.trim(), min: Number(min), max: max === '' || max == null ? null : Number(max),
       fee: fee === '' || fee == null ? null : Number(fee), minimum: Number(minimum || 0),
       manual: !!manual, teamMinimum: Number(teamMinimum || 0),
       division: division ?? 'offen', minAgeOnDate: minAgeOnDate === '' || minAgeOnDate == null ? null : Number(minAgeOnDate),
     }));
-    disciplines.push({ id, name, range, classes: rules, firstLane, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
+    disciplines.push({ id, name, range, classes: rules, program, firstLane, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
     for (const time of times) {
       const minutes = parseTime(time);
       if (minutes + duration > 1440) throw new Error(`${name}: Ein Durchgang reicht über das Ende des Wettkampftags hinaus.`);
@@ -213,6 +215,23 @@ function PlanArchive({ rows, locked, useTimes }) {
   </section>;
 }
 
+function ProgramEditor({ program, change }) {
+  const field = (key) => (e) => change({ ...program, [key]: e.target.value });
+  return <details className="class-editor">
+    <summary>{programLabel(program)} · Programm ändern</summary>
+    <p>Maximal {maxBlock(program).toLocaleString('de-DE')} Ringe je Serie, insgesamt {(maxBlock(program) * program.blocks).toLocaleString('de-DE')} Ringe. Abweichungen für einzelne Klassen stehen unter „Wertungsklassen“.</p>
+    <div className="fields">
+      <label>Serien<input type="number" required min="1" max="20" value={program.blocks || ''}
+        onChange={(e) => change({ ...program, blocks: Number(e.target.value) })} /></label>
+      <label>Schuss je Serie<select value={program.size} onChange={(e) => change({ ...program, size: Number(e.target.value) })}>
+        <option>5</option><option>10</option></select></label>
+      <label>Ringwertung<select value={program.mode} onChange={field('mode')}>
+        {Object.entries(modes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
+      <label>Stand der Sportordnung<input required maxLength={250} value={program.version} onChange={field('version')} /></label>
+    </div>
+  </details>;
+}
+
 function ClassEditor({ rules, change }) {
   return <details className="class-editor">
     <summary>{rules.length} Wertungsklassen anzeigen und bearbeiten</summary>
@@ -229,6 +248,10 @@ function ClassEditor({ rules, change }) {
         <label>Am Starttag<input type="number" min="0" max="120" value={rule.minAgeOnDate ?? ''} onChange={update('minAgeOnDate')} /></label>
         <label>Startgeld (€)<input type="number" min="0" step=".01" placeholder="Standard" value={rule.fee == null ? '' : rule.fee / 100}
           onChange={(e) => change(rules.map((item, i) => i === index ? { ...item, fee: e.target.value === '' ? null : Math.round(e.target.value * 100) } : item))} /></label>
+        <label>Serien<input type="number" min="1" max="20" placeholder="Standard" value={rule.blocks ?? ''} onChange={update('blocks')} /></label>
+        <label>Ringwertung<select value={rule.mode ?? ''} onChange={update('mode')}>
+          <option value="">Wie Disziplin</option>
+          {Object.entries(modes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label>Qualifikation (Ringe)<input type="number" min="0" step=".1" value={rule.minimum ?? ''} onChange={update('minimum')} /></label>
         <label>Teamlimit<input type="number" min="0" step=".1" value={rule.teamMinimum ?? ''} onChange={update('teamMinimum')} /></label>
         <label>Nur mit Nachweis<input type="checkbox" checked={!!rule.manual} onChange={(e) => change(rules.map((item, i) => i === index ? { ...item, manual: e.target.checked } : item))} /></label>
@@ -236,7 +259,7 @@ function ClassEditor({ rules, change }) {
       </div>;
     })}
       <button className="text-button" type="button" onClick={() => change([...rules, blankClass])}>+ Klasse hinzufügen</button>
-      <button className="text-button" type="button" onClick={() => change([...rules, { ...blankClass, name: 'Beh I', min: 18, manual: true }])}>+ Sonderklasse mit Nachweis</button>
+      <button className="text-button" type="button" onClick={() => change([...rules, { ...blankClass, min: 18, manual: true }])}>+ Sonderklasse mit Nachweis</button>
   </details>;
 }
 
@@ -259,7 +282,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const [dirty, setDirty] = useState(!!saved);
   const [ranges, setRanges] = useState(() => saved?.ranges ?? [...new Map(config.disciplines.map(({ range, capacity, firstLane = 1 }) =>
     [rangeKey(range), { id: rangeKey(range), name: range, capacity, firstLane }])).values()]);
-  const [rows, setRows] = useState(() => saved?.rows ?? config.disciplines.map((row) => ({
+  const [rows, setRows] = useState(() => saved?.rows?.every((row) => row.program) ? saved.rows : config.disciplines.map((row) => ({
     ...row, area: rangeKey(row.range),
     times: config.slots.filter(({ disciplineId }) => disciplineId === row.id).map(({ minutes }) => formatTime(minutes)).sort(),
   })));
@@ -281,7 +304,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   }
   const updateRow = (id, patch) => setRows(rows.map((row) => row.id === id ? { ...row, ...patch } : row));
   const updateRange = (id, patch) => setRanges(ranges.map((area) => area.id === id ? { ...area, ...patch } : area));
-  function addRow(template = { id: crypto.randomUUID(), name: '', classes: [blankClass] }) {
+  function addRow(template = { id: crypto.randomUUID(), name: '', classes: [blankClass], program: { ...standardProgram(''), version: 'Eigene Ausschreibung' } }) {
     setRows([...rows, { ...template, area: ranges[0].id, duration: 45, times: ['09:00'] }]);
     setTemplateId('');
     setNotice('');
@@ -431,11 +454,39 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
           </section>
           <section className="panel spaced" data-section="Disziplinen" hidden={section !== 'Disziplinen'}>
             <h2>Disziplinen und Klassen</h2>
+            {!!demo.ruleHistory?.length && <details>
+              <summary>Frühere Regelstände ansehen</summary>
+              {demo.ruleHistory.map((item) => <details className="office-row" key={item.version}>
+                <summary>Stand {item.version} · ersetzt am {new Date(item.replacedAt).toLocaleString('de-DE')} durch {item.actor}</summary>
+                {item.disciplines.map((d) => <details key={d.id}>
+                  <summary>{d.name} · {d.program.version} · {programLabel(d.program)}</summary>
+                  {d.classes.map((c) => <p key={c.name}>{c.name} · {c.min}–{c.max ?? 'offen'} Jahre · {programLabel(programFor(d, c.name))} · Limit Einzel / Mannschaft: {c.minimum || '–'} / {c.teamMinimum || '–'}</p>)}
+                </details>)}
+              </details>)}
+            </details>}
             <p>Prüfe die Liste unten. Fehlt eine Disziplin? Wähle sie aus der Vorlage aus.</p>
             <button type="button" className="text-button" onClick={() => {
+              let count = 0;
+              setRows(rows.map((row) => {
+                const template = kyffhaeuserTemplates.find((d) => d.id === row.id);
+                const missing = template?.classes.filter((rule) => rule.manual &&
+                  !row.classes.some((c) => c.name.trim().toLowerCase() === rule.name.toLowerCase())) ?? [];
+                count += missing.length;
+                return { ...row, classes: [...row.classes, ...missing] };
+              }));
+              setNotice(count ? `${count} Sonderklassen ergänzt. Bitte die Angaben prüfen.` : 'Alle vorgesehenen Sonderklassen sind bereits vorhanden.');
+            }}>Fehlende Sonderklassen Beh I und Beh II ergänzen</button>
+            <button type="button" className="text-button" onClick={() => {
               if (!window.confirm('Ringlimits für passende Standardklassen aus der BM-Tabelle 2026 ersetzen?')) return;
-              setRows(rows.map((row) => ({ ...row, classes: withLimits(row.id, row.classes) })));
-              setNotice('Limits für passende Klassen von LG, LP, KK, EM, SP, LG-A und KK-A übernommen. Bitte vor dem Speichern prüfen.');
+              let skipped = 0;
+              setRows(rows.map((row) => ({ ...row, classes: withLimits(row.id, row.classes).map((rule, i) => {
+                if (rule === row.classes[i]) return rule;
+                const p = programFor(row, rule.name), standard = standardProgram(row.id);
+                if (p.mode === standard.mode && p.blocks * p.size === standard.blocks * standard.size) return rule;
+                skipped++;
+                return row.classes[i];
+              }) })));
+              setNotice(`BM-Limits für passende Klassen übernommen. ${skipped} wegen abweichender Schusszahl oder Ringwertung übersprungen.`);
             }}>Qualifikationslimits BM 2026 übernehmen</button>
             <div className="fields">
               <label>Kyffhäuser-Vorlage (BM 2026)
@@ -453,6 +504,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                 <div className="fields">
                   <label>Disziplin<input name={`${row.id}.name`} required value={row.name} onChange={(e) => updateRow(row.id, { name: e.target.value })} /></label>
                 </div>
+                <ProgramEditor program={row.program} change={(program) => updateRow(row.id, { program })} />
                 <ClassEditor rules={row.classes} change={(classes) => updateRow(row.id, { classes })} />
                 <button className="text-button" type="button" disabled={rows.length === 1} onClick={() => {
                   if (window.confirm(`${row.name || 'Diese Disziplin'} mit allen Klassen und Zeiten entfernen?`)) setRows(rows.filter(({ id }) => id !== row.id));
@@ -498,10 +550,11 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
           <p>{formatDate(preview.event.date)} · {preview.event.place}</p>
           {preview.disciplines.map((d) => <div className="office-row" key={d.id}>
             <strong>{d.name} · {formatFee(d.fee)}</strong>
+            <p>{programLabel(d.program)} · {d.program.version}</p>
             <p>{d.range} · Stand {d.firstLane ?? 1} bis {(d.firstLane ?? 1) + d.capacity - 1} · {d.duration} Minuten</p>
             <p>Starts: {preview.slots.filter((s) => s.disciplineId === d.id).map((s) => formatTime(s.minutes)).sort().join(', ')} Uhr</p>
             <details><summary>{d.classes.length} Klassen prüfen</summary>
-              {d.classes.map((c, i) => <p key={i}>{c.name} · {formatFee(c.fee ?? d.fee)}</p>)}</details>
+              {d.classes.map((c, i) => <p key={i}>{c.name} · {programLabel(programFor(d, c.name))} · {formatFee(c.fee ?? d.fee)}</p>)}</details>
           </div>)}
           {preview.blocks?.map((b, i) => <p key={i}>Pause: {b.range} · {b.lane ? `Stand ${b.lane}` : 'alle Stände'} · {formatTime(b.start)} bis {formatTime(b.end)} Uhr</p>)}
           <p>Waffenübergabe: {preview.event.buffer ?? 0} Minuten</p>

@@ -13,6 +13,7 @@ import { roleNames } from './roles';
 import Invoice from './Invoice';
 import { Calendar, Operations, ProxyForm, Results, championshipGroups, download } from './Operations';
 import './styles.css';
+import { programLabel, formatRings, mixedBand } from './scoring';
 
 const navigation = [
   { id: 'overview', label: 'Übersicht', icon: LayoutDashboard },
@@ -82,6 +83,9 @@ function EntryTable({ entries, config, updateTeam }) {
                   <select aria-label={`Mannschaft für ${discipline.name}`} value={team ?? ''} onChange={(event) => updateTeam(slot.id, event.target.value)}>
                     <option value="">{teamRequested ? 'Gewünscht · offen' : 'Kein Wunsch'}</option>
                     {Array.from({ length: 20 }, (_, i) => <option key={i}>{`M${i + 1}`}</option>)}
+                    {mixedBand(discipline.id, category) && <optgroup label="Gemischt · Mehrheitsklasse">
+                      {Array.from({ length: 20 }, (_, i) => <option value={`G${i + 1}`} key={i}>Gemischt {i + 1}</option>)}
+                    </optgroup>}
                   </select>
                 ) : (team || (teamRequested ? 'Gewünscht' : '–'))}
               </td>
@@ -307,7 +311,8 @@ function Registration({ demo, member, registration, change, command, navigate })
               }}>
                 <strong>{name} · {formatFee(q.fee)}</strong>
                 <span>{demo.eligibleClasses[id]}</span>
-                {!q.passed && <span>Nachweis über {q.minimum} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
+                <span>{programLabel(q.program)}</span>
+                {!q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>;
             })}</div>
             {!!demo.bookedElsewhere?.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
@@ -544,7 +549,7 @@ function Review({ demo, release, navigate, command }) {
 }
 
 function StartCards({ entries, member, config }) {
-  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber }) => (
+  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber, program }) => (
     <article key={slot.id} className="start-card">
       <div className="eyebrow">Startkarte · Nr. {startNumber}</div>
       <h3>{discipline.name}</h3>
@@ -554,6 +559,7 @@ function StartCards({ entries, member, config }) {
         <div><dt>Verein / Kameradschaft</dt><dd>{member.club}</dd></div>
       </dl>
       <p>{category} · {discipline.range}{team && ` · Mannschaft ${team}`}</p>
+      <p>{programLabel(program)}</p>
       <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' (Vortag)'}</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div><div><dt>Gebuchter Stand</dt><dd>Stand {lane}</dd></div></dl>
       <p className="write-in">Scheibennummern: __________________________________</p>
     </article>

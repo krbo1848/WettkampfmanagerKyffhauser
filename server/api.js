@@ -8,7 +8,8 @@ import {
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
 import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, today } from './season.js';
-import { standings, starts, sum, teams } from './results.js';
+import { standings, starts, teamLeader, teams } from './results.js';
+import { complete, mixedBand, modes, programFor, programLabel, sameProgram, sum, validScore } from '../src/scoring.js';
 import { pdf } from './documents.js';
 import { configuredMail, mailCodes, notify, validEmail } from './mail.js';
 
@@ -60,6 +61,9 @@ function validateConfig(config) {
       [discipline.name, discipline.range].every(isText) && isInteger(discipline.capacity, 1, 100) &&
       isInteger(discipline.duration, 1, 720) && isInteger(discipline.fee, 0, 999900),
     'Ungültige Disziplin.');
+    const p = discipline.program;
+    requireRule(isText(p?.version) && [5, 10].includes(p.size) && isInteger(p.blocks, 1, 20) &&
+      typeof p.mode === 'string' && Object.hasOwn(modes, p.mode), `${discipline.name}: Bitte Wertungsprogramm prüfen.`);
     const key = rangeKey(discipline.range);
     const firstLane = discipline.firstLane === undefined ? 1 : discipline.firstLane;
     requireRule(isInteger(firstLane, 1, 999), 'Ungültige erste Standnummer.');
@@ -79,6 +83,11 @@ function validateConfig(config) {
         (max === null || isInteger(max, min, 120)) && ['offen', 'w', 'm', 'd'].includes(division) &&
         (minAgeOnDate == null || isInteger(minAgeOnDate, 0, max ?? 120)), `${discipline.name}: Ungültige oder doppelte Klasse.`);
       classes.add(name.toLowerCase());
+      const program = programFor(discipline, name);
+      requireRule(isInteger(program.blocks, 1, 20) && typeof program.mode === 'string' && Object.hasOwn(modes, program.mode) &&
+        validScore(entry.minimum ?? 0, program, program.blocks) &&
+        validScore(entry.teamMinimum ?? 0, program, 3 * program.blocks),
+      `${discipline.name} · ${name}: Serien und Qualifikationsgrenzen passen nicht zu ${programLabel(program)}.`);
       if (entry.manual) continue;
       const overlap = accepted.some((other) =>
         min <= (other.max ?? Infinity) && other.min <= (max ?? Infinity) &&
@@ -139,23 +148,32 @@ function clubWeaponBookings(demo, member) {
 }
 
 function classFor(demo, member, discipline) {
-  return demo.exceptions?.[member.number]?.[discipline.id]?.category || eligibleClass(discipline, demo.config.event.date, member);
+  const category = demo.exceptions?.[member.number]?.[discipline.id]?.category;
+  const rule = discipline.classes.find((c) => c.name === category);
+  return eligibleClass(rule ? { classes: [{ ...rule, manual: false }] } : discipline, demo.config.event.date, member);
+}
+
+function qualificationDays(demo, root) {
+  const source = root?.events.find((day) => day.id === demo.source);
+  return source ? root.events.filter((day) => (day === source || (source.series && source.series === day.series)) &&
+    day.publication === 'final' && day.config.event.date < demo.config.event.date) : [];
 }
 
 function qualification(demo, member, discipline, category, root) {
   const rule = discipline.classes.find((item) => item.name === category);
+  const program = programFor(discipline, category);
   const minimum = rule?.minimum ?? 0;
   const exception = demo.exceptions?.[member.number]?.[discipline.id];
-  const source = root?.events.find((day) => day.id === demo.source);
-  const previous = source ? root.events.filter((day) => (day === source || (source.series && source.series === day.series)) &&
-    day.publication === 'final' && day.config.event.date < demo.config.event.date) : [];
+  const previous = qualificationDays(demo, root);
   const scores = previous.flatMap((day) => (day.registrations[member.number]?.entries ?? [])
-    .filter((entry) => entry.series?.length && resolveEntry(entry, day.config).discipline.id === discipline.id)
+    .filter((entry) => complete(entry) && sameProgram(entry.program, program) &&
+      entry.program.version !== 'Altbestand' && resolveEntry(entry, day.config).discipline.id === discipline.id)
     .map((entry) => sum(entry.series)));
   const score = scores.length ? Math.max(...scores) : null;
-  const manual = exception?.score ?? null;
-  return { fee: rule?.fee ?? discipline.fee, minimum, teamMinimum: rule?.teamMinimum ?? 0, score: manual ?? score,
-    passed: !minimum || (manual ?? score ?? -1) >= minimum || !!exception?.approved };
+  const compatible = exception?.program && sameProgram(exception.program, program);
+  const manual = compatible ? exception.score : null;
+  return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum: rule?.teamMinimum ?? 0, score: manual ?? score,
+    passed: !minimum || (manual ?? score ?? -1) >= minimum || !!(compatible && exception.approved) };
 }
 
 function saveRegistration(demo, member, payload, root, late = false) {
@@ -198,6 +216,29 @@ function saveRegistration(demo, member, payload, root, late = false) {
     question: payload.status === 'draft' ? previous.question : undefined };
 }
 
+function teamIssue(day, group, root) {
+  if (group.length !== 3) return `Mannschaft unvollständig (${group.length} von 3 Starts)`;
+  const leader = teamLeader(group);
+  if (!group.every((r) => sameProgram(r.program, leader.program) && r.program.version === leader.program.version))
+    return 'Unterschiedliche Wertungsprogramme';
+  if (leader.team.startsWith('G') && group.every((r) => r.category === leader.category))
+    return 'Für eine reine Klasse bitte eine M-Mannschaft wählen';
+  const limit = leader.discipline.classes.find((c) => c.name === leader.category)?.teamMinimum;
+  if (!limit) return '';
+  if (day.source) {
+    const numbers = new Set(group.map((r) => r.member.number));
+    const qualified = qualificationDays(day, root).some((source) =>
+      teams(starts({ ...source, members: root.members })).some((team) =>
+        team.length === 3 && teamLeader(team).category === leader.category &&
+        team.every((r) => numbers.has(r.member.number) && r.discipline.id === leader.discipline.id &&
+          r.program.version !== 'Altbestand' && sameProgram(r.program, leader.program) && complete(r)) &&
+        sum(team.map((r) => sum(r.series))) >= limit));
+    return qualified ? '' : `Keine gemeinsame Mannschaftswertung ab ${limit} Ringen nachgewiesen`;
+  }
+  const scores = group.map((r) => qualification(day, r.member, r.discipline, r.category, root).score);
+  return scores.every((s) => s != null) && sum(scores) >= limit ? '' : `Teamlimit ${limit} nicht nachgewiesen`;
+}
+
 function clubTasks(day, reviewer, root) {
   const rows = starts(day, ['submitted', 'confirmed']).filter((r) => r.member.club === reviewer.club);
   const issues = {};
@@ -212,10 +253,7 @@ function clubTasks(day, reviewer, root) {
     if (!qualification(day, r.member, r.discipline, r.category, root).passed) issues[r.member.number] = 'Qualifikation prüfen';
   }
   for (const group of teams(rows)) {
-    const checks = group.map((r) => qualification(day, r.member, r.discipline, r.category, root));
-    const limit = checks[0].teamMinimum;
-    const issue = group.length !== 3 ? `Mannschaft unvollständig (${group.length}/3)`
-      : limit && (checks.some((c) => c.score == null) || sum(checks.map((c) => c.score)) < limit) ? 'Teamlimit prüfen' : '';
+    const issue = teamIssue(day, group, root);
     if (issue) for (const r of group) issues[r.member.number] = issue;
   }
   return { issues, questions };
@@ -245,7 +283,9 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
     return;
   }
   const entry = registration.entries.find((start) => start.slotId === slotId);
-  requireRule(entry && typeof team === 'string' && /^(M[1-9]\d?)?$/.test(team), 'Ungültige Mannschaftszuordnung.');
+  requireRule(entry && typeof team === 'string' && /^([MG][1-9]\d?)?$/.test(team), 'Ungültige Mannschaftszuordnung.');
+  requireRule(!team.startsWith('G') || mixedBand(resolveEntry(entry, demo.config).discipline.id, entry.category),
+    'Für diese Klasse ist keine automatische gemischte Mannschaft vorgesehen.');
   entry.team = team;
   requireRule(teams(starts(demo, ['submitted', 'confirmed'])).every((group) => group.length <= 3), 'Die Mannschaft ist bereits voll.', 409);
 }
@@ -253,12 +293,8 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
 function teamProblems(day, root) {
   const problems = [];
   for (const group of teams(starts(day, ['submitted', 'confirmed']))) {
-    const first = group[0];
-    const checks = group.map((r) => qualification(day, r.member, r.discipline, r.category, root));
-    const limit = checks[0].teamMinimum;
-    const reason = group.length !== 3 ? `${group.length} von 3 Starts zugeordnet`
-      : limit && (checks.some((c) => c.score == null) || sum(checks.map((c) => c.score)) < limit)
-        ? `Teamlimit ${limit} nicht nachgewiesen` : '';
+    const first = teamLeader(group);
+    const reason = teamIssue(day, group, root);
     if (reason) problems.push(`${first.member.club} · ${first.discipline.name} · ${first.category} · ${first.team}: ${reason}.`);
   }
   return problems;
@@ -310,7 +346,7 @@ function snapshot(demo, user, root) {
   const related = root.events.filter((day) => !day.unpublished && day.series && day.series === demo.series &&
     (internal || (role && day.publication)));
   const released = internal || (role && demo.publication) ? starts(demo) : [];
-  const scored = released.filter((r) => r.series?.length).length;
+  const scored = released.filter(complete).length;
   const absent = released.filter((r) => r.absent).length;
   const visibleDays = root.events.filter((day) => admin || !day.unpublished);
   return {
@@ -334,6 +370,7 @@ function snapshot(demo, user, root) {
     expired: expired(demo.config.event.reportUntil) || expired(demo.config.event.reviewUntil),
     audit: admin ? root.audit.slice(-50).reverse() : undefined,
     exceptions: admin ? demo.exceptions : undefined,
+    ruleHistory: admin ? demo.ruleHistory : undefined,
     publication: demo.publication ?? 'internal',
     standings: internal || (role && ['preliminary', 'final'].includes(demo.publication)) ? standings(demo) : [],
     combined: related.length > 1 ? standings(demo, related) : null,
@@ -615,11 +652,29 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       'Die Einstellungen wurden inzwischen geändert. Bitte öffne den Termin erneut.', 409);
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
     validateConfig(config);
+    for (const other of root.events.filter((d) => d.id !== demo.id && d.series === demo.series && !d.unpublished)) {
+      for (const d of config.disciplines) {
+        const existing = other.config.disciplines.find((item) => item.id === d.id);
+        if (!existing) continue;
+        for (const { name } of d.classes) {
+          if (!existing.classes.some((c) => c.name === name)) continue;
+          const a = programFor(d, name), b = programFor(existing, name);
+          requireRule(sameProgram(a, b) && a.version === b.version,
+            `${d.name} · ${name}: Bitte dasselbe Programm wie am ${other.config.event.date} verwenden (${programLabel(b)}, ${b.version}).`, 409);
+        }
+      }
+    }
     const championship = root.championships.find((c) => c.id === demo.series);
     requireRule(Number(config.event.date.slice(0, 4)) === championship.year,
       `Dieser Tag gehört zur Saison ${championship.year}. Für ein anderes Jahr bitte eine neue Meisterschaft anlegen.`);
     requireRule(!root.events.some((d) => d.id !== demo.id && ['title', 'place', 'date'].every((key) =>
       d.config.event[key] === config.event[key])), 'Dieser Termin besteht bereits. Bitte Name, Ort oder Datum ändern.', 409);
+    const rules = (settings) => settings.disciplines.map(({ id, name, classes, program }) => ({ id, name, classes, program }));
+    const previousRules = rules(demo.config);
+    if (!isDeepStrictEqual(previousRules, rules(config))) {
+      demo.ruleHistory = [...(demo.ruleHistory ?? []), { version: demo.configVersion ?? 0,
+        replacedAt: new Date().toISOString(), actor: user.number, disciplines: previousRules }];
+    }
     demo.config = config;
     demo.configVersion = (demo.configVersion ?? 0) + 1;
     delete demo.unpublished;
@@ -715,9 +770,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       (score === null || (Number.isFinite(score) && score >= 0 && score <= 10000)) &&
       !day.registrations[number]?.entries.some((entry) => resolveEntry(entry, day.config).discipline.id === disciplineId),
     'Nachweis, Klasse und vorhandene Starts prüfen.');
+    const person = day.members.find((m) => m.number === number);
+    const className = category || eligibleClass(discipline, day.config.event.date, person);
+    const rule = discipline.classes.find((c) => c.name === className);
+    const program = programFor(discipline, className);
+    requireRule(rule && eligibleClass({ classes: [{ ...rule, manual: false }] }, day.config.event.date, person),
+      'Alter oder Wertungsgruppe passen nicht zur gewählten Klasse.');
+    requireRule(score === null || ((body.mode ?? 'whole') === program.mode && validScore(score, program, program.blocks)),
+      `Der Nachweis muss zum Programm passen: ${programLabel(program)}.`);
     day.exceptions ??= {};
     day.exceptions[number] ??= {};
-    day.exceptions[number][disciplineId] = { score, approved: approved === true, category, reason };
+    day.exceptions[number][disciplineId] = { score, approved: approved === true, category, reason, program };
   }));
   app.post('/control', mutate(['control', 'range'], (day, user, body) => {
     const reg = day.registrations[body.number];
@@ -740,8 +803,10 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule((body.revision ?? 0) === (entry.revision ?? 0), 'Dieser Start wurde inzwischen geändert. Bitte die neuen Angaben prüfen.', 409);
     const { series, targets, present, checked, absent } = body;
     requireRule([present, checked, absent].every((v) => typeof v === 'boolean') && typeof targets === 'string' && targets.length <= 120 &&
-      Array.isArray(series) && series.length <= 20 && series.every((n) => Number.isFinite(n) && n >= 0 && n <= 109 && Number.isInteger(n * 10)) &&
-      (!series.length || (present && checked && !absent)) && (!absent || (!present && !checked)), 'Anwesenheit, Kontrolle und 10er-Serien (0–109) prüfen.');
+      Array.isArray(series) && (!series.length || (present && checked && !absent)) &&
+      (!absent || (!present && !checked)), 'Anwesenheit, Kontrolle und Nichtantritt prüfen.');
+    requireRule(series.length <= entry.program.blocks && series.every((n) => validScore(n, entry.program)),
+      `Serien prüfen: ${programLabel(entry.program)}.`);
     Object.assign(entry, { present, checked, absent, targets, series, revision: (entry.revision ?? 0) + 1 });
   }));
   app.post('/publish', mutate('state', (day, user, { stage, reviewed }) => {
@@ -749,7 +814,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(rows.length && ((!day.publication && stage === 'preliminary') ||
       (day.publication === 'preliminary' && ['internal', 'final'].includes(stage))), 'Diese Freigabe ist nicht möglich.', 409);
     if (stage === 'final') {
-      requireRule(rows.every((r) => r.absent || r.series?.length), 'Es fehlen Ergebnisse.', 409);
+      requireRule(rows.every((r) => r.absent || complete(r)), 'Es fehlen noch Serien oder Nichtantritte.', 409);
       requireRule(reviewed === true || !standings(day).some((g) => g.scores.some((r) => r.review)), 'Gleichstände vor der endgültigen Freigabe prüfen.', 409);
     }
     day.publication = stage === 'internal' ? null : stage;

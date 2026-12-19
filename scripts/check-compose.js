@@ -32,7 +32,7 @@ try {
   const counts = (db) => backup('psql', '-h', 'db', '-U', 'portal', '-d', db, '-Atc',
     `SELECT (SELECT count(*) FROM championships), (SELECT count(*) FROM event_days),
       (SELECT count(*) FROM members), (SELECT count(DISTINCT number) FROM starts), (SELECT count(*) FROM score_series)`);
-  assert.equal(counts('wettkampf'), '2|6|5|6|9');
+  assert.equal(counts('wettkampf'), '2|6|5|6|6');
   assert.equal(counts('restore_test'), counts('wettkampf'));
   console.log('Compose, Saison und Wiederherstellung erfolgreich geprüft.');
 } finally {

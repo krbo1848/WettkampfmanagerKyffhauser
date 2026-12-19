@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { complete, formatRings, maxBlock, modes, programLabel, sum, validScore } from './scoring';
 import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
 
@@ -134,7 +135,7 @@ export function Qualifications({ demo, command }) {
   const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
   return <section className="panel spaced">
     <h2>Qualifikation und Sonderfreigaben</h2>
-    <p>Das Ringlimit wird je Wertungsklasse unter Konfiguration → Disziplinen hinterlegt. Bei Übernahme zählt das endgültige Einzelergebnis derselben Disziplin.</p>
+    <p>Für die Übernahme müssen Disziplin, Serien und Ringwertung übereinstimmen. Es zählen nur endgültige Ergebnisse.</p>
     <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
       <option value="">Nur manuelle Nachweise</option>
       {demo.events.filter((day) => day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
@@ -147,6 +148,8 @@ export function Qualifications({ demo, command }) {
         <label>Mitglied<select name="number" required>{demo.members.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.number}</option>)}</select></label>
         <label>Disziplin<select value={disciplineId} onChange={(e) => setDiscipline(e.target.value)}>{demo.config.disciplines.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
         <label>Nachgewiesene Ringe<input type="number" step=".1" min="0" name="score" /></label>
+        <label>Wertung des Nachweises<select name="mode" key={disciplineId} defaultValue={discipline.program.mode}>
+          {Object.entries(modes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label>Klassenfreigabe<select key={disciplineId} name="category"><option value="">Automatische Klasse</option>{discipline.classes.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>
         <label>Nachweis / Begründung<input name="reason" required maxLength="250" /></label>
       </div>
@@ -155,7 +158,7 @@ export function Qualifications({ demo, command }) {
       <p role="status">{notice}</p>
     </form>
     {Object.entries(demo.exceptions ?? {}).flatMap(([number, list]) => Object.entries(list).map(([id, item]) =>
-      <p key={number + id}>{number} · {id} · {item.category || 'Automatisch'} · {item.score ?? '–'} Ringe {item.approved && '· Ausnahme'} · {item.reason}</p>))}
+      <p key={number + id}>{number} · {id} · {item.category || 'Automatisch'} · {item.score ?? '–'} Ringe · {item.program ? programLabel(item.program) : 'Bitte Wertung neu bestätigen'} {item.approved && '· Ausnahme'} · {item.reason}</p>))}
   </section>;
 }
 
@@ -200,22 +203,27 @@ function ResultForm({ row, command }) {
   const [edit, setEdit] = useState(null);
   const current = edit ?? row;
   const stale = edit && edit.revision !== row.revision;
-  const values = current.series?.length ? current.series : ['', '', ''];
+  const p = row.program;
+  const values = Array.from({ length: p.blocks }, (_, i) => current.series?.[i] ?? '');
   const numbers = values.filter((s) => String(s).trim()).map((s) => Number(String(s).replace(',', '.')));
   const gap = values.some((s, i) => !String(s).trim() && values.slice(i + 1).some((n) => String(n).trim()));
+  const invalid = numbers.some((n) => !validScore(n, p));
+  const partial = numbers.length > 0 && numbers.length < p.blocks;
   function update(changes) {
     setNotice('');
     setEdit({ ...current, ...changes });
   }
   return <form onSubmit={async (e) => {
     const v = data(e);
-    if (gap || stale) return;
+    if (gap || stale || invalid) return;
     if (await command('/result', { number: row.member.number, slotId: row.slot.id, revision: current.revision, targets: v.targets, series: numbers,
       checked: !!v.checked, present: !!v.present, absent: !!v.absent })) {
       setEdit(null);
-      setNotice('Gespeichert.');
+      setNotice(partial ? 'Zwischenstand gespeichert. Noch nicht in der Rangliste.' : 'Gespeichert.');
     }
   }}>
+    <p><strong>{programLabel(p)}</strong> · {p.version}</p>
+    <p>Höchstens {formatRings(maxBlock(p), p)} Ringe je Serie.</p>
     <div className="import-form">
       {[['present', 'Anwesend'], ['checked', 'Waffenkontrolle'], ['absent', 'Nicht angetreten']].map(([key, title]) =>
         <label key={key}><input type="checkbox" name={key} checked={!!current[key]} onChange={(e) => update({ [key]: e.target.checked })} /> {title}</label>)}
@@ -223,15 +231,15 @@ function ResultForm({ row, command }) {
     <div className="fields">
       <label>Scheibennummern<input name="targets" value={current.targets ?? ''} onChange={(e) => update({ targets: e.target.value })} /></label>
       {values.map((value, i) => <label key={i}>{i + 1}. Serie
-        <input inputMode="decimal" pattern="[0-9]{1,3}([.,][0-9])?" value={value}
+        <input inputMode={p.mode === 'whole' ? 'numeric' : 'decimal'} pattern={p.mode === 'whole' ? '[0-9]{1,3}' : '[0-9]{1,3}([.,][0-9])?'} value={String(value).replace('.', ',')}
           onChange={(e) => update({ series: values.with(i, e.target.value) })} /></label>)}
     </div>
-    {values.length < 20 && <button className="text-button" type="button" onClick={() => update({ series: [...values, ''] })}>Weitere Serie</button>}
-    <p><strong>Summe: {numbers.every(Number.isFinite) ? numbers.reduce((a, b) => a + b, 0).toLocaleString('de-DE') : '–'} Ringe</strong></p>
+    <p><strong>Summe: {invalid ? '–' : formatRings(sum(numbers), p)} Ringe</strong> · {numbers.length} von {p.blocks} Serien</p>
+    {invalid && <p role="alert">Bitte {modes[p.mode]} von 0 bis {formatRings(maxBlock(p), p)} eintragen.</p>}
     {gap && <p role="alert">Bitte die Serien der Reihe nach eintragen.</p>}
     {stale && <p role="alert">Dieser Start wurde an einem anderen Arbeitsplatz geändert. Deine Eingaben sind noch sichtbar.
       {' '}<button type="button" className="text-button" onClick={() => setEdit(null)}>Eigene Eingaben verwerfen und aktuellen Stand laden</button></p>}
-    <button className="button" disabled={gap || stale}>Start speichern</button> <span role="status">{notice}</span>
+    <button className="button" disabled={gap || stale || invalid}>{partial ? 'Zwischenstand speichern' : 'Start speichern'}</button> <span role="status">{notice}</span>
   </form>;
 }
 
@@ -317,7 +325,7 @@ export function Operations({ demo, command }) {
         <p>Nur freigegebene Starts. Serien in Schussreihenfolge eintragen. Eine leere Eingabe speichert nur die Kontrolle.</p>
         {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.member.number + r.slot.id} className="office-row">
           <summary>Nr. {r.startNumber} · {formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
-            r.series?.length ? `${r.series.reduce((a, b) => a + b, 0).toLocaleString('de-DE')} Ringe` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
+            complete(r) ? `${formatRings(sum(r.series), r.program)} Ringe` : r.series?.length ? `${r.series.length} von ${r.program.blocks} Serien` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
           {demo.publication !== 'final' && !demo.archived ? <ResultForm row={r} command={command} /> : <p>Wertung abgeschlossen.</p>}
         </details>)}
       </>}
@@ -396,10 +404,11 @@ export function Results({ demo, command }) {
     {!standings.length && <p>Es liegen noch keine sichtbaren Ergebnisse vor.</p>}
     {standings.map((group, i) => <div key={i} className="office-row">
       <h2>{group.name} · {group.category} · {group.kind}</h2>
+      <p>{programLabel(group.program)} · {group.program.version}</p>
       <div className="table-scroll entry-table"><table>
         <thead><tr><th>Platz</th><th>Name</th><th>Verein</th><th>Serien / Einzelringe</th><th>Summe</th></tr></thead>
         <tbody>{group.scores.map((s, j) => <tr key={j}><td data-label="Platz">{s.rank} {s.review && (publication === 'final' ? 'geteilt' : '· prüfen')}</td><td>{s.name}</td>
-          <td>{s.club}</td><td data-label="Ringe">{s.series.join(' · ')}{s.spread != null && ` (Δ ${s.spread})`}</td><td data-label="Summe"><strong>{s.total}</strong></td></tr>)}</tbody>
+          <td>{s.club}</td><td data-label="Ringe">{s.series.map((n) => formatRings(n, group.program)).join(' · ')}{s.spread != null && ` (Δ ${formatRings(s.spread, group.program)})`}</td><td data-label="Summe"><strong>{formatRings(s.total, group.program)}</strong></td></tr>)}</tbody>
       </table></div>
     </div>)}
   </section>;

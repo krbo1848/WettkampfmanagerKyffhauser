@@ -1,3 +1,5 @@
+import { standardProgram } from './scoring.js';
+
 // Administrative class data: KB-Sportordnung 28.02.2023, IX (42a/b);
 // BM-Ausschreibung 01.04.2026, §§ 6–9. No schedule or fees are imported.
 const generalClasses = [
@@ -26,7 +28,14 @@ const ageBands = [
 ];
 
 const fromAge = (age) => generalClasses.filter(({ min }) => min >= age);
-const template = (id, name, classes, reference, note) => ({ id, name, classes, reference, note });
+const template = (id, name, classes, reference, note) => {
+  const rules = classes.map((rule) => rule.min < 15 && ['lg', 'lp', 'lga'].includes(id)
+    ? { ...rule, blocks: 2 } : rule);
+  if (['lg', 'lp', 'lga', 'lpa', 'kk', 'kka', 'em', 'sp-kk', 'sp-gk'].includes(id)) {
+    rules.push({ ...openClass('Beh I', 18, 50), manual: true }, { ...openClass('Beh II', 51, null), manual: true });
+  }
+  return { id, name, classes: rules, reference, note, program: standardProgram(id) };
+};
 
 export const kyffhaeuserTemplates = [
   template('lg', 'Luftgewehr', generalClasses, 'BM 2026 § 7.1'),

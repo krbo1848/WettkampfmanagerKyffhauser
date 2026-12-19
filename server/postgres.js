@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import pg from 'pg';
 import { prepareSeason } from './season.js';
+import { decodeSeason } from './storage.js';
 
 // Parent tables precede their dependents. Identifiers are constants, never user input.
 const keys = {
@@ -52,7 +53,7 @@ function split({ members, events, audit, championships, ...meta }) {
           rows.controls.push({ start_number: number, data: { checked, present, targets } });
         if (series || revision || absent !== undefined) {
           rows.results.push({ start_number: number, revision: revision ?? 0, data: { absent, hasSeries: !!series } });
-          series?.forEach((score, pos) => rows.score_series.push({ start_number: number, pos, score }));
+          series?.forEach((score, pos) => rows.score_series.push({ start_number: number, pos, tenths: Math.round(score * 10) }));
         }
       });
     }
@@ -86,7 +87,7 @@ function join(rows) {
     if (r.data.hasSeries) entry.series = [];
     if (r.data.absent !== undefined) entry.absent = r.data.absent;
   }
-  for (const r of rows.score_series) starts.get(r.start_number).series.push(r.score);
+  for (const r of rows.score_series) starts.get(r.start_number).series.push(r.tenths / 10);
   const championships = rows.championships.filter((c) => c.name).map(({ pos, ...c }) => c);
   return { ...rows.portal_meta[0].data, championships, members: [...members.values()], events: [...days.values()], audit: rows.audit };
 }
@@ -121,7 +122,7 @@ function importSource(path, seed) {
   try {
     db.exec('BEGIN');
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-    const root = JSON.parse(db.prepare('SELECT data FROM portal WHERE id=1').get().data);
+    const root = decodeSeason(db.prepare('SELECT data FROM portal WHERE id=1').get().data);
     const pdfs = db.prepare("SELECT name FROM sqlite_master WHERE name='announcements'").get()
       ? db.prepare('SELECT * FROM announcements').all() : [];
     return { root, pdfs };
@@ -161,7 +162,8 @@ export async function postgresStore(options, seed, path) {
         assert.ok(isDeepStrictEqual(await read(client), root), 'Datenübernahme unvollständig. Abbruch.');
       } else {
         assert.equal(!!meta.data.mailLogin, !!seed().mailLogin, 'Demo und Mailbetrieb benötigen getrennte Datenbanken.');
-        if ((await client.query('SELECT 1 FROM championships WHERE name IS NULL LIMIT 1')).rowCount) {
+        if ((await client.query(`SELECT 1 FROM championships WHERE name IS NULL
+          UNION ALL SELECT 1 FROM disciplines WHERE NOT data ? 'program' LIMIT 1`)).rowCount) {
           const legacy = await read(client);
           const before = split(legacy);
           await persist(client, before, split(prepareSeason(legacy)), []);

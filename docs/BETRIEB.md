@@ -32,6 +32,8 @@ Für automatisierte Tests mit einer separaten PostgreSQL-Testdatenbank die `PG*`
 
 ## Sicherungen und Wiederherstellung
 
+Vor dem ersten Start mit Phase 3 eine Sicherung anlegen. PostgreSQL ersetzt `score_series.score` (Ringe) transaktional durch `score_series.tenths` (ganzzahlige Zehntel). SQLite schreibt Serien beim nächsten Speichern als ganzzahlige Zehntel. Ältere Programmversionen benötigen bei einem Rückwechsel die zugehörige alte Sicherung. Manuelle Nachweise ohne gespeichertes Wertungsverfahren bitte im Wettkampfbüro erneut bestätigen.
+
 Auf einem Rechner mit Docker und Compose ab 2.20.2 im Projektordner `npm run test:compose` ausführen. Der Test startet eine eigene Demo mit zufälligem Projektnamen und Port. Er wartet auf die erste automatische Sicherung, stellt sie in einer zweiten Datenbank wieder her und vergleicht die Anzahl der Meisterschaften, Termine, Mitglieder, Startnummern und Serien. Danach entfernt er die Container und Volumes des Testprojekts.
 
 **PostgreSQL:** Der Compose-Dienst `backup` erzeugt täglich einen `pg_dump` im Custom-Format und prüft das Inhaltsverzeichnis. Dateien älter als 14 Tage werden bereinigt. Für einen Rücksicherungstest mit PostgreSQL 17 eine leere Datenbank anlegen und `pg_restore --exit-on-error --no-owner -d ZIELDATENBANK DATEI.dump` ausführen. Inhalt vor Umschaltung prüfen. Das Sicherungsvolume liegt auf demselben Host, daher auch extern sichern.

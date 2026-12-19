@@ -10,6 +10,8 @@ import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
 import { loadSeason } from './season.js';
 import { withLimits } from '../src/limits.js';
+import { programFor, formatRings, maxBlock, mixedBand } from '../src/scoring.js';
+import { standings } from './results.js';
 
 async function setup(t, scenario = 'standard', mail = null) {
   const app = express();
@@ -52,6 +54,91 @@ async function setup(t, scenario = 'standard', mail = null) {
   const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
   return { client, login };
 }
+
+test('BM programmes distinguish targets, scoring blocks, age and manual classes', () => {
+  const get = (id) => kyffhaeuserTemplates.find((d) => d.id === id);
+  for (const id of ['lg', 'lp', 'lga']) {
+    assert.equal(programFor(get(id), 'Schüler II Jungen').blocks, 2);
+    assert.equal(programFor(get(id), 'Damen').blocks, 3);
+    assert.equal(get(id).classes.find((c) => c.name === 'Beh II').manual, true);
+  }
+  assert.equal(get('em').program.blocks, 6);
+  assert.equal(get('gk-l4').program.blocks, 2);
+  assert.equal(maxBlock(get('kka').program), 109);
+  assert.equal(maxBlock(get('kk').program), 100);
+  assert.equal(mixedBand('kk', 'Junioren Mädchen'), null);
+});
+
+test('mixed teams use majority class, exact tenths and smaller spread at equal totals', () => {
+  const day = structuredClone(initialDemo);
+  day.members = [];
+  const program = { ...day.config.disciplines[0].program, mode: 'tenth', blocks: 2 };
+  for (const [i, value] of [90.1, 91.2, 92.3, 91.2, 91.2, 91.2].entries()) {
+    const number = String(i);
+    day.members.push({ number, name: number, club: 'Test' });
+    day.registrations[number] = { status: 'released', entries: [{ slotId: 'lg-0900', program,
+      category: i % 3 ? 'Junioren Mädchen' : 'Junioren Jungen', team: i < 3 ? 'G1' : 'G2', series: [value, 100.8] }] };
+  }
+  const result = standings(day);
+  const team = result.find((g) => g.kind === 'Mannschaft');
+  assert.equal(team.category, 'Junioren Mädchen');
+  assert.deepEqual(team.scores.map((s) => [s.name, s.total, s.spread]), [['G2', 576, 0], ['G1', 576, 2.2]]);
+  assert.ok(result.find((g) => g.kind === 'Einzel' && g.category === 'Junioren Mädchen').scores[1].review);
+});
+
+test('class programme is fixed at registration, partial scores cannot be ranked or made final', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), state = client(), club = client(), member = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(club, '9001'), login(member, '1001')]);
+  const config = (await admin('/state')).data.config;
+  const rule = config.disciplines[0].classes.find((c) => c.name === 'Damen Alters');
+  rule.mode = 'tenth';
+  rule.blocks = 2;
+  rule.minimum = 218.1;
+  assert.equal((await admin('/config', 'PUT', config)).status, 400);
+  rule.minimum = 0;
+  assert.equal((await admin('/config', 'PUT', config)).status, 200);
+  assert.equal((await admin('/state')).data.ruleHistory.length, 1);
+  const start = { slotId: 'lg-0900', lane: 1, teamRequested: false };
+  const saved = await member('/registration', 'PUT', { status: 'submitted', entries: [start] });
+  assert.equal(saved.data.registrations['1001'].entries[0].program.mode, 'tenth');
+  assert.equal((await admin('/config', 'PUT', config)).status, 409);
+  assert.equal((await club('/review', 'POST', { number: '1001', confirm: true })).status, 200);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  const write = (series, revision = 0) => admin('/result', 'POST', { ...start, number: '1001', series, revision,
+    present: true, checked: true, absent: false, targets: '' });
+  for (const series of [[109.1], [92.55], [10, 10, 10], [-1]]) assert.equal((await write(series)).status, 400);
+  assert.equal((await write([108.7])).status, 200);
+  const partial = await state('/publish', 'POST', { stage: 'preliminary' });
+  assert.equal(partial.data.progress.open, 1);
+  assert.deepEqual(partial.data.standings, []);
+  assert.equal((await state('/publish', 'POST', { stage: 'final', reviewed: true })).status, 409);
+  assert.equal((await write([108.7, 101.3], 1)).status, 200);
+  const final = (await state('/publish', 'POST', { stage: 'final' })).data.standings[0];
+  assert.equal(formatRings(final.scores[0].total, final.program), '210,0');
+});
+
+test('a team limit from an earlier championship requires the same three people and a final result', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), club = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(club, '9001')]);
+  const copy = await admin('/copy', 'POST', { title: 'Neue Wertung', place: 'Siegen', date: '2027-01-02' });
+  const day = `?event=${copy.data.eventId}`;
+  const config = copy.data.config;
+  config.disciplines[0].classes[0].teamMinimum = 555;
+  assert.equal((await admin('/config' + day, 'PUT', config)).status, 200);
+  assert.equal((await admin('/qualification' + day, 'POST', { source: 'lm-siegen' })).status, 200);
+  for (const [i, number] of ['1003', '1004', '1006'].entries()) {
+    const slotId = 'gk-l2-0900';
+    assert.equal((await club('/proxy' + day, 'POST', { number, entries: [{ slotId, lane: i + 1, teamRequested: true }] })).status, 200);
+    assert.equal((await club('/review' + day, 'POST', { number, slotId, team: 'G1' })).status, 400);
+    assert.equal((await club('/review' + day, 'POST', { number, slotId, team: 'M2' })).status, 200);
+    assert.equal((await club('/review' + day, 'POST', { number, confirm: true })).status, 200);
+  }
+  assert.equal((await state('/release' + day, 'POST', {})).status, 409);
+  assert.equal((await state('/publish?event=lm-siegen', 'POST', { stage: 'final' })).status, 200);
+  assert.equal((await state('/release' + day, 'POST', {})).status, 200);
+});
 
 test('championship is independent of template, private until publication, and shared across venues', async (t) => {
   const { client, login } = await setup(t, 'season');
@@ -109,13 +196,15 @@ test('role changes are scoped to granted tasks, concurrent scoring keeps both st
   assert.equal((await person('/payment' + day, 'POST', {})).status, 403);
   const update = (user, number, value) => user('/result' + day, 'POST', { number, slotId: 'gk-l2-0900',
     targets: '1–3', present: true, checked: true, absent: false, series: [value] });
+  assert.equal((await update(person, '1003', 99.1)).status, 400);
+  assert.equal((await update(person, '1003', 101)).status, 400);
   const writes = await Promise.all([update(person, '1003', 91), update(admin, '1004', 92), update(other, '1003', 93)]);
   assert.deepEqual(writes.map((w) => w.status).sort(), [200, 200, 409]);
   const final = (await admin('/state' + day)).data;
   assert.equal(final.registrations['1004'].entries[0].series[0], 92);
   assert.equal(final.audit.filter((item) => item.action === '/result' && item.startNumber).length, 2);
   const correction = final.audit.find((item) => item.subject === '1004' && item.action === '/result');
-  assert.deepEqual(correction.before.series, [90, 93, 93]);
+  assert.deepEqual(correction.before.series, [90, 93]);
   assert.deepEqual(correction.after.series, [92]);
   assert.equal((await person('/role', 'POST', { role: 'member' })).data.members.length, 1);
   assert.equal((await update(person, '1004', 99)).status, 403);
@@ -173,12 +262,12 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
   config.event.buffer = 10;
   config.blocks = [{ range: '100 m', start: 540, end: 580, lane: 3 }];
   config.disciplines[0].classes[1].fee = 700;
-  config.disciplines[0].classes[1].minimum = 210;
+  config.disciplines[0].classes[1].minimum = 170;
   assert.equal((await admin('/config' + day, 'PUT', config)).status, 200);
   assert.equal((await alex('/state' + day)).data.unpublished, false);
   const submit = (slotId, lane, weapon = '') => ({ status: 'submitted', entries: [{ slotId, lane, weapon, teamRequested: true }] });
   assert.equal((await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 1))).status, 409);
-  assert.equal((await admin('/qualification' + day, 'POST', { number: '1001', disciplineId: 'gk-l2', score: 215, reason: 'Urkunde' })).status, 200);
+  assert.equal((await admin('/qualification' + day, 'POST', { number: '1001', disciplineId: 'gk-l2', score: 175, reason: 'Urkunde' })).status, 200);
   assert.equal((await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 3))).status, 409);
   const reg = await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 1, 'A'));
   const overview = (await alex('/state')).data.events.find((event) => event.id === copy.data.eventId);
@@ -283,18 +372,24 @@ test('two-day championship, automatic qualification from final scores, and archi
   assert.equal((await alex('/registration?event=2026-06-28', 'PUT', submit)).status, 409);
   assert.equal((await alex('/registration?event=2026-09-06', 'PUT', submit)).status, 200);
   const lm = (await lea('/state?event=lm-siegen')).data;
-  assert.equal(lm.standings.find((g) => g.kind === 'Mannschaft').scores[0].total, 835);
+  assert.equal(lm.standings.find((g) => g.kind === 'Mannschaft').scores[0].total, 555);
   assert.equal(lm.registrations['1003'].entries[0].series, undefined);
   const copy = await admin('/copy', 'POST', { title: 'Auswahl', date: '2027-01-03', place: 'Siegen' });
   const day = `?event=${copy.data.eventId}`;
   const config = copy.data.config;
-  config.disciplines[0].classes[0].minimum = 275;
+  config.disciplines[0].classes[0].minimum = 180;
   assert.equal((await admin('/config' + day, 'PUT', config)).status, 200);
   assert.equal((await admin('/qualification' + day, 'POST', { source: 'lm-siegen' })).status, 200);
   assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].passed, false);
   assert.equal((await state('/publish?event=lm-siegen', 'POST', { stage: 'final' })).status, 200);
-  assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].score, 276);
+  assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].score, 184);
   assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].passed, true);
+  config.disciplines[0].classes[0].mode = 'tenth';
+  assert.equal((await admin('/config' + day, 'PUT', config)).status, 200);
+  assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].passed, false);
+  const proof = { number: '1003', disciplineId: 'gk-l2', score: 184, reason: 'Urkunde' };
+  assert.equal((await admin('/qualification' + day, 'POST', { ...proof, mode: 'whole' })).status, 400);
+  assert.equal((await admin('/qualification' + day, 'POST', { ...proof, mode: 'tenth' })).status, 200);
   const limits = withLimits('lga', [{ name: 'Damen Alters' }, { name: 'Schüler I Mädchen' }]);
   assert.equal(limits[0].minimum, 285.1);
   assert.equal(limits[0].teamMinimum, 835.3);
