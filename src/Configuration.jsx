@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Papa from 'papaparse';
-import { formatTime, parseTime, rangeKey } from './demo';
+import { formatTime, hasLane, parseTime, rangeKey } from './demo';
+import { standplans } from './standplans';
 import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 
 const memberColumns = {
@@ -118,28 +119,68 @@ function readConfig(form, config, rows, ranges) {
     const selected = ranges.find((item) => item.id === area);
     const range = selected.name.trim();
     const capacity = Number(selected.capacity);
+    const firstLane = Number(selected.firstLane);
     const duration = Number(values.duration);
     if (!name || !range) throw new Error('Bitte Name und Standbereich je Disziplin ausfüllen.');
     const rules = classes.map(({ name, min, max, division, minAgeOnDate }) => ({
       name: name.trim(), min: Number(min), max: max === '' || max == null ? null : Number(max),
       division: division ?? 'offen', minAgeOnDate: minAgeOnDate === '' || minAgeOnDate == null ? null : Number(minAgeOnDate),
     }));
-    disciplines.push({ id, name, range, classes: rules, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
+    disciplines.push({ id, name, range, classes: rules, firstLane, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
     for (const time of times) {
       const minutes = parseTime(time);
       if (minutes + duration > 1440) throw new Error(`${name}: Ein Durchgang reicht über das Ende des Wettkampftags hinaus.`);
       const previous = config.slots.find((slot) => slot.disciplineId === id && slot.minutes === minutes);
       slots.push({
         id: previous?.id ?? crypto.randomUUID(), disciplineId: id, minutes,
-        occupied: previous?.occupied.filter((lane) => lane <= capacity) ?? [],
+        occupied: previous?.occupied.filter((lane) => hasLane({ firstLane, capacity }, lane)) ?? [],
       });
     }
   }
   return { event, issuer, disciplines, slots };
 }
 
-const sections = ['Wettkampf', 'Stände', 'Disziplinen', 'Startzeiten', 'Rechnung', 'Mitglieder'];
+const sections = ['Wettkampf', 'Stände', 'Disziplinen', 'Startzeiten', 'Standpläne 2026', 'Rechnung', 'Mitglieder'];
 const blankClass = { name: '', min: 0, max: null, division: 'offen' };
+
+function PlanArchive({ rows, locked, useTimes }) {
+  const [index, setIndex] = useState(0);
+  const [club, setClub] = useState('');
+  const [target, setTarget] = useState('');
+  const plan = standplans[index];
+  const clubs = [...new Set(plan.rows.flat().filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const gap = Math.min(...plan.times.slice(1).map((time, i) => parseTime(time) - parseTime(plan.times[i])));
+  return <section className="panel spaced">
+    <h2>Standeinteilung nach Kameradschaft</h2>
+    <p>Vorlagen aus den PDF-Plänen 2026. Ein Strich bedeutet „kein Eintrag“ und sagt nichts über die aktuelle Buchbarkeit aus.</p>
+    <div className="fields">
+      <label>Standplan<select value={index} onChange={(e) => { setIndex(Number(e.target.value)); setClub(''); }}>
+        {standplans.map(({ label }, i) => <option key={label} value={i}>{label}</option>)}
+      </select></label>
+      <label>Kameradschaft hervorheben<select value={club} onChange={(e) => setClub(e.target.value)}>
+        <option value="">Alle Kameradschaften</option>
+        {clubs.map((name) => <option key={name}>{name}</option>)}
+      </select></label>
+    </div>
+    {club && <p>{club}: {plan.rows.flat().filter((name) => name === club).length} Standbelegungen</p>}
+    <div className="table-scroll"><table className="plan-grid" aria-label={plan.label}>
+      <thead><tr><th>Startzeit</th>{Array.from({ length: plan.count }, (_, i) =>
+        <th key={i}>Stand {i + 1}{plan.count === 4 && <small>{i === 3 ? '50 m' : '100 m'}</small>}</th>)}</tr></thead>
+      <tbody>{plan.times.map((time, i) => <React.Fragment key={time}>
+        {plan.changeover?.before === time && <tr><td className="changeover" colSpan={plan.count + 1}>{plan.changeover.text}</td></tr>}
+        <tr><th scope="row">{time}</th>{plan.rows[i].map((name, j) =>
+          <td key={j} className={club && name === club ? 'highlight' : ''}>{name || '–'}</td>)}</tr>
+      </React.Fragment>)}</tbody>
+    </table></div>
+    <p>Nur Startzeiten übernehmen. Datum, Standnummern, Dauer und Vereinsbelegungen werden nicht übertragen. Kürzester Abstand: {gap} Minuten.</p>
+    <div className="fields"><label>Zieldisziplin<select disabled={locked} value={target} onChange={(e) => setTarget(e.target.value)}>
+      <option value="">Disziplin auswählen</option>
+      {rows.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </select></label></div>
+    <button className="button" disabled={locked || !rows.some(({ id }) => id === target)}
+      onClick={() => useTimes(target, plan.times, gap)}>Startzeiten im Entwurf ersetzen</button>
+  </section>;
+}
 
 function ClassEditor({ rules, change }) {
   return <details className="class-editor">
@@ -166,8 +207,8 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const { config } = demo;
   const locked = demo.configurationLocked;
   const [section, setSection] = useState('Wettkampf');
-  const [ranges, setRanges] = useState(() => [...new Map(config.disciplines.map(({ range, capacity }) =>
-    [rangeKey(range), { id: rangeKey(range), name: range, capacity }])).values()]);
+  const [ranges, setRanges] = useState(() => [...new Map(config.disciplines.map(({ range, capacity, firstLane = 1 }) =>
+    [rangeKey(range), { id: rangeKey(range), name: range, capacity, firstLane }])).values()]);
   const [rows, setRows] = useState(() => config.disciplines.map((row) => ({
     ...row, area: rangeKey(row.range),
     times: config.slots.filter(({ disciplineId }) => disciplineId === row.id).map(({ minutes }) => formatTime(minutes)).sort(),
@@ -209,7 +250,14 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
         {sections.map((name) => <button key={name} aria-current={section === name ? 'page' : undefined} onClick={() => setSection(name)}>{name}</button>)}
       </nav>
       {section === 'Mitglieder' && <Members demo={demo} save={saveMembers} changeDivision={changeDivision} />}
-      <form hidden={section === 'Mitglieder'} onSubmit={submit} onChange={() => setNotice('')} onInvalidCapture={(event) => {
+      <div hidden={section !== 'Standpläne 2026'}>
+        <PlanArchive rows={rows} locked={locked} useTimes={(id, times, gap) => {
+          updateRow(id, { times });
+          setSection('Startzeiten');
+          setNotice(`Zeiten übernommen. Bitte unter „Disziplinen“ die Dauer prüfen (maximal ${gap} Minuten) und anschließend speichern.`);
+        }} />
+      </div>
+      <form hidden={section === 'Mitglieder' || section === 'Standpläne 2026'} onSubmit={submit} onChange={() => setNotice('')} onInvalidCapture={(event) => {
         event.preventDefault();
         const field = event.target;
         if (field !== field.form.querySelector('input:invalid, select:invalid')) return;
@@ -234,14 +282,15 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                 <legend>{area.name || 'Neuer Bereich'}</legend>
                 <div className="fields">
                   <label>Standbereich<input required value={area.name} placeholder="z. B. Luftdruck 10 m" onChange={(e) => updateRange(area.id, { name: e.target.value })} /></label>
+                  <label>Erste Standnummer<input required type="number" min="1" max="999" value={area.firstLane} onChange={(e) => updateRange(area.id, { firstLane: e.target.value })} /></label>
                   <label>Anzahl Stände<input required type="number" min="1" max="100" value={area.capacity} onChange={(e) => updateRange(area.id, { capacity: e.target.value })} /></label>
                 </div>
-                <p>{assigned.length ? `Stände 1–${area.capacity}: ${assigned.map((row) => row.name).join(' · ')}` : 'Noch keine Disziplin zugeordnet.'}</p>
+                <p>{assigned.length ? `Stand ${area.firstLane}${area.capacity > 1 ? `–${Number(area.firstLane) + Number(area.capacity) - 1}` : ''}: ${assigned.map((row) => row.name).join(' · ')}` : 'Noch keine Disziplin zugeordnet.'}</p>
                 {assigned.length ? <button type="button" className="text-button" onClick={() => setSection('Disziplinen')}>Zuordnung ändern</button> :
                   <button type="button" className="text-button" onClick={() => setRanges(ranges.filter(({ id }) => id !== area.id))}>Bereich entfernen</button>}
               </fieldset>;
             })}
-            <button type="button" className="text-button" onClick={() => setRanges([...ranges, { id: crypto.randomUUID(), name: '', capacity: 10 }])}>+ Standbereich hinzufügen</button>
+            <button type="button" className="text-button" onClick={() => setRanges([...ranges, { id: crypto.randomUUID(), name: '', firstLane: 1, capacity: 10 }])}>+ Standbereich hinzufügen</button>
           </section>
           <section className="panel spaced" data-section="Disziplinen" hidden={section !== 'Disziplinen'}>
             <h2>Disziplinen und Klassen</h2>

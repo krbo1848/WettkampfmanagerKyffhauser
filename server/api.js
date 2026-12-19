@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import {
-  eligibleClass, emptyRegistration, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError,
+  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError,
 } from '../src/demo.js';
 
 const staff = [
@@ -53,9 +53,12 @@ function validateConfig(config) {
       isInteger(discipline.duration, 1, 720) && isInteger(discipline.fee, 0, 999900),
     'Ungültige Disziplin.');
     const key = rangeKey(discipline.range);
-    requireRule(!capacities.has(key) || capacities.get(key) === discipline.capacity,
-      `${discipline.range}: Alle Disziplinen im selben Bereich benötigen dieselbe Standzahl.`);
-    capacities.set(key, discipline.capacity);
+    const firstLane = discipline.firstLane === undefined ? 1 : discipline.firstLane;
+    requireRule(isInteger(firstLane, 1, 999), 'Ungültige erste Standnummer.');
+    const numbering = `${firstLane}:${discipline.capacity}`;
+    requireRule(!capacities.has(key) || capacities.get(key) === numbering,
+      `${discipline.range}: Alle Disziplinen im selben Bereich benötigen dieselben Standnummern.`);
+    capacities.set(key, numbering);
     requireRule(Array.isArray(discipline.classes) && discipline.classes.length > 0 && discipline.classes.length <= 30, `${discipline.name}: Bitte Klassen konfigurieren.`);
     const classes = new Set();
     const accepted = [];
@@ -80,7 +83,7 @@ function validateConfig(config) {
     const discipline = byId.get(slot?.disciplineId);
     requireRule(discipline && validId(slot.id) && !ids.has(slot.id) &&
       isInteger(slot.minutes, 0, 1440 - discipline.duration) && Array.isArray(slot.occupied) &&
-      slot.occupied.every((lane) => isInteger(lane, 1, discipline.capacity)), 'Ungültiger Durchgang.');
+      slot.occupied.every((lane) => hasLane(discipline, lane)), 'Ungültiger Durchgang.');
     ids.add(slot.id);
     const schedule = scheduled.get(discipline.id) ?? [];
     schedule.push({ start: slot.minutes, end: slot.minutes + discipline.duration });
@@ -122,7 +125,7 @@ function saveRegistration(demo, member, payload) {
   const entries = payload.entries.map((entry) => {
     const slot = demo.config.slots.find(({ id }) => id === entry?.slotId);
     const discipline = demo.config.disciplines.find(({ id }) => id === slot?.disciplineId);
-    requireRule(discipline && isInteger(entry.lane, 1, discipline.capacity) && typeof entry.teamRequested === 'boolean', 'Ungültiger Start.');
+    requireRule(discipline && hasLane(discipline, entry.lane) && typeof entry.teamRequested === 'boolean', 'Ungültiger Start.');
     const category = eligibleClass(discipline, demo.config.event.date, member);
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
     return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category };

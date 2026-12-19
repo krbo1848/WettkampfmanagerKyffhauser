@@ -100,6 +100,10 @@ select, textarea, input:not([type="checkbox"]) { max-width: 100%; min-width: 0; 
 .checkbox { display: flex; align-items: center; gap: 8px; margin: 13px 0; }
 input[type="checkbox"] { accent-color: var(--teal); }
 .table-scroll { overflow-x: auto; margin-top: 10px; }
+.plan-grid tr > th:first-child { position: sticky; left: 0; }
+.plan-grid td { border-right: 1px solid var(--line); }
+.plan-grid .highlight { background: #15574b; color: white; font-weight: 700; }
+.plan-grid .changeover { background: #f9e3b2; color: #4a3314; font-weight: 700; }
 table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; font-size: .9rem; }
 th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); }
 th { background: #f3f7f5; color: #37564d; }

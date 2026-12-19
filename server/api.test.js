@@ -5,6 +5,7 @@ import express from 'express';
 import { createApi } from './api.js';
 import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
+import { standplans } from '../src/standplans.js';
 
 test('classes, role boundaries and simultaneous reservations use the shared database', async (t) => {
   const app = express();
@@ -53,11 +54,14 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   inconsistent.disciplines[1].capacity = 4;
   assert.equal((await admin('/config', 'PUT', inconsistent)).status, 400);
   updated.disciplines.push({
-    ...kyffhaeuserTemplates.find(({ id }) => id === 'fp'), range: 'Standbereich C', fee: 0, duration: 75, capacity: 4,
+    ...kyffhaeuserTemplates.find(({ id }) => id === 'fp'), range: 'Standbereich C', fee: 0, duration: 75, firstLane: 4, capacity: 1,
   });
   updated.slots.push({ id: 'fp-1030', disciplineId: 'fp', minutes: 630, occupied: [] });
   const savedConfig = await admin('/config', 'PUT', updated);
   assert.equal(savedConfig.status, 200, savedConfig.data.error);
+  const singleLane = (lane) => ({ status: 'draft', entries: [{ slotId: 'fp-1030', lane, teamRequested: false }] });
+  assert.equal((await alex('/registration', 'PUT', singleLane(1))).status, 400);
+  assert.equal((await alex('/registration', 'PUT', singleLane(4))).status, 200);
 
   const youth = client();
   const added = await admin('/members', 'POST', [{
@@ -104,6 +108,17 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   const { data: released } = await winner('/state');
   assert.equal(released.registrations[winnerNumber].status, 'released');
   assert.ok(released.registrations[winnerNumber].invoice.number.startsWith('DEMO-'));
+});
+
+test('2026 PDF plans preserve lane positions and exclude changeovers from start times', () => {
+  for (const plan of standplans) {
+    assert.equal(plan.times.length, plan.rows.length);
+    assert.ok(plan.rows.every((row) => row.length === plan.count && !row.includes(undefined)));
+  }
+  const siegen = standplans.find(({ label }) => label.includes('Siegen'));
+  assert.deepEqual(siegen.rows[siegen.times.indexOf('18:20')], ['Bochum-Werne', 'Bochum-Werne', '', '']);
+  const kk = standplans.find(({ label }) => label.includes('05.09.2026 · KK/GK'));
+  assert.ok(!kk.times.includes('12:00') && kk.times.includes('12:30'));
 });
 
 test('shared lanes block partial overlaps but not adjacent starts or other ranges', () => {

@@ -65,6 +65,9 @@ function overlaps(first, second) {
 }
 
 export const rangeKey = (name) => name.trim().toLowerCase();
+export function hasLane({ firstLane = 1, capacity }, lane) {
+  return Number.isInteger(lane) && lane >= firstLane && lane < firstLane + capacity;
+}
 
 export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, memberNumber) {
   const target = resolveEntry({ slotId: slot.id }, config);
@@ -90,7 +93,7 @@ export function bookingError(slot, lane, entries, demo, memberNumber) {
   const { config } = demo;
   if (!slot) return 'Bitte wähle eine Startzeit.';
   const target = resolveEntry({ slotId: slot.id }, config);
-  if (!Number.isInteger(lane) || lane < 1 || lane > target.discipline.capacity) return 'Bitte wähle einen Stand.';
+  if (!hasLane(target.discipline, lane)) return 'Bitte wähle einen Stand.';
   const resolved = entries.map((entry) => resolveEntry(entry, config));
   if (resolved.some(({ discipline }) => discipline.id === slot.disciplineId)) return 'Diese Disziplin ist bereits in deiner Meldung.';
   if (resolved.some((entry) => overlaps(entry, target))) return 'Die Startzeit überschneidet sich mit einem deiner Starts.';

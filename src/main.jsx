@@ -190,7 +190,7 @@ function Registration({ demo, member, registration, change }) {
               <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
               <div className="lane-grid">
                 {Array.from({ length: discipline.capacity }, (_, index) => {
-                  const number = index + 1;
+                  const number = index + (discipline.firstLane ?? 1);
                   const blocked = occupied.has(number);
                   return <button key={number} type="button" className="lane-tile" disabled={blocked} aria-pressed={lane === number} onClick={() => { setLane(number); setNotice(''); }}>
                     <strong>Stand {number}</strong><small>{blocked ? 'Belegt' : lane === number ? 'Ausgewählt' : 'Frei'}</small>
