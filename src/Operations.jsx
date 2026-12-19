@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { decisions, modes, programLabel } from './scoring';
 import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
-import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
+import { formatDate, formatFee, formatTime, resolveEntry, statusLabels } from './demo';
+import { balance, cents } from './billing';
+import { statement } from './statement';
 
 export function download(demo, kind, extra = {}) {
   return `/api/download/${kind}?${new URLSearchParams({ event: demo.eventId, ...extra })}`;
@@ -142,6 +144,8 @@ export function Calendar({ demo, command, selectDay }) {
 }
 
 const auditLabels = {
+  '/invoice-sequence': 'Rechnungsnummernkreis geändert',
+  '/template': 'Urkundenvorlage geändert', '/statement': 'Kontoauszug gebucht',
   '/result-period': 'Ergebnisfristen festgelegt',
   '/copy': 'Termin angelegt', '/config': 'Wettkampf eingerichtet', '/result': 'Ergebnis gespeichert',
   '/control': 'Kontrolle gespeichert', '/move': 'Start verschoben', '/access': 'Zugang geändert',
@@ -159,10 +163,10 @@ export function Qualifications({ demo, command }) {
   const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
   return <section className="panel spaced">
     <h2>Qualifikation und Sonderfreigaben</h2>
-    <p>Für die Übernahme müssen Disziplin, Serien und Ringwertung übereinstimmen. Es zählen nur endgültige Ergebnisse.</p>
+    <p>Wähle einen Tag der Landesmeisterschaft. Alle endgültig gewerteten Tage zählen. Disziplin, Serien und Ringwertung müssen passen. Für ein Mannschaftslimit ist dieselbe gewertete Dreiergruppe erforderlich.</p>
     <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
       <option value="">Nur manuelle Nachweise</option>
-      {demo.events.filter((day) => day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
+      {demo.events.filter((day) => !day.unpublished && day.series !== demo.series && day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
     </select></label></div>
     <form onSubmit={async (e) => {
       const v = data(e);
@@ -373,41 +377,120 @@ export function Operations({ demo, command, offline }) {
   </>;
 }
 
+function Statement({ invoices, command }) {
+  const [rows, setRows] = useState([]);
+  const [message, setMessage] = useState('');
+  const selected = rows.filter((r) => r.selected);
+  const count = `${selected.length} ${selected.length === 1 ? 'Zahlung' : 'Zahlungen'}`;
+  const overpaid = selected.some((r) => selected.reduce((n, other) =>
+    n + (other.number === r.number ? other.amount : 0), 0) > r.expected);
+  return <details className="office-row">
+    <summary>Kontoauszug einlesen</summary>
+    <p>CSV in UTF-8 für diesen Wettkampftag. Nur Euro-Eingänge mit einer eindeutigen Rechnungsnummer im Verwendungszweck auswählen.</p>
+    <p>Beispiel: Buchungs-ID;Buchungstag;Verwendungszweck;Betrag<br />TX123;01.07.2026;DEMO-2026-0001;14,00</p>
+    <label>CSV auswählen<input type="file" accept=".csv,text/csv" onChange={async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      setRows([]); setMessage('');
+      if (!file) return;
+      try {
+        if (file.size > 2000000) throw new Error('Bitte eine Datei bis 2 MB auswählen.');
+        setRows(statement(await file.text(), invoices));
+      } catch (error) { setMessage(error.message); }
+    }} /></label>
+    {rows.map((r, i) => <label className="checkbox" key={i}>
+      <input type="checkbox" disabled={!!r.problem} checked={!!r.selected} onChange={(e) =>
+        setRows(rows.map((item) => item === r ? { ...r, selected: e.target.checked } : item))} />
+      {r.id} · {r.date} · {r.number ?? '–'} · {r.amount && formatFee(r.amount)} {r.problem || (r.amount < r.expected ? ' · Teilzahlung' : '')}
+    </label>)}
+    {overpaid && <p role="alert">Für eine Rechnung ist mehr als der offene Betrag ausgewählt.</p>}
+    {!!rows.length && <button className="button" disabled={!selected.length || overpaid} onClick={async () => {
+      if (await command('/statement', { rows: selected })) {
+        setRows([]); setMessage(`${count} gebucht.`);
+      }
+    }}>{count} buchen · {formatFee(selected.reduce((n, r) => n + r.amount, 0))}</button>}
+    {message && <p role="status">{message}</p>}
+  </details>;
+}
+
 function Payments({ demo, command }) {
   const [onlyOpen, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const totals = demo.financeTotals;
   const invoices = demo.members.flatMap((m) => {
     const reg = demo.registrations[m.number];
-    return reg?.invoice ? [{ ...reg.invoice, member: m, amount: totalFee(reg.entries, demo.config) }] : [];
+    return reg?.invoice ? [{ ...reg.invoice, member: { ...m, ...reg.identity }, ...balance(reg, demo.config) }] : [];
   });
-  const open = invoices.filter((i) => !i.paid && !i.cancelled && i.amount);
+  const open = invoices.filter((i) => i.open);
   const clubs = [...new Set(open.map((i) => i.member.club))];
   return <>
-    <p><strong>{open.length} offen · {formatFee(open.reduce((sum, i) => sum + i.amount, 0))}</strong></p>
+    <h2>{demo.championships.find((c) => c.id === demo.series)?.name} · alle Tage</h2>
+    {demo.nextInvoice && <details className="office-row">
+      <summary>Rechnungsnummernkreis · nächste Nummer {demo.nextInvoice}</summary>
+      <p>DEMO-Jahr-Nummer · fortlaufend für alle Meisterschaften. Nur erhöhen, wenn bereits außerhalb des Portals Nummern vergeben wurden.</p>
+      <form className="fields" key={demo.nextInvoice} onSubmit={(e) => {
+        const values = data(e);
+        if (window.confirm(`Für alle Meisterschaften ab Nummer ${values.next} fortfahren?`))
+          command('/invoice-sequence', { next: Number(values.next), previous: demo.nextInvoice, reason: values.reason });
+      }}>
+        <label>Nächste Nummer<input type="number" name="next" min={demo.nextInvoice + 1} max="999999999" required /></label>
+        <label>Grund<input name="reason" maxLength="250" required /></label>
+        <button className="secondary">Nummer erhöhen</button>
+      </form>
+    </details>}
+    <p>Gesamt {formatFee(totals.billed)} · Eingegangen {formatFee(totals.received)} · <strong>Offen {formatFee(totals.open)}</strong>
+      {totals.refund > 0 && ` · Zurückzuzahlen ${formatFee(totals.refund)}`}</p>
+    <h3>{formatDate(demo.config.event.date)} · {open.length} offen · {formatFee(open.reduce((sum, i) => sum + i.open, 0))}</h3>
+    {!!open.length && <><Statement invoices={invoices} command={command} />
+      <a href={download(demo, 'reminder')}>Zahlungserinnerungen für offene Rechnungen (PDF)</a></>}
     {invoices.length > 0 && <details className="office-row">
       <summary>Vereinsweise abrechnen</summary>
       <a href={download(demo, 'clubs')}>Sammelübersichten (PDF)</a>
       {clubs.map((club) => {
-        const amount = open.filter((i) => i.member.club === club).reduce((a, i) => a + i.amount, 0);
+        const amount = open.filter((i) => i.member.club === club).reduce((a, i) => a + i.open, 0);
         return <p key={club}>{club} · {formatFee(amount)} <button className="text-button" onClick={() => {
           if (window.confirm(`${formatFee(amount)} für ${club} als bezahlt buchen?`)) command('/club-payment', { club, amount });
         }}>Vereinszahlung verbuchen</button></p>;
       })}
     </details>}
-    <label><input type="checkbox" checked={onlyOpen} onChange={(e) => setOpen(e.target.checked)} /> Nur offene Posten</label>
-    {(onlyOpen ? open : invoices).map((item) => {
+    <label>Name, Verein oder Rechnungsnummer<input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+    <label className="checkbox"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOpen(e.target.checked)} /> Nur offene Posten</label>
+    {(onlyOpen ? open : invoices).filter((i) => [i.member.name, i.member.club, i.number].some((s) =>
+      s.toLowerCase().includes(search.trim().toLowerCase()))).map((item) => {
       const number = item.member.number;
+      const book = (status, extra) => command('/payment', { number, status, version: item.payments?.length ?? 0, ...extra });
       return <div key={item.number} className="office-row">
         <strong>{item.member.name} · {item.member.club} · {formatFee(item.amount)}</strong>
         <p>{item.cancelled ? `Storniert · ${item.cancelled.reason}` : item.paid ? `Bezahlt am ${formatDate(item.paid)}` : `Fällig ${formatDate(item.due)}`}</p>
+        <p>Erhalten {formatFee(item.received)} · Offen {formatFee(item.open)}{item.refund > 0 && ` · Zurückzuzahlen ${formatFee(item.refund)}`}</p>
+        {!!item.payments?.length && <details><summary>Buchungen ansehen</summary>{item.payments.map((p, i) =>
+          <p key={i}>{formatDate(p.date)} · {p.type} · {formatFee(p.amount)} {p.reason}</p>)}</details>}
+        {item.open > 0 && <form className="import-form" onSubmit={(e) => {
+          e.preventDefault();
+          const amount = cents(new FormData(e.currentTarget).get('amount'));
+          if (!amount || amount > item.open) return window.alert('Bitte einen Betrag bis zum offenen Rest eingeben.');
+          if (window.confirm(`${formatFee(amount)} für ${item.member.name} verbuchen?`)) book('partial', { amount });
+        }}>
+          <label>Zahlung in Euro<input name="amount" key={item.open} inputMode="decimal" required defaultValue={(item.open / 100).toFixed(2).replace('.', ',')} /></label>
+          <button className="button">Zahlung verbuchen</button>
+          <a href={download(demo, 'reminder', { number })}>Erinnerung (PDF)</a>
+        </form>}
         <div className="import-form">
           <a href={download(demo, 'invoice', { number })}>{item.number}</a>
           {item.cancelled ? <a href={download(demo, 'credit', { number })}>Stornorechnung</a> : <>
-            <button className="text-button" onClick={() => command('/payment', { number, status: item.paid ? 'open' : 'paid' })}>{item.paid ? 'Zahlung zurücknehmen' : 'Zahlung verbuchen'}</button>
+            {item.received > 0 && <button className="text-button" onClick={() => {
+              const reason = window.prompt(`Alle Zahlungen (${formatFee(item.received)}) zurücknehmen – Grund:`);
+              if (reason) book('open', { reason });
+            }}>Zahlungen korrigieren</button>}
             <button className="text-button" onClick={() => {
               const reason = window.prompt('Rechnung vollständig stornieren – Grund:');
-              if (reason) command('/payment', { number, status: 'cancelled', reason });
+              if (reason) book('cancelled', { reason });
             }}>Stornieren</button>
           </>}
+          {item.refund > 0 && <button className="text-button" onClick={() => {
+            const reason = window.prompt(`Bereits zurücküberwiesene ${formatFee(item.refund)} erfassen – Beleg:`);
+            if (reason) book('refund', { reason });
+          }}>Rückzahlung erfassen</button>}
         </div>
       </div>;
     })}

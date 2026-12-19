@@ -7,7 +7,7 @@ export function starts(day, statuses = ['released']) {
     const registration = day.registrations[member.number];
     if (!statuses.includes(registration?.status)) continue;
     for (const entry of registration.entries) {
-      rows.push({ day, member, registration, entry, ...resolveEntry(entry, day.config) });
+      rows.push({ day, member: { ...member, ...registration.identity }, registration, entry, ...resolveEntry(entry, day.config) });
     }
   }
   return rows.sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);

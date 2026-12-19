@@ -12,6 +12,8 @@ import { loadSeason } from './season.js';
 import { withLimits } from '../src/limits.js';
 import { programFor, formatRings, maxBlock, mixedBand } from '../src/scoring.js';
 import { standings } from './results.js';
+import { statement } from '../src/statement.js';
+import { transfer } from '../src/billing.js';
 
 async function setup(t, scenario = 'standard', mail = null) {
   const app = express();
@@ -72,6 +74,78 @@ async function setup(t, scenario = 'standard', mail = null) {
   const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
   return { client, login };
 }
+
+test('final documents: template cutoff, personal team award, filtered ranking and reopening', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const state = client(), lea = client(), other = client();
+  await Promise.all([login(state, '9002'), login(lea, '1003', '1994-01-01'), login(other, '1001')]);
+  const day = '?event=lm-siegen';
+  const template = { places: 1, style: 'blue', association: 'Testverband', left: 'Leitung', right: 'Prüfung' };
+  assert.equal((await lea('/template' + day, 'POST', template)).status, 403);
+  assert.equal((await state('/template' + day, 'POST', template)).status, 200);
+  assert.equal((await lea('/download/results' + day)).status, 409);
+  assert.equal((await state.finish(day)).status, 200);
+  assert.equal((await state('/template' + day, 'POST', template)).status, 409);
+  const pages = async (account, kind, query = '') => {
+    const file = await account('/download/' + kind + day + query);
+    assert.equal(file.status, 200);
+    return file.data.toString('latin1').match(/\/MediaBox /g).length;
+  };
+  assert.equal(await pages(state, 'awards'), 2);
+  assert.equal(await pages(lea, 'awards'), 1);
+  assert.equal(await pages(other, 'results', '&kind=Mannschaft'), 1);
+  assert.equal((await other('/download/awards' + day + '&number=1003')).status, 404);
+  const [history] = (await lea('/state')).data.archive;
+  assert.deepEqual(history.rows.map((r) => [r.kind, r.rank, r.award]), [['Einzel', 2, false], ['Mannschaft', 1, true]]);
+  const { closing } = (await state('/state' + day)).data;
+  assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary', version: closing.version, reason: 'Prüfen' })).status, 200);
+  assert.deepEqual((await lea('/state')).data.archive, []);
+  assert.equal((await lea('/download/awards' + day)).status, 409);
+});
+
+test('cashier: partial transfer, duplicate rollback, collective balance, reversal and refund', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const cash = client(), lea = client(), admin = client();
+  await Promise.all([login(cash, '9008'), login(lea, '1003', '1994-01-01'), login(admin, '9003')]);
+  const day = '?event=lm-siegen';
+  const next = { previous: 4, next: 101, reason: 'Vorjahr' };
+  assert.equal((await cash('/invoice-sequence', 'POST', next)).status, 403);
+  assert.equal((await admin('/invoice-sequence', 'POST', next)).data.nextInvoice, 101);
+  assert.equal((await admin('/invoice-sequence', 'POST', next)).status, 409);
+  const pay = (status, version, amount) => cash('/payment' + day, 'POST', { status, version, amount, number: '1003', reason: 'Testbeleg' });
+  const first = await pay('partial', 0, 400);
+  assert.equal(first.data.financeTotals.open, 3800);
+  assert.equal((await pay('partial', 0, 400)).status, 409);
+  const own = async () => (await lea('/state' + day)).data.registrations['1003'].invoice;
+  const invoice = await own();
+  assert.equal(invoice.due, '2026-06-29');
+  assert.equal(invoice.open, 1000);
+  assert.equal(invoice.payments, undefined);
+  const csv = `Buchungs-ID;Buchungstag;Verwendungszweck;Betrag\nA;01.07.2026;Start ${invoice.number};4,50\nB;01.07.2026;${invoice.number} DEMO-2026-0002;1,00\nC;01.07.2026;${invoice.number};-5,00`;
+  const [row, ambiguous, debit] = statement(csv, [invoice]);
+  assert.ok(!row.problem && ambiguous.problem && debit.problem);
+  const upload = (rows) => cash('/statement' + day, 'POST', { rows });
+  assert.equal((await upload([row])).status, 200);
+  assert.equal((await upload([{ ...row, id: 'B', expected: 550 }, row])).status, 409);
+  assert.equal((await own()).open, 550);
+  assert.equal((await pay('partial', 2, 551)).status, 409);
+  assert.equal((await cash('/download/reminder' + day)).status, 200);
+  const club = (await lea('/state')).data.session.club;
+  const paid = await cash('/club-payment' + day, 'POST', { club, amount: 3350 });
+  assert.equal(paid.data.financeTotals.open, 0);
+  assert.equal((await pay('open', 3)).data.financeTotals.open, 1400);
+  assert.equal((await pay('paid', 4)).data.financeTotals.open, 0);
+  assert.equal((await pay('cancelled', 5)).data.financeTotals.refund, 1400);
+  assert.deepEqual((await pay('refund', 5)).data.financeTotals, { billed: 2800, received: 2800, open: 0, refund: 0 });
+});
+
+test('EPC transfer uses checked IBAN and remaining cents', () => {
+  const issuer = { name: 'Beispiel e.V.', iban: 'DE89 3704 0044 0532 0130 00', bic: '' };
+  const invoice = { number: 'DEMO-2026-0012' };
+  assert.equal(transfer(issuer, invoice, 1095), 'BCD\n002\n1\nSCT\n\nBeispiel e.V.\nDE89370400440532013000\nEUR10.95\n\n\nDEMO-2026-0012');
+  assert.equal(transfer(issuer, invoice, 0), '');
+  assert.equal(transfer({ ...issuer, iban: issuer.iban.replace('89', '88') }, invoice, 1095), '');
+});
 
 test('one submission across venues: stale data, duplicate starts and a lost lane roll back all days', async (t) => {
   const { client, login } = await setup(t, 'season');
@@ -187,6 +261,7 @@ test('club proposal, release, replacement and results span both championship day
   const final = await state.finish(other, decision);
   assert.equal(final.status, 200);
   assert.equal(final.data.overall.stage, 'final');
+  assert.equal((await lea('/download/awards' + other + '&kind=Mannschaft')).status, 200);
   assert.equal((await lea('/state')).data.publication, 'final');
   assert.equal((await admin.score({ ...absent, number: '1001', slotId: 'gk-l2-0900', revision: 1 })).status, 409);
   const reopen = { stage: 'preliminary', version: final.data.closing.version };
@@ -510,6 +585,38 @@ test('class programme is fixed at registration, partial scores cannot be ranked 
   assert.equal(formatRings(final.scores[0].total, final.program), '210,0');
 });
 
+test('individual proof cannot form a team result, team-only qualification requires the actual lineup', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), club = client(), lea = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(club, '9001'), login(lea, '1003', '1994-01-01')]);
+  assert.equal((await state.finish('?event=lm-siegen')).status, 200);
+  for (const official of [false, true]) {
+    const copy = await admin('/copy', 'POST', { title: `Auswahl ${official}`, place: 'Siegen', date: official ? '2027-01-03' : '2027-01-02' });
+    const day = `?event=${copy.data.eventId}`;
+    const config = copy.data.config;
+    Object.assign(config.disciplines[0].classes[0], { minimum: 190, teamMinimum: 555 });
+    assert.equal((await admin('/config' + day, 'PUT', config)).status, 200);
+    if (official) {
+      assert.equal((await admin('/qualification' + day, 'POST', { source: 'lm-siegen' })).status, 200);
+      const { qualifications } = (await lea('/state' + day)).data;
+      assert.equal(qualifications['gk-l2'].teamOnly, true);
+      assert.equal(qualifications['gk-l2'].teamScore, 555);
+    }
+    for (const [i, number] of ['1003', '1004', '1006'].entries()) {
+      if (!official) assert.equal((await admin('/qualification' + day, 'POST', {
+        number, disciplineId: 'gk-l2', score: 195, reason: 'Einzelnachweis',
+      })).status, 200);
+      const slotId = 'gk-l2-0900';
+      const submit = (teamRequested) => club('/proxy' + day, 'POST', { number, entries: [{ slotId, lane: i + 1, teamRequested }] });
+      if (official) assert.equal((await submit(false)).status, 409);
+      assert.equal((await submit(true)).status, 200);
+      assert.equal((await club('/review' + day, 'POST', { number, slotId, team: 'M1' })).status, 200);
+      assert.equal((await club('/review' + day, 'POST', { number, confirm: true })).status, 200);
+    }
+    assert.equal((await state('/release' + day, 'POST', {})).status, official ? 200 : 409);
+  }
+});
+
 test('a team limit from an earlier championship requires the same three people and a final result', async (t) => {
   const { client, login } = await setup(t, 'season');
   const admin = client(), state = client(), club = client();
@@ -694,7 +801,7 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
     assert.equal(pdf.data.subarray(0, 4).toString(), '%PDF');
   }
   assert.equal((await admin('/payment' + day, 'POST', { number: '1001', status: 'paid' })).status, 200);
-  assert.equal((await admin('/payment' + day, 'POST', { number: '1001', status: 'cancelled', reason: 'Korrektur' })).status, 200);
+  assert.equal((await admin('/payment' + day, 'POST', { number: '1001', status: 'cancelled', version: 1, reason: 'Korrektur' })).status, 200);
   assert.equal((await alex('/download/credit' + day + '&number=1001')).status, 200);
   for (const [number, series] of [['1001', [85, 90]], ['1003', [90, 90]], ['1004', [88, 92]], ['1005', [91, 91]]]) {
     const body = { number, slotId: number === '1001' ? 'gk-l2-0900' : 'gk-l3-1020', series, checked: true, present: true, absent: false, targets: '1–3' };

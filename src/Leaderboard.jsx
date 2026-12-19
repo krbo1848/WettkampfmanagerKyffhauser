@@ -116,6 +116,31 @@ function Publication({ demo, command }) {
   </section>;
 }
 
+function AwardTemplate({ demo, command }) {
+  const [saved, setSaved] = useState(false);
+  const template = demo.awardTemplate;
+  return <details className="panel spaced print-controls">
+    <summary>Urkunden für die Meisterschaft einrichten</summary>
+    <form onChange={() => setSaved(false)} onSubmit={async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.currentTarget));
+      setSaved(!!await command('/template', { ...data, places: Number(data.places) }));
+    }}>
+      <p>Für Einzel- und Mannschaftswertungen. Bei geteilten Plätzen erhalten alle auf diesem Platz eine Urkunde.</p>
+      <div className="fields">
+        <label>Bis einschließlich Platz (0 = keine)<input type="number" min="0" max="999" required name="places" defaultValue={template.places} /></label>
+        <label>Vorlage<select name="style" defaultValue={template.style}>
+          <option value="green">Turm · Grün und Gold</option><option value="blue">Turm · Blau und Gold</option>
+        </select></label>
+        {[['association', 'Verband'], ['left', 'Unterschrift links'], ['right', 'Unterschrift rechts']].map(([key, title]) =>
+          <label key={key}>{title}<input required maxLength={70} name={key} defaultValue={template[key]} /></label>)}
+      </div>
+      <button className="button">Vorlage speichern</button>
+      {saved && <p role="status">Vorlage gespeichert.</p>}
+    </form>
+  </details>;
+}
+
 export function Results({ demo, command }) {
   const [daily, setDaily] = useState(false);
   const [filter, setFilter] = useState(empty);
@@ -157,10 +182,11 @@ export function Results({ demo, command }) {
         {demo.overall && <button className="secondary" onClick={() => { setDaily(!daily); setFilter(empty); }}>
           {combined ? `Nur ${formatDate(config.event.date)} anzeigen` : 'Gesamte Meisterschaft anzeigen'}</button>}
         {tables.length > 0 && <button className="text-button" onClick={() => window.print()}>Ergebnisliste drucken</button>}
-        {leadership && demo.publication === 'final' && demo.standings.length > 0 &&
-          <a href={download(demo, 'awards')}>Tagesurkunden (PDF)</a>}
+        {stage === 'final' && tables.some((g) => g.scores.length) &&
+          <a href={download(demo, 'results')}>Gesamtergebnis (PDF)</a>}
       </div>
     </section>
+    {leadership && stage !== 'final' && !demo.archived && <AwardTemplate demo={demo} command={command} />}
     {session.role === 'state' && <Publication demo={demo} command={command} />}
     <section className="panel spaced print-controls">
       <div className="config-nav">
@@ -180,6 +206,13 @@ export function Results({ demo, command }) {
         <label>Schütze suchen<input type="search" value={filter.search} onChange={(e) => update({ search: e.target.value })} /></label>
       </div>
       <button className="text-button" onClick={() => setFilter(empty)}>Alle Ergebnisse anzeigen</button>
+      {stage === 'final' && (!daily || !demo.overall) && <div className="import-form">
+        {visible.some((g) => g.entries.some((s) => s.rank)) &&
+          <a href={download(demo, 'results', filter)}>Ergebnisliste der Auswahl (PDF)</a>}
+        {(leadership || session.role === 'member') && visible.some((g) =>
+          g.entries.some((s) => s.rank <= demo.awardTemplate.places && (leadership || s.mine))) &&
+          <a className="button" href={download(demo, 'awards', filter)}>{leadership ? 'Urkunden der Auswahl' : 'Meine Urkunden'} (PDF)</a>}
+      </div>}
       <p>Tippe auf ein Ergebnis, um die Serien oder die Mannschaft zu sehen.</p>
     </section>
     {!visible.length && <p role="status" className="panel">{filter.mine ? 'Für dich liegt in dieser Auswahl noch kein Ergebnis vor.' :

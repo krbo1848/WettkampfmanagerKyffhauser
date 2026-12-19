@@ -8,7 +8,9 @@ import {
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
 import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, today } from './season.js';
-import { board, standings, starts, teamLeader, teams } from './results.js';
+import { board, starts, teamLeader, teams } from './results.js';
+import { archive, resultPdf, templateFor } from './awards.js';
+import { balance, matchInvoice } from '../src/billing.js';
 import { closingReview, isFederal, plusFortnight, resultDays, resultView } from './publication.js';
 import { complete, decisions, duplicateTargets, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
 import { pdf } from './documents.js';
@@ -22,6 +24,7 @@ const staff = [
   { number: '9005', birthDate: '1980-01-01', name: 'Waffenkontrolle', role: 'control' },
   { number: '9006', birthDate: '1980-01-01', name: 'Standaufsicht', role: 'range' },
   { number: '9007', birthDate: '1980-01-01', name: 'Auswertung', role: 'scorer' },
+  { number: '9008', birthDate: '1980-01-01', name: 'Kassenwart', role: 'cashier' },
 ];
 const cookieName = 'kyff_demo_session';
 const sessionMs = 8 * 60 * 60 * 1000;
@@ -52,6 +55,24 @@ class RequestError extends Error {
 
 function requireRule(condition, message, status = 400) {
   if (!condition) throw new RequestError(status, message);
+}
+
+function book(reg, day, user, amount, details = {}) {
+  const invoice = reg.invoice;
+  const { received, open } = balance(reg, day.config);
+  requireRule(Number.isSafeInteger(amount) && amount !== 0 && amount <= open && amount >= -received,
+    'Betrag oder Rechnung hat sich geändert. Bitte nochmals prüfen.', 409);
+  const history = invoice.payments ?? (received ? [{ date: invoice.paid, amount: received, type: 'Altbestand' }] : []);
+  invoice.payments = [...history, { date: today(), actor: user.number, amount, ...details }];
+  invoice.paid = !invoice.cancelled && amount === open ? today() : null;
+}
+
+function nextInvoice(root) {
+  let last = root.sequence ?? 0;
+  for (const day of root.events) for (const reg of Object.values(day.registrations)) {
+    if (reg.invoice) last = Math.max(last, Number(reg.invoice.number.split('-').at(-1)) || 0);
+  }
+  return last + 1;
 }
 
 function validateConfig(config) {
@@ -167,8 +188,17 @@ function classFor(demo, member, discipline) {
 
 function qualificationDays(demo, root) {
   const source = root?.events.find((day) => day.id === demo.source);
-  return source ? root.events.filter((day) => (day === source || (source.series && source.series === day.series)) &&
-    day.publication === 'final' && day.config.event.date < demo.config.event.date) : [];
+  if (!source || source.series === demo.series) return [];
+  const days = resultDays(source, root);
+  return days.every((d) => d.publication === 'final' && d.config.event.date < demo.config.event.date) ? days : [];
+}
+
+function priorTeams(days, root, discipline, category, program) {
+  return teams(days.flatMap((day) => starts({ ...day, members: root.members }))).filter((group) =>
+    group.length === 3 && new Set(group.map((r) => r.member.number)).size === 3 &&
+    teamLeader(group).category === category && group.every((r) => r.discipline.id === discipline.id &&
+      r.program.version !== 'Altbestand' && r.program.version === group[0].program.version &&
+      sameProgram(r.program, program) && complete(r)));
 }
 
 function qualification(demo, member, discipline, category, root) {
@@ -177,15 +207,23 @@ function qualification(demo, member, discipline, category, root) {
   const minimum = rule?.minimum ?? 0;
   const exception = demo.exceptions?.[member.number]?.[discipline.id];
   const previous = qualificationDays(demo, root);
-  const scores = previous.flatMap((day) => (day.registrations[member.number]?.entries ?? [])
+  const scores = previous.flatMap((day) => (day.registrations[member.number]?.status === 'released' ? day.registrations[member.number].entries : [])
     .filter((entry) => complete(entry) && sameProgram(entry.program, program) &&
       entry.program.version !== 'Altbestand' && resolveEntry(entry, day.config).discipline.id === discipline.id)
     .map((entry) => sum(entry.series)));
   const score = scores.length ? Math.max(...scores) : null;
   const compatible = exception?.program && sameProgram(exception.program, program);
   const manual = compatible ? exception.score : null;
-  return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum: rule?.teamMinimum ?? 0, score: manual ?? score,
-    passed: !minimum || (manual ?? score ?? -1) >= minimum || !!(compatible && exception.approved) };
+  const teamMinimum = rule?.teamMinimum ?? 0;
+  const team = teamMinimum && priorTeams(previous, root, discipline, category, program)
+    .find((group) => group.some((r) => r.member.number === member.number));
+  const teamScore = team ? sum(team.map((r) => sum(r.series))) : null;
+  const individual = !minimum || (manual ?? score ?? -1) >= minimum || !!(compatible && exception.approved);
+  const teamOnly = !individual && teamScore !== null && teamScore >= teamMinimum;
+  const proof = compatible && exception.approved ? 'Sonderzulassung' : manual != null ? 'Externer Nachweis' :
+    score != null ? 'Endgültiges Ergebnis' : minimum ? 'Nachweis fehlt' : 'Kein Einzellimit';
+  return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum, score: manual ?? score,
+    proof, teamScore, teamOnly, passed: individual || teamOnly };
 }
 
 function saveRegistration(demo, member, payload, root, late = false) {
@@ -213,6 +251,7 @@ function saveRegistration(demo, member, payload, root, late = false) {
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
     const check = qualification(demo, member, discipline, category, root);
     requireRule(removingOnly || check.passed, `${discipline.name}: Qualifikation fehlt (${check.minimum} Ringe).`, 409);
+    requireRule(removingOnly || !check.teamOnly || entry.teamRequested, 'Nur mit der qualifizierten Mannschaft möglich.', 409);
     const code = entry.weapon ?? '';
     requireRule(typeof code === 'string' && /^[a-zA-Z0-9-]{0,24}$/.test(code.trim()),
       'Für die Waffenkennung bitte maximal 24 Buchstaben, Ziffern oder Bindestriche verwenden.');
@@ -276,6 +315,9 @@ function championshipStarts(day, root) {
 function teamIssue(group, root) {
   if (group.length !== 3) return `Mannschaft unvollständig (${group.length} von 3 Starts)`;
   const leader = teamLeader(group);
+  if (group.some((r) => r.category !== leader.category &&
+    qualification(r.day, r.member, r.discipline, r.category, root).teamOnly))
+    return 'Nur in der nachgewiesenen Mannschaftsklasse qualifiziert';
   if (!group.every((r) => sameProgram(r.program, leader.program) && r.program.version === leader.program.version))
     return 'Unterschiedliche Wertungsprogramme';
   if (leader.team.startsWith('G') && group.every((r) => r.category === leader.category))
@@ -283,19 +325,12 @@ function teamIssue(group, root) {
   const limit = Math.max(...group.map((r) =>
     r.discipline.classes.find((c) => c.name === leader.category)?.teamMinimum ?? 0));
   if (!limit) return '';
-  if (group.some((r) => r.day.source)) {
-    const sources = group.map((r) => qualificationDays(r.day, root));
-    const common = sources[0].filter((d) => sources.every((list) => list.includes(d)));
-    const numbers = new Set(group.map((r) => r.member.number));
-    const qualified = teams(common.flatMap((source) => starts({ ...source, members: root.members }))).some((team) =>
-        team.length === 3 && teamLeader(team).category === leader.category &&
-        team.every((r) => numbers.has(r.member.number) && r.discipline.id === leader.discipline.id &&
-          r.program.version !== 'Altbestand' && sameProgram(r.program, leader.program) && complete(r)) &&
-        sum(team.map((r) => sum(r.series))) >= limit);
-    return qualified ? '' : `Keine gemeinsame Mannschaftswertung ab ${limit} Ringen nachgewiesen`;
-  }
-  const scores = group.map((r) => qualification(r.day, r.member, r.discipline, r.category, root).score);
-  return scores.every((s) => s != null) && sum(scores) >= limit ? '' : `Teamlimit ${limit} nicht nachgewiesen`;
+  const sources = group.map((r) => qualificationDays(r.day, root));
+  const common = sources[0].filter((d) => sources.every((list) => list.includes(d)));
+  const numbers = new Set(group.map((r) => r.member.number));
+  const qualified = priorTeams(common, root, leader.discipline, leader.category, leader.program).some((team) =>
+    team.every((r) => numbers.has(r.member.number)) && sum(team.map((r) => sum(r.series))) >= limit);
+  return qualified ? '' : `Keine gemeinsame Mannschaftswertung ab ${limit} Ringen nachgewiesen`;
 }
 
 function clubTasks(day, reviewer, root) {
@@ -386,8 +421,8 @@ function teamProblems(day, root) {
     if (conflict) problems.push(`${member.name}: ${conflict}`);
     for (const entry of reg.entries) {
       const { discipline } = resolveEntry(entry, day.config);
-      if (classFor(day, member, discipline) !== entry.category ||
-        !qualification(day, member, discipline, entry.category, root).passed) {
+      const check = qualification(day, member, discipline, entry.category, root);
+      if (classFor(day, member, discipline) !== entry.category || !check.passed || (check.teamOnly && !entry.team)) {
         problems.push(`${member.name} · ${discipline.name}: Klasse oder Qualifikation prüfen.`);
       }
     }
@@ -435,6 +470,9 @@ function changeLineup(day, user, body, root) {
   requireRule(next.every((r) => editableStart(r) && (!r.team || old.includes(r))) &&
     (old.length || typeof team === 'string' && /^[AK]([1-9]\d?)$/.test(team)), 'Bitte freie bestätigte Starts wählen.', 409);
   for (const r of old) {
+    requireRule(next.includes(r) || r.registration.status !== 'released' ||
+      !qualification(r.day, r.member, r.discipline, r.category, root).teamOnly,
+    'Ein bereits freigegebener Start ist nur über diese Mannschaft qualifiziert.', 409);
     delete r.entry.team;
     delete r.entry.teamClass;
     delete r.entry.district;
@@ -534,13 +572,17 @@ function snapshot(demo, user, root) {
   const registrations = Object.fromEntries(members.flatMap(({ number }) => {
     const registration = demo.registrations[number];
     if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
-    if (internal) return [[number, { ...registration, entries: registration.entries.map(officeEntry) }]];
-    if (office) return [[number, { status: registration.status, invoice: role === 'cashier' ? registration.invoice : undefined,
+    if (internal) return [[number, { ...registration, invoice: admin ? registration.invoice : undefined, entries: registration.entries.map(officeEntry) }]];
+    if (office) return [[number, { status: registration.status, identity: registration.identity, invoice: role === 'cashier' ? registration.invoice : undefined,
       entries: registration.entries.map((entry) => role === 'scorer' ? officeEntry(entry) : ({
         ...publicEntry(entry), ...(role !== 'cashier' && { absent: entry.absent, present: entry.present, checked: entry.checked,
           targets: entry.targets, handedOver: entry.handedOver, evaluated: !!entry.series?.length || !!entry.scoringStarted }),
       })) }]];
-    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question, invoice: role === 'member' ? registration.invoice : undefined,
+    const invoice = registration.invoice;
+    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question,
+      invoice: role === 'member' && invoice ? { number: invoice.number, date: invoice.date, due: invoice.due, paid: invoice.paid,
+        cancelled: invoice.cancelled && { number: invoice.cancelled.number, date: invoice.cancelled.date, reason: invoice.cancelled.reason },
+        ...balance(registration, demo.config) } : undefined,
       entries: registration.entries.map(publicEntry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
@@ -548,7 +590,16 @@ function snapshot(demo, user, root) {
   const allRegistrations = Object.values(demo.registrations);
   const finalSeries = new Set(root.events.filter((d) => d.publication === 'final').map((d) => d.series));
   const visibleDays = root.events.filter((day) => admin || !day.unpublished);
+  const finances = admin || role === 'cashier' ? visibleDays.filter((d) => d.series === demo.series).flatMap((d) =>
+    Object.values(d.registrations).filter((r) => r.invoice).map((r) => balance(r, d.config))) : null;
   return {
+    nextInvoice: admin ? nextInvoice(root) : undefined,
+    financeTotals: finances?.reduce((acc, item) => {
+      for (const k of Object.keys(acc)) acc[k] += item[k];
+      return acc;
+    }, { billed: 0, received: 0, open: 0, refund: 0 }),
+    archive: role === 'member' ? archive(root, user.number) : undefined,
+    awardTemplate: user ? templateFor(root, demo.series) : undefined,
     plan: role === 'member' ? visibleDays.filter((day) => day.series === demo.series && !day.archived)
       .map((day) => memberPlan(day, user, root)).sort((a, b) => a.config.event.date.localeCompare(b.config.event.date)) : undefined,
     championships: root.championships.filter((c) => visibleDays.some((day) => day.series === c.id)),
@@ -666,7 +717,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         let { root, demo } = load(req, data);
         const user = userFor(req, demo);
         requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
-        requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
+        requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/statement', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
         const previous = ['/result', '/control', '/move'].includes(req.path)
           ? demo.registrations[req.body.number]?.entries.find((e) => e.slotId === req.body.slotId) : null;
         const before = previous && { lane: previous.lane, targets: previous.targets, handedOver: previous.handedOver, series: previous.series,
@@ -691,7 +742,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
           lineup: req.path === '/lineup' ? { previous: req.body.previous, selected: req.body.selected, reason: req.body.reason,
             verified: req.body.verified, ...(!req.body.previous.length && { team: req.body.team, category: req.body.category,
               district: req.body.team.startsWith('K') ? req.body.district.trim() : undefined }) } : undefined,
-          reason: ['/result', '/publish', '/result-period'].includes(req.path) && isText(req.body.reason) ? req.body.reason.trim() : undefined,
+          reason: ['/result', '/publish', '/result-period', '/payment', '/invoice-sequence'].includes(req.path) && isText(req.body.reason) ? req.body.reason.trim() : undefined,
+          sequence: req.path === '/invoice-sequence' ? { from: req.body.previous, to: req.body.next } : undefined,
           publication: req.publicationChange,
           targetsVerified: req.path === '/result' && req.body.targetsVerified === true ? true : undefined,
           after: before && entry ? { lane: entry.lane, targets: entry.targets, handedOver: entry.handedOver, series: entry.series,
@@ -737,13 +789,14 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     res.json(snapshot(demo, userFor(req, demo), root));
   });
   app.get('/download/:kind', async (req, res) => {
-    const { demo } = load(req, await store.read());
+    const { demo, root } = load(req, await store.read());
     const user = userFor(req, demo);
     const { kind } = req.params;
     const roles = { cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin', 'cashier'],
-      invoice: ['member', 'admin', 'cashier'], credit: ['member', 'admin', 'cashier'], awards: ['state', 'admin'] };
+      invoice: ['member', 'admin', 'cashier'], credit: ['member', 'admin', 'cashier'], reminder: ['admin', 'cashier'], awards: ['state', 'admin', 'member'],
+      results: ['member', 'club', 'state', 'admin', 'control', 'range', 'scorer', 'cashier'] };
     requireRule(Object.hasOwn(roles, kind) && roles[kind].includes(user?.role), 'Kein Zugriff.', 403);
-    if (kind === 'awards') requireRule(demo.publication === 'final' && standings(demo).length, 'Endgültige Ergebnisse fehlen.');
+    if (kind === 'awards' || kind === 'results') return resultPdf(res, root, demo, user, kind === 'awards', req.query);
     if (kind === 'credit') requireRule((user.role !== 'member' || user.number === req.query.number) &&
       demo.registrations[req.query.number]?.invoice?.cancelled, 'Kein Storno.');
     pdf(res, demo, user, kind, req.query);
@@ -866,8 +919,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(registrations.some(({ status }) => status === 'confirmed'), 'Es sind keine bestätigten Meldungen vorhanden.', 409);
     const problems = teamProblems(demo, root);
     requireRule(!problems.length, problems[0], 409);
-    root.sequence = Math.max(root.sequence, ...root.events.flatMap((day) => Object.values(day.registrations)
-      .map((item) => Number(item.invoice?.number.split('-').at(-1)) || 0)));
+    root.sequence = nextInvoice(root) - 1;
     demo.registrations = releasePlan(demo, () => ++root.sequence).registrations;
   }));
   app.put('/config', mutate('admin', (demo, user, { configVersion, ...config }, root) => {
@@ -980,10 +1032,18 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(file, 'Keine Ausschreibung.', 404);
     res.attachment('Ausschreibung.pdf').send(Buffer.from(file));
   });
+  app.post('/template', mutate(['state', 'admin'], (day, user, { places, style, association, left, right }, root) => {
+    requireRule(!root.events.some((d) => d.series === day.series && d.publication === 'final'), 'Meisterschaft bereits abgeschlossen.', 409);
+    requireRule(isInteger(places, 0, 999) && ['green', 'blue'].includes(style) &&
+      [association, left, right].every((v) => isText(v) && v.length <= 70), 'Bitte Urkundenvorlage prüfen.');
+    root.templates ??= {};
+    root.templates[day.series] = { places, style, association, left, right };
+  }));
   app.post('/qualification', mutate('admin', (day, user, body, root) => {
     if (body.source !== undefined) {
       requireRule(!Object.values(day.registrations).some((r) => r.entries.length) &&
-        (!body.source || root.events.some((d) => d.id === body.source && d.config.event.date < day.config.event.date)), 'Quelle nicht zulässig oder bereits Starts vorhanden.');
+        (!body.source || root.events.some((d) => d.id === body.source && !d.unpublished && d.series !== day.series &&
+          d.config.event.date < day.config.event.date)), 'Quelle nicht zulässig oder bereits Starts vorhanden.');
       day.source = body.source;
       return;
     }
@@ -1128,21 +1188,56 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       d.publicationRevision = (d.publicationRevision ?? 0) + 1;
     }
   }));
-  app.post('/payment', mutate(['admin', 'cashier'], (day, user, { number, status, reason }) => {
-    const invoice = day.registrations[number]?.invoice;
-    requireRule(invoice && !invoice.cancelled && ['paid', 'open', 'cancelled'].includes(status), 'Keine offene oder bezahlte Rechnung.');
+  app.post('/invoice-sequence', mutate('admin', (day, user, { next, previous, reason }, root) => {
+    requireRule(isInteger(next, 1, 999999999) && previous === nextInvoice(root) && next > previous && isText(reason),
+      'Bitte eine höhere freie Nummer und einen Grund angeben.', 409);
+    root.sequence = next - 1;
+  }));
+  app.post('/payment', mutate(['admin', 'cashier'], (day, user, { number, status, reason, amount, version }) => {
+    const reg = day.registrations[number];
+    const invoice = reg?.invoice;
+    requireRule(invoice && (!invoice.cancelled || status === 'refund') &&
+      ['paid', 'partial', 'open', 'refund', 'cancelled'].includes(status), 'Keine passende Rechnung.');
+    const { received, open, refund } = balance(reg, day.config);
+    requireRule((version ?? 0) === (invoice.payments?.length ?? 0),
+      'Die Buchungen haben sich geändert. Bitte prüfen.', 409);
     if (status === 'cancelled') {
       requireRule(isText(reason), 'Stornogrund fehlt.');
-      invoice.cancelled = { reason, date: today(), number: `ST-${invoice.number}` };
-    } else invoice.paid = status === 'paid' ? today() : null;
+      invoice.cancelled = { reason, date: today(), number: `ST-${invoice.number}`, actor: user.number };
+    } else if (status === 'open' || status === 'refund') {
+      requireRule(isText(reason), 'Bitte die Korrektur oder Rückzahlung begründen.');
+      book(reg, day, user, -(status === 'refund' ? refund : received), { reason, type: status === 'refund' ? 'Rückzahlung' : 'Korrektur' });
+    } else {
+      requireRule(status === 'paid' || amount > 0, 'Bitte einen positiven Betrag angeben.');
+      book(reg, day, user, status === 'paid' ? open : amount, { type: 'Einzelzahlung' });
+    }
   }));
   app.post('/club-payment', mutate(['admin', 'cashier'], (day, user, { club, amount }) => {
-    const pending = day.members.filter((member) => member.club === club).map((m) => day.registrations[m.number])
-      .filter((reg) => reg?.invoice && !reg.invoice.cancelled && !reg.invoice.paid);
-    const total = pending.reduce((value, reg) => value + reg.entries.reduce((part, entry) =>
-      part + resolveEntry(entry, day.config).discipline.fee, 0), 0);
+    const pending = Object.values(day.registrations).filter((reg) => reg.invoice && reg.identity?.club === club && balance(reg, day.config).open);
+    const total = pending.reduce((value, reg) => value + balance(reg, day.config).open, 0);
     requireRule(total > 0 && total === amount, 'Der offene Betrag hat sich geändert. Bitte nochmals prüfen.', 409);
-    for (const reg of pending) reg.invoice.paid = today();
+    for (const reg of pending) book(reg, day, user, balance(reg, day.config).open, { type: 'Vereinszahlung' });
+  }));
+  app.post('/statement', mutate(['admin', 'cashier'], (day, user, { rows }, root) => {
+    requireRule(Array.isArray(rows) && rows.length && rows.length <= 1000, 'Bitte 1 bis 1000 Zahlungen auswählen.');
+    const seen = new Set(root.events.flatMap((d) => Object.values(d.registrations)
+      .flatMap((r) => r.invoice?.payments?.map((p) => p.bankId) ?? [])));
+    const registrations = Object.values(day.registrations).filter((r) => r.invoice);
+    const invoices = registrations.map((r) => r.invoice);
+    const remaining = new Map(registrations.map((r) => [r.invoice.number, balance(r, day.config).open]));
+    for (const row of rows) {
+      requireRule(isText(row?.id) && isText(row.purpose) && isDate(row.date) && row.date <= today() &&
+        Number.isSafeInteger(row.amount) && row.amount > 0, 'Buchungsdaten prüfen.');
+      const bankId = createHash('sha256').update(row.id.trim()).digest('hex');
+      requireRule(!seen.has(bankId), 'Buchung bereits importiert. Keine Zahlungen übernommen.', 409);
+      seen.add(bankId);
+      const invoice = matchInvoice(row.purpose, invoices);
+      const reg = registrations.find((r) => r.invoice === invoice);
+      requireRule(reg && invoice.number === row.number && remaining.get(row.number) === row.expected,
+        'Zuordnung oder Restbetrag hat sich geändert. Auszug erneut prüfen.', 409);
+      book(reg, day, user, row.amount, { type: 'Kontoauszug', bankId, date: row.date });
+      if (invoice.paid) invoice.paid = row.date;
+    }
   }));
 
   app.use((req, res) => res.status(404).json({ error: 'Unbekannte API-Anfrage.' }));

@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import QRCode from 'qrcode';
+import { transfer } from './billing';
 import { formatDate, formatFee, resolveEntry, totalFee } from './demo';
 
 function Address({ name, street, postalCode, city }) {
@@ -8,6 +10,11 @@ function Address({ name, street, postalCode, city }) {
 export default function Invoice({ config, member, invoice, entries }) {
   const { event, issuer } = config;
   const total = totalFee(entries, config);
+  const code = transfer(issuer, invoice, invoice.open);
+  const canvas = useRef(null);
+  useEffect(() => {
+    if (code) QRCode.toCanvas(canvas.current, code, { width: 184, errorCorrectionLevel: 'M' });
+  }, [code]);
   const rate = issuer.vatRate;
   const net = rate == null ? total : Math.round(total / (1 + rate / 100));
   return (
@@ -40,7 +47,8 @@ export default function Invoice({ config, member, invoice, entries }) {
       </>}
       <p className="invoice-total"><strong>Gesamtbetrag</strong><strong>{formatFee(total)}</strong></p>
       {issuer.taxNote && <p className="form-detail">{issuer.taxNote}</p>}
-      <div className="invoice-payment">
+      <p><strong>{invoice.cancelled ? 'Storniert' : `Bezahlt: ${formatFee(invoice.received)} · Offen: ${formatFee(invoice.open)}`}</strong></p>
+      {invoice.open > 0 && <div className="invoice-payment">
         <h3>Zahlungsdaten für die Vorschau</h3>
         <dl>
           <div><dt>Zahlungsart</dt><dd>Überweisung</dd></div>
@@ -50,7 +58,8 @@ export default function Invoice({ config, member, invoice, entries }) {
           {issuer.bic && <div><dt>BIC</dt><dd>{issuer.bic}</dd></div>}
           <div><dt>Verwendungszweck</dt><dd>{invoice.number}</dd></div>
         </dl>
-      </div>
+        {code && <canvas ref={canvas} aria-label="Überweisungs-QR-Code für den offenen Betrag" />}
+      </div>}
     </article>
   );
 }

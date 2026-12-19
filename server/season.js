@@ -66,8 +66,13 @@ export function prepareSeason(data) {
   root.championships ??= [];
   root.startSequence ??= 0;
   const used = new Set();
+  const people = new Map(root.members.map((m) => [m.number, m]));
   for (const day of root.events) {
-    for (const reg of Object.values(day.registrations)) {
+    for (const [number, reg] of Object.entries(day.registrations)) {
+      if (reg.status === 'released' && !reg.identity && people.has(number)) {
+        const { name, club } = people.get(number);
+        reg.identity = { name, club };
+      }
       for (const { startNumber } of reg.entries) {
         if (startNumber == null) continue;
         if (!/^\d{6,}$/.test(startNumber) || !Number.isSafeInteger(Number(startNumber)) || used.has(startNumber))

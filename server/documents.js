@@ -1,7 +1,8 @@
 import PDFDocument from 'pdfkit';
 import { formatDate, formatFee, totalFee } from '../src/demo.js';
-import { formatRings } from '../src/scoring.js';
-import { starts, standings } from './results.js';
+import QRCode from 'qrcode';
+import { balance, transfer } from '../src/billing.js';
+import { starts } from './results.js';
 import { startCards } from './startcards.js';
 
 export function pdf(res, day, user, kind, query) {
@@ -9,7 +10,8 @@ export function pdf(res, day, user, kind, query) {
   const rows = starts(day).filter(({ member, slot, startNumber }) =>
     (user.role !== 'member' || member.number === user.number) && (user.role !== 'club' || user.club === member.club) &&
     (!query.number || member.number === query.number) && (!query.slot || kind !== 'cards' || slot.id === query.slot) &&
-    (kind !== 'cards' || query.start === undefined || startNumber === query.start));
+    (kind !== 'cards' || query.start === undefined || startNumber === query.start))
+    .filter(({ registration }) => kind !== 'reminder' || balance(registration, day.config).open);
   if (!rows.length) return res.sendStatus(404);
   const doc = new PDFDocument({ size: 'A4', margin: 48, autoFirstPage: false });
   if (kind === 'cards') {
@@ -36,18 +38,19 @@ export function pdf(res, day, user, kind, query) {
       let open = 0;
       for (const { member, registration } of entries.values()) {
         const { number, paid, cancelled } = registration.invoice;
-        const amount = totalFee(registration.entries, day.config);
-        if (!paid && !cancelled) open += amount;
-        doc.text(`${number} · ${member.name} · ${formatFee(amount)} · ${cancelled ? 'storniert' : paid ? 'bezahlt' : 'offen'}`);
+        const amounts = balance(registration, day.config);
+        open += amounts.open;
+        doc.text(`${number} · ${member.name} · ${formatFee(amounts.amount)} · ${cancelled ? 'storniert' : paid ? 'bezahlt' : `offen: ${formatFee(amounts.open)}`}`);
       }
       doc.moveDown().fontSize(15).text(`Offene Startgelder: ${formatFee(open)}`);
     }
-  } else if (kind === 'invoice' || kind === 'credit') {
+  } else {
     const invoices = new Map(rows.map((r) => [r.member.number, r]));
     for (const { member, registration } of invoices.values()) {
       const invoice = registration.invoice;
       const credit = kind === 'credit' ? invoice.cancelled : null;
-      page(`${credit ? 'Stornorechnung' : 'Rechnung'} ${credit?.number ?? invoice.number}`);
+      const { open, received } = balance(registration, day.config);
+      page(`${credit ? 'Stornorechnung' : kind === 'reminder' ? 'Zahlungserinnerung' : 'Rechnung'} ${credit?.number ?? invoice.number}`);
       doc.text('MUSTER · Keine Zahlung erforderlich').moveDown()
         .text(`${issuer.name} · ${issuer.street} · ${issuer.postalCode} ${issuer.city}`).text(`Steuer-Nr.: ${issuer.taxId}`).moveDown()
         .text(`${member.name} · Mitglied ${member.number}`).text(member.street).text(`${member.postalCode} ${member.city}`).moveDown()
@@ -63,16 +66,23 @@ export function pdf(res, day, user, kind, query) {
         doc.moveDown().text(`Netto ${formatFee(net)} · Umsatzsteuer ${issuer.vatRate} %: ${formatFee(total - net)}`);
       }
       doc.moveDown().fontSize(15).text(`Gesamt: ${formatFee(total)}`).fontSize(11).text(issuer.taxNote);
-      if (!credit) doc.moveDown().text(`Überweisung bis ${formatDate(invoice.due)} an ${issuer.name}`)
-        .text(`IBAN ${issuer.iban} · BIC ${issuer.bic}`).text(`Verwendungszweck: ${invoice.number}`);
-    }
-  } else {
-    for (const group of standings(day)) {
-      for (const score of group.scores.filter((s) => s.rank <= 3)) {
-        page('Urkunde');
-        doc.moveDown(5).fontSize(26).text(score.name, { align: 'center' }).fontSize(16).text(score.club, { align: 'center' })
-          .moveDown(2).text(`${group.name} · ${group.category} · ${group.kind}`, { align: 'center' })
-          .moveDown().fontSize(22).text(`${score.rank}. Platz · ${formatRings(score.total, group.program)} Ringe`, { align: 'center' });
+      if (credit) continue;
+      if (invoice.cancelled) doc.moveDown().text(`Storniert · ${invoice.cancelled.number}`);
+      else doc.moveDown().text(`Bezahlt: ${formatFee(received)} · Offen: ${formatFee(open)}`);
+      if (open) {
+        doc.text(`Fällig am ${formatDate(invoice.due)} · ${issuer.name}`)
+          .text(`IBAN ${issuer.iban} · BIC ${issuer.bic}`).text(`Verwendungszweck: ${invoice.number}`);
+        const payload = transfer(issuer, invoice, open);
+        if (payload) {
+          if (doc.y > 650) doc.addPage();
+          const { modules } = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+          const unit = 120 / (modules.size + 8);
+          doc.save().translate(48, doc.y).scale(unit).fillColor('black');
+          for (let y = 0; y < modules.size; y++) for (let x = 0; x < modules.size; x++) {
+            if (modules.get(y, x)) doc.rect(x + 4, y + 4, 1, 1);
+          }
+          doc.fill().restore();
+        }
       }
     }
   }

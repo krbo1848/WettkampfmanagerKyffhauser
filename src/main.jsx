@@ -148,6 +148,22 @@ function DayCard({ day, selectDay, results, featured }) {
   </article>;
 }
 
+function Archive({ demo }) {
+  return <details className="panel spaced">
+    <summary><strong>Mein Wettkampfarchiv ({demo.archive.length})</strong></summary>
+    {!demo.archive.length && <p>Hier findest du deine Ergebnisse und Urkunden nach der endgültigen Freigabe.</p>}
+    {demo.archive.map(({ title, event, year, rows }) => <section className="office-row" key={event}>
+      <h3>{year} · {title}</h3>
+      {rows.map((r, i) => <p key={i}><strong>{r.rank && `${r.rank}. Platz · `}{r.result}</strong><br />
+        {r.name} · {r.category} · {r.kind} · {r.club}</p>)}
+      <div className="import-form">
+        {rows.some((r) => r.award) && <a className="button" href={download(demo, 'awards', { event })}>Meine Urkunden (PDF)</a>}
+        {rows.some((r) => r.rank) && <a href={download(demo, 'results', { event })}>Ergebnisliste (PDF)</a>}
+      </div>
+    </section>)}
+  </details>;
+}
+
 function MemberHome({ demo, selectDay, page, navigate }) {
   const days = demo.events.map((day) => !day.closed && !day.status && sessionStorage.getItem(selectionKey(demo.session.number, day.id))
     ? { ...day, status: 'draft', unfinished: true } : day).sort((a, b) => a.date.localeCompare(b.date));
@@ -177,9 +193,11 @@ function MemberHome({ demo, selectDay, page, navigate }) {
       <button className={next ? 'secondary' : 'button'} onClick={() => navigate('calendar')}><CalendarDays />{open.length ? 'Wettkampf auswählen' : 'Alle Wettkämpfe'}</button>
       <button className="secondary" onClick={() => navigate('published')}><Trophy />Ergebnisse ansehen</button>
     </div>
+    <Archive demo={demo} />
   </div>;
   return <div className="member-home">
     <h1>{results ? 'Ergebnisse' : 'Wähle deine Meisterschaft'}</h1>
+    {results && <Archive demo={demo} />}
     <p>{results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Du kannst mehrere Tage und Orte zusammen anmelden.'}</p>
     {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Es sind noch keine Ergebnisse veröffentlicht.' : 'Zurzeit gibt es keine offenen Anmeldungen.'}</p>}
     {groups.map(([label, events]) => events.length > 0 && <section key={events[0].id}>
@@ -313,7 +331,7 @@ function Registration({ demo: portal, member, command, navigate }) {
       setNotice(error);
       return;
     }
-    const start = { slotId, lane, teamRequested, weapon };
+    const start = { slotId, lane, teamRequested: qualification.teamOnly || teamRequested, weapon };
     const items = [selection(current, [...others, start])];
     if (original && original.day !== current) items.push(selection(original.day, reg(original.day).entries.filter((e) => e.startNumber !== editing)));
     if (await change(items)) {
@@ -356,6 +374,10 @@ function Registration({ demo: portal, member, command, navigate }) {
                 <strong>{name} · {formatFee(q.fee)}</strong>
                 <span>{first.eligibleClasses[id]} · {choices.length === 1 ? formatDate(first.config.event.date) : `${choices.length} Termine`}</span>
                 <span>{programLabel(q.program)}</span>
+                {(q.minimum > 0 || q.score != null) && <span>{q.proof}{q.score != null && `: ${formatRings(q.score, q.program)} Ringe`}
+                  {q.minimum > 0 && ` · Einzellimit ${formatRings(q.minimum, q.program)}`}</span>}
+                {q.teamMinimum > 0 && <span>Mannschaft: {q.teamScore == null ? 'Nachweis fehlt' : formatRings(q.teamScore, q.program)}
+                  {' · '}Limit {formatRings(q.teamMinimum, q.program)}{q.teamOnly && ' · Nur mit diesem Team'}</span>}
                 {!q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>;
             })}</div>
@@ -376,10 +398,11 @@ function Registration({ demo: portal, member, command, navigate }) {
                 {longDate(d.config.event.date)} · {d.config.event.place} · {formatFee(d.qualifications[disciplineId].fee)}
                 {!d.qualifications[disciplineId].passed && ' · Nachweis fehlt'}</button>)}
             </fieldset>
+            {qualification.teamOnly ? <p className="notice">Du bist über die Mannschaft qualifiziert. Dein Verein muss dieselbe Dreiergruppe melden.</p> :
             <fieldset className="choices"><legend>Möchtest du in einer Mannschaft starten?</legend>
               <button type="button" aria-pressed={!teamRequested} onClick={() => setTeamRequested(false)}>Nur einzeln</button>
               <button type="button" aria-pressed={teamRequested} onClick={() => setTeamRequested(true)}>Ja, gerne</button>
-            </fieldset>
+            </fieldset>}
             <fieldset className="choices"><legend>Teilst du die Waffe mit jemandem?</legend>
               <button type="button" aria-pressed={!weaponChoice} onClick={() => { setWeaponChoice(''); clearTime(); }}>Nein</button>
               <button type="button" aria-pressed={!!weaponChoice} onClick={() => { if (!weaponChoice) { setWeaponChoice(codes.length ? '?' : '+'); clearTime(); } }}>Ja</button>
@@ -791,7 +814,7 @@ function Login({ onLogin, siegen, mailLogin }) {
         <p>Mitglieder: <strong>1001</strong> (01.01.1980) und <strong>1002</strong> (01.01.1970).</p>
         {siegen && <p>Siegen-Test: <strong>1003</strong> (01.01.1994) mit vorbereitetem Entwurf oder <strong>1004</strong> (01.01.1990) für eine neue Meldung. Gemeinsame Waffe: VEREIN-1.</p>}
         <p>Organisation: <strong>9001</strong> und <strong>9004</strong> (Vereine), <strong>9002</strong> (Landesschießwart), <strong>9003</strong> (Verwaltung) – jeweils 01.01.1980.</p>
-        <p>Wettkampftag: <strong>9005</strong> (Waffenkontrolle), <strong>9006</strong> (Standaufsicht), <strong>9007</strong> (Auswertung) – jeweils 01.01.1980.</p>
+        <p>Wettkampftag: <strong>9005</strong> (Waffenkontrolle), <strong>9006</strong> (Standaufsicht), <strong>9007</strong> (Auswertung), <strong>9008</strong> (Kassenwart) – jeweils 01.01.1980.</p>
         </details>}
       </section>
     </>

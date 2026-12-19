@@ -30,6 +30,10 @@ Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die
 
 **Live-Ergebnisse ausprobieren:** Als Lea (`1003` / `01.01.1994`) „Ergebnisse“ → „Landesmeisterschaft Siegen 2026“ → „Live-Ergebnisse ansehen“ wählen. „Meine Ergebnisse“ zeigt den eigenen Einzelstart und die Mannschaft. Eine Zeile antippen für Serien oder die drei Einzelergebnisse. Als Kim (`1002` / `01.01.1970`) sind dieselben veröffentlichten Ranglisten aus einem anderen Verein sichtbar. `9002` findet unter „Ergebnisse“ die Abschlussprüfung und die Fristen. Die endgültige Freigabe betrifft die gesamte Meisterschaft. [Ablauf und Regeln](docs/PROJEKT.md#phase-7--live-ergebnisse-und-ranglisten).
 
+**Phase 8 ausprobieren:** `9008` / `01.01.1980` → 04.07.2026 · Landesmeisterschaft Siegen. Der Kassenwart sieht oben die gesamte Meisterschaft und darunter die Rechnungen des ausgewählten Tages. „Nur offene Posten“ filtert nach Restbetrag. Eine CSV lässt sich vor der Buchung prüfen. Die Beispieldaten sind Muster ohne hinterlegte Bankverbindung.
+
+Unter „Ergebnisse“ kann `9002` vor dem Abschluss die Urkunden einrichten. Nach endgültiger Freigabe stehen dort die PDF-Ergebnislisten und der Sammeldruck bereit. Mitglieder wie `1003` finden auf der Startseite „Mein Wettkampfarchiv“ mit ihren Urkunden. Solange die LM vorläufig ist, erscheint sie dort noch nicht. [Dokumente, Qualifikation und CSV-Format](docs/PROJEKT.md#phase-8--dokumente-qualifikation-und-finanzen).
+
 ## Persönliche Testmeldung Siegen
 
 Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.
