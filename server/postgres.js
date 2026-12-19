@@ -177,8 +177,11 @@ export async function postgresStore(options, seed, path) {
     read, pdf, close: () => pool.end(),
     update: (req, change) => transaction(async (client) => {
       // Scoring different starts may proceed in parallel. Publication and booking require exclusive access.
-      if (req.path === '/result') {
+      if (['/reserve', '/result'].includes(req.path)) {
         await client.query('SELECT pg_advisory_xact_lock_shared(27021)');
+        // Two simultaneous paper submissions must see each other's target numbers.
+        if (req.path === '/result' && req.body.targets)
+          await client.query('SELECT pg_advisory_xact_lock(27022, hashtext($1))', [req.query.event || 'main']);
         await client.query('SELECT number FROM starts WHERE event=$1 AND member=$2 AND slot=$3 FOR UPDATE',
           [req.query.event || 'main', req.body.number, req.body.slotId]);
       } else await client.query('SELECT pg_advisory_xact_lock(27021)');
@@ -186,7 +189,7 @@ export async function postgresStore(options, seed, path) {
       const before = split(root);
       const result = change(root);
       if (req.path === '/reset') await client.query('DELETE FROM announcements; DELETE FROM audit_log');
-      await persist(client, before, split(result.root), result.root.audit.slice(-1));
+      await persist(client, before, split(result.root), req.path === '/reserve' ? [] : result.root.audit.slice(-1));
       if (result.pdf) await client.query('INSERT INTO announcements VALUES ($1,$2) ON CONFLICT(event) DO UPDATE SET pdf=excluded.pdf',
         [result.demo.id, result.pdf]);
       return result;

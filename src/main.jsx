@@ -869,7 +869,7 @@ function App() {
     setError('');
     setPage(next);
     window.scrollTo(0, 0);
-    requestAnimationFrame(() => document.querySelector('main')?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (document.querySelector('[data-scan]') ?? document.querySelector('main'))?.focus({ preventScroll: true }));
   }
 
   async function selectDay(id, next = 'overview') {
@@ -962,7 +962,7 @@ function App() {
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
           {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} navigate={navigate} />}
           {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
-          {currentPage === 'office' && <Operations demo={demo} command={command} />}
+          {currentPage === 'office' && <Operations key={`${demo.eventId}:${session.number}:${session.role}`} demo={demo} command={command} offline={offline} />}
           {currentPage === 'results' && <Results demo={demo} command={command} />}
           {canConfigure && currentPage === 'overview' && <AdminHome demo={demo} navigate={navigate} />}
           {currentPage === 'registration' && <Registration key={demo.eventId} demo={demo} member={member} navigate={navigate} command={command} />}

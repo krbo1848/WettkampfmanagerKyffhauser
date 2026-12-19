@@ -38,7 +38,8 @@ async function setup(t, scenario = 'standard', mail = null) {
 
   function client() {
     let cookie = '';
-    return async (path, method = 'GET', body) => {
+    const desk = randomUUID();
+    const send = async (path, method = 'GET', body) => {
       const response = await fetch(base + path, {
         method,
         headers: { Cookie: cookie, 'Content-Type': 'application/json' },
@@ -49,6 +50,15 @@ async function setup(t, scenario = 'standard', mail = null) {
       return { status: response.status, data: response.headers.get('content-type')?.includes('json')
         ? await response.json() : Buffer.from(await response.arrayBuffer()) };
     };
+    send.score = async (body, day = '') => {
+      const state = (await send('/state' + day)).data;
+      const startNumber = state.registrations[body.number]?.entries.find((e) => e.slotId === body.slotId)?.startNumber;
+      const input = { revision: 0, ...body, desk, station: 'Test', startNumber };
+      const lock = await send('/reserve' + day, 'POST', { ...input, action: 'open' });
+      if (lock.status !== 200) return lock;
+      return send('/result' + day, 'POST', input);
+    };
+    return send;
   }
 
   const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
@@ -124,13 +134,13 @@ test('club proposal, release, replacement and results span both championship day
   assert.equal((await state('/lineup', 'POST', replace)).status, 200);
   assert.equal((await state('/lineup', 'POST', replace)).status, 409);
   for (const [revision, series] of [[0, [90]], [1, []]]) {
-    assert.equal((await admin('/result', 'POST', { number: '1003', slotId, revision, series, present: true,
+    assert.equal((await admin.score({ number: '1003', slotId, revision, series, present: true, reason: 'Serie zurücknehmen',
       checked: true, absent: false, targets: '' })).status, 200);
   }
   assert.equal((await state('/lineup', 'POST', { ...replace, previous: [a,b,d], selected: [a,b,c] })).status, 409);
   for (const number of ['1003', '1004', '1010']) {
-    assert.equal((await admin('/result' + (number === '1003' ? '' : other), 'POST',
-      { number, slotId, revision: number === '1003' ? 2 : 0, present: true, checked: true, absent: false, targets: '', series: [89, 90] })).status, 200);
+    assert.equal((await admin.score({ number, slotId, revision: number === '1003' ? 2 : 0, present: true,
+      checked: true, absent: false, targets: '', series: [89, 90] }, number === '1003' ? '' : other)).status, 200);
   }
   assert.equal((await state('/lineup', 'POST', { ...replace, previous: [a,b,d], selected: [a,b,c] })).status, 409);
   const result = (await state('/state')).data;
@@ -169,7 +179,7 @@ test('special lineups enforce district classes, preserve individual classes and 
   assert.equal(filled.data.registrations['3005'].entries[0].teamClass, 'Schützen');
   assert.equal((await state('/release', 'POST', {})).status, 200);
   for (const [i, { number }] of members.slice(0, 6).entries()) {
-    const score = await admin('/result', 'POST', { number, slotId: 'lg-0900', present: true, checked: true, targets: '',
+    const score = await admin.score({ number, slotId: 'lg-0900', present: true, checked: true, targets: '',
       absent: false, series: [89, 90, 90 + i] });
     assert.equal(score.status, 200);
   }
@@ -235,13 +245,100 @@ test('check-in, no-show correction, range handover and scoring share one revisio
   assert.equal(second.present, undefined);
   assert.equal((await save(range, 0, { slotId: second.slotId, targets, handover: true })).status, 400);
   assert.equal((await save(range, 0, { slotId: second.slotId, targets, handover: true, paperChecked: true })).status, 200);
-  const score = { ...id, ...checked, absent: false, targets, series: [89,90,91] };
+  const score = { ...id, ...checked, absent: false, targets, series: [89,90,91], targetsVerified: true };
   assert.equal((await scorer('/result', 'POST', { ...score, revision: 3 })).status, 409);
-  assert.equal((await scorer('/result', 'POST', { ...score, revision: 4 })).status, 200);
+  assert.equal((await scorer.score({ ...score, revision: 4 })).status, 200);
   const after = (await range('/state')).data.registrations['1001'].entries[0];
   assert.equal(after.evaluated, true);
   assert.equal(after.series, undefined);
   assert.equal((await member('/state')).data.registrations['1001'].entries[0].handedOver, undefined);
+});
+
+test('one desk per card: parallel scans, session binding, renewal, timeout, release and stale writes', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const desks = Array.from({ length: 5 }, client);
+  const state = client(), member = client();
+  await Promise.all([...desks.map((desk) => login(desk, '9007')), login(state, '9002'), login(member, '1001')]);
+  const day = '?event=lm-siegen';
+  const entry = (await desks[0]('/state' + day)).data.registrations['1003'].entries[0];
+  const id = { number: '1003', slotId: entry.slotId, startNumber: entry.startNumber, revision: 0, desk: 'test', station: 'PC 1' };
+  const reserve = (desk, action = 'open', changes = {}) => desk('/reserve' + day, 'POST', { ...id, action, ...changes });
+  assert.equal((await reserve(member)).status, 403);
+  assert.equal((await reserve(desks[0], 'open', { startNumber: '999999' })).status, 409);
+  const attempts = await Promise.all(desks.map((desk) => reserve(desk)));
+  assert.deepEqual(attempts.map((a) => a.status).sort(), [200, 409, 409, 409, 409]);
+  const winner = desks[attempts.findIndex((a) => a.status === 200)];
+  const other = desks.find((desk) => desk !== winner);
+  assert.match((await reserve(other)).data.error, /PC 1/);
+  assert.equal((await reserve(winner, 'open', { desk: 'tab2' })).status, 409);
+  const score = { ...id, targets: '', checked: true, present: true, absent: false, series: [93, 92], reason: 'Nachzählung' };
+  assert.equal((await state('/publish' + day, 'POST', { stage: 'final', reviewed: true })).status, 409);
+  assert.equal((await other('/result' + day, 'POST', score)).status, 409);
+  const view = (await state('/state' + day)).data;
+  assert.equal(view.registrations['1003'].entries[0].lease, undefined);
+  assert.match(view.registrations['1003'].entries[0].editing, /PC 1/);
+  let now = attempts.find((a) => a.status === 200).data.until - 1000;
+  const clock = t.mock.method(Date, 'now', () => now);
+  assert.equal((await reserve(winner, 'renew')).status, 200);
+  now += 2000;
+  assert.equal((await reserve(other)).status, 409);
+  now += 180000;
+  assert.equal((await reserve(winner, 'renew')).status, 409);
+  assert.equal((await winner('/result' + day, 'POST', score)).status, 409);
+  assert.equal((await reserve(other)).status, 200);
+  await reserve(winner, 'release');
+  assert.equal((await reserve(winner)).status, 409);
+  await reserve(other, 'release');
+  assert.equal((await reserve(winner)).status, 200);
+  assert.equal((await winner('/result' + day, 'POST', score)).status, 200);
+  assert.equal((await reserve(other)).status, 409);
+  assert.equal((await reserve(other, 'open', { revision: 1 })).status, 200);
+  clock.mock.restore();
+});
+
+test('individual shots, duplicate paper targets, correction audit, review and exceptional decisions', async (t) => {
+  const { client, login } = await setup(t);
+  const member = client(), club = client(), admin = client(), state = client(), scorer = client();
+  await Promise.all([login(member, '1001'), login(club, '9001'), login(admin, '9003'), login(state, '9002'), login(scorer, '9007')]);
+  const config = (await admin('/state')).data.config;
+  const rule = config.disciplines[0].classes.find((c) => c.name === 'Damen Alters');
+  rule.mode = 'tenth';
+  rule.blocks = 2;
+  assert.equal((await admin('/config', 'PUT', config)).status, 200);
+  const entries = [{ slotId: 'lg-0900', lane: 1, teamRequested: false }, { slotId: 'lp-1100', lane: 3, teamRequested: false }];
+  await member('/registration', 'PUT', { entries, status: 'submitted' });
+  await club('/review', 'POST', { number: '1001', confirm: true });
+  await state('/release', 'POST', {});
+  const base = { number: '1001', slotId: 'lg-0900', targets: '101–110, 125', checked: true, present: true, absent: false };
+  const shots = [...Array(10).fill(10.9), ...Array(10).fill(9.8)];
+  assert.equal((await scorer.score({ ...base, absent: true, present: false, checked: false, shots: [0] })).status, 400);
+  for (const bad of [[11], [10.01], [...shots, 0]]) assert.equal((await scorer.score({ ...base, shots: bad })).status, 400);
+  assert.equal((await scorer.score({ ...base, shots: shots.slice(0, 3) })).status, 200);
+  const held = await scorer.score({ ...base, shots, series: [0], revision: 1, decision: 'review', note: 'Scheibe prüfen' });
+  assert.deepEqual(held.data.registrations['1001'].entries[0].series, [109, 98]);
+  const second = { ...base, slotId: 'lp-1100', targets: '110-112', decision: 'stopped', note: 'Defekt', series: [83] };
+  assert.equal((await scorer.score(second)).status, 409);
+  assert.equal((await scorer.score({ ...second, targetsVerified: true })).status, 200);
+  const published = (await state('/publish', 'POST', { stage: 'preliminary' })).data;
+  assert.deepEqual(published.standings, []);
+  assert.equal(published.progress.open, 1);
+  assert.equal(published.progress.excluded, 1);
+  assert.equal((await state('/publish', 'POST', { stage: 'final' })).status, 409);
+  const own = (await member('/state')).data;
+  assert.ok(!JSON.stringify(own).includes('Scheibe prüfen'));
+  assert.equal(own.registrations['1001'].entries[0].shots, undefined);
+  assert.equal((await scorer.score({ ...base, revision: 2, shots, targetsVerified: true })).status, 200);
+  assert.equal((await state('/state')).data.standings[0].scores[0].total, 207);
+  const correction = { ...base, revision: 3, shots, targetsVerified: true, decision: 'disqualified', note: 'Entscheidung der Jury' };
+  assert.equal((await scorer.score(correction)).status, 400);
+  assert.equal((await scorer.score({ ...correction, reason: 'Einspruch' })).status, 200);
+  const last = (await admin('/state')).data.audit[0];
+  assert.deepEqual(last.before.shots, shots);
+  assert.equal(last.reason, 'Einspruch');
+  assert.equal(last.after.decision, 'disqualified');
+  const final = await state('/publish', 'POST', { stage: 'final' });
+  assert.equal(final.status, 200);
+  assert.deepEqual(final.data.standings, []);
 });
 
 test('BM programmes distinguish targets, scoring blocks, age and manual classes', () => {
@@ -294,7 +391,7 @@ test('class programme is fixed at registration, partial scores cannot be ranked 
   assert.equal((await admin('/config', 'PUT', config)).status, 409);
   assert.equal((await club('/review', 'POST', { number: '1001', confirm: true })).status, 200);
   assert.equal((await state('/release', 'POST', {})).status, 200);
-  const write = (series, revision = 0) => admin('/result', 'POST', { ...start, number: '1001', series, revision,
+  const write = (series, revision = 0) => admin.score({ ...start, number: '1001', series, revision,
     present: true, checked: true, absent: false, targets: '' });
   for (const series of [[109.1], [92.55], [10, 10, 10], [-1]]) assert.equal((await write(series)).status, 400);
   assert.equal((await write([108.7])).status, 200);
@@ -383,8 +480,8 @@ test('role changes are scoped to granted tasks, concurrent scoring keeps both st
   const scored = (await person('/role' + day, 'POST', { role: 'scorer' })).data;
   assert.equal(scored.registrations['1003'].invoice, undefined);
   assert.equal((await person('/payment' + day, 'POST', {})).status, 403);
-  const update = (user, number, value) => user('/result' + day, 'POST', { number, slotId: 'gk-l2-0900',
-    targets: '1–3', present: true, checked: true, absent: false, series: [value] });
+  const update = (user, number, value) => user.score({ number, slotId: 'gk-l2-0900', reason: 'Nachzählung',
+    targets: number, present: true, checked: true, absent: false, series: [value] }, day);
   assert.equal((await update(person, '1003', 99.1)).status, 400);
   assert.equal((await update(person, '1003', 101)).status, 400);
   const writes = await Promise.all([update(person, '1003', 91), update(admin, '1004', 92), update(other, '1003', 93)]);
@@ -500,7 +597,7 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
       assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary' })).status, 200);
       assert.equal((await state('/publish' + day, 'POST', { stage: 'final' })).status, 409);
     }
-    assert.equal((await admin('/result' + day, 'POST', body)).status, 200);
+    assert.equal((await admin.score({ ...body, targets: number }, day)).status, 200);
     assert.equal((await admin('/result' + day, 'POST', { ...body, series: [0, 0] })).status, 409);
   }
   const tables = (await alex('/state' + day)).data.standings;

@@ -20,7 +20,32 @@ export const sum = (series) => series.reduce((a, b) => a + Math.round(b * 10), 0
 export const validScore = (n, p, blocks = 1) => Number.isFinite(n) && n >= 0 &&
   Number.isInteger(n * (p.mode === 'tenth' ? 10 : 1)) && n * 10 <= Math.round(maxBlock(p) * blocks * 10);
 export const sameProgram = (a, b) => a.blocks === b.blocks && a.size === b.size && a.mode === b.mode;
-export const complete = ({ series, program }) => series?.length === program.blocks && series.every((n) => validScore(n, program));
+export const decisions = { review: 'Rückfrage', stopped: 'Abgebrochen', disqualified: 'Disqualifiziert' };
+export const complete = ({ series, program, decision, absent }) => !decision && !absent &&
+  series?.length === program.blocks && series.every((n) => validScore(n, program));
+export const finished = (r) => r.absent || ['stopped', 'disqualified'].includes(r.decision) || complete(r);
+export const needsReason = (row, series, shots, targets) => finished(row) ||
+  (row.series ?? []).some((n, i) => series[i] !== n) ||
+  (row.shots ?? []).some((n, i) => shots?.[i] !== n) || (!!row.handedOver && row.targets !== targets);
+
+export function shotSeries(shots, p) {
+  const series = [];
+  for (let i = 0; i + p.size <= shots.length; i += p.size) series.push(sum(shots.slice(i, i + p.size)));
+  return series;
+}
+
+// One paper numbering pool per range and day. Compare intervals without expanding them.
+function intervals(text) {
+  return Array.from((text ?? '').matchAll(/(\d+)(?:\s*[-–—]\s*(\d+))?/g), ([, from, to = from]) =>
+    [Math.min(+from, +to), Math.max(+from, +to)]);
+}
+
+export function duplicateTargets(rows, row, targets) {
+  const own = intervals(targets);
+  return rows.find((r) => r.startNumber !== row.startNumber && !r.absent &&
+    r.discipline.range === row.discipline.range &&
+    intervals(r.targets).some(([a, b]) => own.some(([c, d]) => a <= d && c <= b)));
+}
 
 // BM §4: mixed teams compete in the majority class. KK youth requires
 // separate proof of the three-position programme, not an ordinary start.

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { complete, formatRings, maxBlock, modes, programLabel, sum, validScore } from './scoring';
+import { decisions, formatRings, modes, programLabel } from './scoring';
+import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
 
@@ -32,7 +33,9 @@ export function championshipGroups(demo) {
 
 function AuditChange({ value }) {
   return <span>Stand {value.lane} · {value.present ? 'anwesend' : 'nicht anwesend'} · {value.checked ? 'kontrolliert' : 'nicht kontrolliert'}
-    {value.targets && ` · Scheiben ${value.targets}`}{value.handedOver && ' · übergeben'} · {value.absent ? 'nicht angetreten' : value.series?.join(' / ') || 'noch keine Ringe'}</span>;
+    {value.targets && ` · Scheiben ${value.targets}`}{value.handedOver && ' · übergeben'} · {value.absent ? 'nicht angetreten' : value.series?.join(' / ') || 'noch keine Ringe'}
+    {value.shots?.length > 0 && ` · Schüsse: ${value.shots.join(' / ')}`}
+    {value.decision && ` · ${decisions[value.decision]}: ${value.note}`}</span>;
 }
 
 export function Calendar({ demo, command, selectDay }) {
@@ -121,6 +124,8 @@ export function Calendar({ demo, command, selectDay }) {
           {item.before && item.after ? <>
             <p>Vorher: <AuditChange value={item.before} /></p><p>Danach: <AuditChange value={item.after} /></p>
             {item.paperChecked && <p>Standaufsicht hat den Kontrollvermerk auf der Papierkarte geprüft.</p>}
+            {item.reason && <p>Korrektur: {item.reason}</p>}
+            {item.targetsVerified && <p>Doppelte Scheibennummer geprüft.</p>}
           </> : item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')}
         </div>)}
       </details>
@@ -206,53 +211,6 @@ export function ProxyForm({ demo, command }) {
       <p role="status">{notice}</p>
     </form>
   </details>;
-}
-
-function ResultForm({ row, command }) {
-  const [notice, setNotice] = useState('');
-  const [edit, setEdit] = useState(null);
-  const current = edit ?? row;
-  const stale = edit && edit.revision !== row.revision;
-  const p = row.program;
-  const values = Array.from({ length: p.blocks }, (_, i) => current.series?.[i] ?? '');
-  const numbers = values.filter((s) => String(s).trim()).map((s) => Number(String(s).replace(',', '.')));
-  const gap = values.some((s, i) => !String(s).trim() && values.slice(i + 1).some((n) => String(n).trim()));
-  const invalid = numbers.some((n) => !validScore(n, p));
-  const partial = numbers.length > 0 && numbers.length < p.blocks;
-  function update(changes) {
-    setNotice('');
-    setEdit({ ...current, ...changes });
-  }
-  return <form onSubmit={async (e) => {
-    const v = data(e);
-    if (gap || stale || invalid) return;
-    if (await command('/result', { number: row.member.number, slotId: row.slot.id, revision: current.revision, targets: v.targets, series: numbers,
-      checked: !!v.checked, present: !!v.present, absent: !!v.absent })) {
-      setEdit(null);
-      setNotice(partial ? 'Zwischenstand gespeichert. Noch nicht in der Rangliste.' : 'Gespeichert.');
-    }
-  }}>
-    <p><strong>{programLabel(p)}</strong> · {p.version}</p>
-    {row.handedOver && <p>Am Stand übergeben: {new Date(row.handedOver).toLocaleString('de-DE')} · Scheiben {row.targets}</p>}
-    {row.handedOver && !row.checked && <p className="notice">Bitte Anwesenheit und Waffenkontrolle von der Papierkarte übernehmen.</p>}
-    <p>Höchstens {formatRings(maxBlock(p), p)} Ringe je Serie.</p>
-    <div className="import-form">
-      {[['present', 'Anwesend'], ['checked', 'Waffenkontrolle'], ['absent', 'Nicht angetreten']].map(([key, title]) =>
-        <label key={key}><input type="checkbox" name={key} checked={!!current[key]} onChange={(e) => update({ [key]: e.target.checked })} /> {title}</label>)}
-    </div>
-    <div className="fields">
-      <label>Scheibennummern<input name="targets" value={current.targets ?? ''} onChange={(e) => update({ targets: e.target.value })} /></label>
-      {values.map((value, i) => <label key={i}>{i + 1}. Serie
-        <input inputMode={p.mode === 'whole' ? 'numeric' : 'decimal'} pattern={p.mode === 'whole' ? '[0-9]{1,3}' : '[0-9]{1,3}([.,][0-9])?'} value={String(value).replace('.', ',')}
-          onChange={(e) => update({ series: values.with(i, e.target.value) })} /></label>)}
-    </div>
-    <p><strong>Summe: {invalid ? '–' : formatRings(sum(numbers), p)} Ringe</strong> · {numbers.length} von {p.blocks} Serien</p>
-    {invalid && <p role="alert">Bitte {modes[p.mode]} von 0 bis {formatRings(maxBlock(p), p)} eintragen.</p>}
-    {gap && <p role="alert">Bitte die Serien der Reihe nach eintragen.</p>}
-    {stale && <p role="alert">Dieser Start wurde an einem anderen Arbeitsplatz geändert. Deine Eingaben sind noch sichtbar.
-      {' '}<button type="button" className="text-button" onClick={() => setEdit(null)}>Eigene Eingaben verwerfen und aktuellen Stand laden</button></p>}
-    <button className="button" disabled={gap || stale || invalid}>{partial ? 'Zwischenstand speichern' : 'Start speichern'}</button> <span role="status">{notice}</span>
-  </form>;
 }
 
 function LaneTable({ demo, rows }) {
@@ -342,7 +300,7 @@ function StationForm({ row, role, command, locked }) {
   </>;
 }
 
-export function Operations({ demo, command }) {
+export function Operations({ demo, command, offline }) {
   const { role } = demo.session;
   const admin = role === 'admin';
   const [view, setView] = useState(role === 'cashier' ? 'Rechnungen' : role === 'scorer' ? 'Kontrolle & Ringe' : 'Standplan');
@@ -364,12 +322,14 @@ export function Operations({ demo, command }) {
     <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
     {admin && <nav className="config-nav spaced">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
       <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
-    {view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
+    {view === 'Kontrolle & Ringe' ? <ScoreDesk demo={demo} rows={released} command={command} offline={offline} /> :
+      view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
       <div className="import-form">
         {(admin || role === 'state') && !!released.length && <CardPrint demo={demo} />}
         {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
       </div>
       {!rows.length && <p>{station || role === 'scorer' ? 'Für diesen Tag sind keine Starts freigegeben.' : 'Noch keine eingereichten Meldungen.'}</p>}
+      {view === 'Standplan' && !station && !!released.length && <ScoreOverview rows={released} />}
       {view === 'Standplan' && !station && <LaneTable demo={demo} rows={rows} />}
       {view === 'Standplan' && !!released.length && <>
         <h2>Wettkampftag · {formatDate(demo.config.event.date)}</h2>
@@ -399,14 +359,6 @@ export function Operations({ demo, command }) {
           </div><button className="button">Start verschieben</button>
         </form>}
       </details>)}
-      {view === 'Kontrolle & Ringe' && <>
-        <p>Nur freigegebene Starts. Serien in Schussreihenfolge eintragen. Eine leere Eingabe speichert nur die Kontrolle.</p>
-        {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.startNumber} className="office-row" open={exact}>
-          <summary>Nr. {r.startNumber} · {formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
-            complete(r) ? `${formatRings(sum(r.series), r.program)} Ringe` : r.series?.length ? `${r.series.length} von ${r.program.blocks} Serien` : stationStatus(r)}</summary>
-          {demo.publication !== 'final' && !demo.archived ? <ResultForm row={r} command={command} /> : <p>Wertung abgeschlossen.</p>}
-        </details>)}
-      </>}
       {view === 'Rechnungen' && <Payments demo={demo} command={command} />}
     </section>}
   </>;
@@ -463,7 +415,7 @@ export function Results({ demo, command }) {
   return <section className="panel print-panel">
     <div className="eyebrow">{demo.config.event.title} · {formatDate(demo.config.event.date)}</div>
     <h1>{combined ? demo.championships?.find((c) => c.id === demo.series)?.name ?? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
-    {!combined && demo.progress && <p>{demo.progress.scored} Ergebnisse · {demo.progress.absent} nicht angetreten · {demo.progress.open} Starts offen</p>}
+    {!combined && demo.progress && <p>{demo.progress.scored} Ergebnisse · {demo.progress.absent} nicht angetreten · {demo.progress.excluded} abgebrochen oder disqualifiziert · {demo.progress.open} Starts offen</p>}
     {(publication === 'preliminary' || combined) && <p className="notice">Unter Vorbehalt · Ergebnisse und Platzierungen können sich noch ändern.</p>}
     <div className="import-form print-controls">
       {demo.combined && <button className="text-button" onClick={() => setCombined(!combined)}>{combined ? 'Zur Tageswertung' : 'Meisterschaft zusammenfassen'}</button>}

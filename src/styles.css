@@ -121,6 +121,14 @@ th { background: #f3f7f5; color: #37564d; }
 .office-row small { margin: 4px 0; }
 .office-row summary, .panel > summary { cursor: pointer; font-weight: 600; }
 .office-row form { padding: 10px 0; }
+.score-entry { min-width: 0; margin: 0; padding: 0; border: 0; }
+.score-warning, .score-entry [role="alert"] { color: #852d25; background: #ffe3d7; padding: 12px; margin: 10px 0; border-radius: 9px; }
+.score-entry .import-form { margin: 12px 0; }
+.score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 14px; }
+.score-grid label { display: grid; gap: 6px; min-width: 0; font-weight: 650; }
+.score-grid input, input.score-number { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 0; }
+.score-grid input[aria-invalid=true] { border-color: #b62424; background: #fff2f2; }
+.score-entry .score-total { background: var(--mint); color: var(--forest); font-weight: 700; font-size: 1.35rem; padding: 14px; margin: 14px 0; border-radius: 10px; }
 .content a { color: #15574b; font-weight: 650; }
 .error { position: sticky; top: 0; z-index: 3; background: #ffe3d7; padding: 12px; border-radius: 9px; }
 .notice, .error { margin-top: 10px; }
