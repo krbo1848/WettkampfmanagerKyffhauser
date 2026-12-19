@@ -7,6 +7,9 @@ export const validEmail = (email) => typeof email === 'string' && email.length <
 export function configuredMail() {
   const { KYFF_AUTH, KYFF_SMTP_URL, KYFF_FROM, KYFF_ADMIN_EMAIL, KYFF_ADMIN_NUMBER, KYFF_ADMIN_BIRTHDATE } = process.env;
   if (!KYFF_AUTH || KYFF_AUTH === 'demo') return null;
+  const privacy = process.env.KYFF_PRIVACY_URL;
+  if (privacy && (!URL.canParse(privacy) || new URL(privacy).protocol !== 'https:'))
+    throw new Error('Datenschutzinformation: Bitte einen HTTPS-Link angeben.');
   if (KYFF_AUTH !== 'mail' || !KYFF_SMTP_URL?.startsWith('smtps://') || !validEmail(KYFF_FROM) ||
       !validEmail(KYFF_ADMIN_EMAIL) || !/^\d{1,20}$/.test(KYFF_ADMIN_NUMBER ?? '') || !/^\d{4}-\d\d-\d\d$/.test(KYFF_ADMIN_BIRTHDATE ?? '')) {
     throw new Error('Mailbetrieb: SMTP, Absender und Verwaltungskonto vollständig konfigurieren.');
@@ -21,16 +24,21 @@ export function configuredMail() {
 export function mailCodes(mail) {
   const pending = new Map();
   return {
+    revoke: (number) => pending.delete(number),
     async issue(account) {
       const { number, email } = account;
       const now = Date.now();
       if (pending.get(number)?.sent > now - 60_000) return;
       const code = String(randomInt(100000, 1000000));
-      pending.set(number, { code, email, sent: now, tries: 0 });
+      const current = { code, email, sent: now, tries: 0 };
+      pending.set(number, current);
+      setTimeout(() => {
+        if (pending.get(number) === current) pending.delete(number);
+      }, 300_000).unref();
       try {
         await mail.send(email, 'Wettkampfportal · Anmeldecode', `Dein Anmeldecode: ${code}. Fünf Minuten gültig.`);
       } catch {
-        pending.delete(number);
+        if (pending.get(number) === current) pending.delete(number);
         console.error('Versand eines Anmeldecodes fehlgeschlagen.');
       }
     },

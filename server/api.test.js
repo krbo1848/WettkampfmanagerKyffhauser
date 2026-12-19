@@ -885,6 +885,10 @@ test('mail access requires a fresh one-time code and disables test logins and re
   const admin = client();
   await login(admin, '9003');
   assert.equal(messages.length, 0);
+  const anonymous = (await admin('/state')).data;
+  assert.equal(anonymous.config, undefined);
+  assert.deepEqual(anonymous.events, []);
+  assert.equal((await admin('/announcement')).status, 401);
   assert.equal((await login(admin, '888')).data.challenge, true);
   const code = messages[0][2].match(/\d{6}/)[0];
   const payload = { number: '888', birthDate: '1980-01-01', code };
@@ -897,8 +901,12 @@ test('mail access requires a fresh one-time code and disables test logins and re
   await login(alex, '1001');
   const memberCode = messages.at(-1)[2].match(/\d{6}/)[0];
   assert.equal((await alex('/login', 'POST', { ...payload, number: '1001', code: memberCode })).data.session.role, 'member');
+  await login(client(), '1001');
+  const pending = messages.at(-1)[2].match(/\d{6}/)[0];
   assert.equal((await admin('/access', 'POST', { number: '1001', email: member.email, role: 'disabled' })).status, 200);
   assert.equal((await alex('/state')).data.session, null);
+  assert.equal((await admin('/access', 'POST', { number: '1001', email: member.email, role: 'member' })).status, 200);
+  assert.equal((await alex('/login', 'POST', { ...payload, number: '1001', code: pending })).status, 401);
 });
 
 test('legacy migration and review expiry keep confirmed bookings and reopen pending reservations', () => {

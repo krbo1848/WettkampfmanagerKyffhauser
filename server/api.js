@@ -526,6 +526,15 @@ function personalDay(day, number) {
   };
 }
 
+// A read snapshot owns fresh registration objects. Only occupancy is viewer-independent.
+const lanePlans = new WeakMap();
+function lanePlan(day) {
+  if (!lanePlans.has(day.registrations)) {
+    lanePlans.set(day.registrations, Object.fromEntries(day.config.slots.map((s) => [s.id, [...occupiedLanes(s, day)]])));
+  }
+  return lanePlans.get(day.registrations);
+}
+
 function memberPlan(day, user, root) {
   const demo = { ...day, members: root.members };
   const reg = day.registrations[user.number] ?? emptyRegistration;
@@ -546,13 +555,15 @@ function memberPlan(day, user, root) {
       weapon: r.member.club === user.club ? r.weapon : undefined, buffer: r.day.config.event.buffer,
       ...(rangeKey(event.place) === rangeKey(r.day.config.event.place) && { range: r.discipline.range, lane: r.lane }),
     })),
-    occupiedBySlot: Object.fromEntries(slots.map((s) => [s.id, [...occupiedLanes(s, demo)]])),
+    occupiedBySlot: lanePlan(demo),
     closed: !!day.archived || root.events.some((d) => d.series === day.series && d.publication === 'final') || expired(event.reportUntil) || expired(event.reviewUntil) ||
       Object.values(day.registrations).some((r) => r.status === 'released'),
   };
 }
 
 function snapshot(demo, user, root) {
+  const privacy = root.mailLogin ? process.env.KYFF_PRIVACY_URL : undefined;
+  if (root.mailLogin && !user) return { eventId: 'main', events: [], session: null, mailLogin: true, privacy };
   const role = user?.role;
   const admin = role === 'admin';
   if (demo.unpublished && !admin) demo = { ...root.events[0], members: root.members };
@@ -613,6 +624,7 @@ function snapshot(demo, user, root) {
     recentScores: admin || role === 'scorer' ? [...new Set(root.audit.filter((a) => a.event === demo.id &&
       a.action === '/result' && a.actor === user.number).reverse().map((a) => a.startNumber))].slice(0, 5) : undefined,
     mailLogin: !!root.mailLogin,
+    privacy,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
     events: visibleDays.map((day) => ({
       ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
@@ -641,7 +653,7 @@ function snapshot(demo, user, root) {
     configurationLocked: !!demo.archived || allRegistrations.some(({ entries }) => entries.length > 0),
     closed: !!demo.archived || allRegistrations.some(({ status }) => status === 'released'),
     pending: role === 'state' ? allRegistrations.filter(({ status }) => status === 'submitted').length : 0,
-    occupiedBySlot: Object.fromEntries(demo.config.slots.map((slot) => [slot.id, [...occupiedLanes(slot, demo)]])),
+    occupiedBySlot: lanePlan(demo),
   };
 }
 
@@ -684,6 +696,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   const codes = mailCodes(mail);
   const seed = seedFor(scenario, mail);
   const store = typeof databasePath === 'string' ? sqliteStore(databasePath, seed) : databasePath;
+  // Share only the in-flight read, never a response or a write transaction.
+  let reading;
+  function readTogether() {
+    if (!reading) {
+      const current = Promise.resolve(store.read()).finally(() => {
+        if (reading === current) reading = undefined;
+      });
+      reading = current;
+    }
+    return reading;
+  }
   function load(req, data) {
     const root = loadSeason(data);
     const demo = root.events.find(({ id }) => id === (req.query.event || 'main'));
@@ -693,6 +716,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     return { root, demo };
   }
   const app = express();
+  if (process.env.KYFF_PROXY === '1') app.set('trust proxy', 1);
   app.locals.close = store.close;
   app.disable('x-powered-by');
   const sessions = new Map();
@@ -763,9 +787,11 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         for (const day of root.events) delete day.members;
         return { result, root, demo, user, pdf: req.path === '/announcement' ? Buffer.from(req.body.pdf, 'base64') : undefined };
       });
+      reading = undefined;
       const { result, root, demo, user } = saved;
       if (req.path === '/reset') for (const token of sessions.keys()) if (token !== req.sessionToken) sessions.delete(token);
       if (req.path === '/access') {
+        codes.revoke(req.body.number);
         for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
       }
       const joint = req.publicationChange?.events?.length > 1;
@@ -788,7 +814,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   });
 
   app.get('/state', async (req, res) => {
-    const { demo, root } = load(req, await store.read());
+    const { demo, root } = load(req, await readTogether());
     res.json(snapshot(demo, userFor(req, demo), root));
   });
   app.get('/download/:kind', async (req, res) => {
@@ -806,24 +832,26 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   });
 
   app.post('/login', async (req, res) => {
-    const { demo, root } = load(req, await store.read());
+    const { demo, root } = load(req, await readTogether());
     const now = Date.now();
     for (const [key, attempt] of attempts) if (attempt.expires <= now) attempts.delete(key);
     for (const [key, session] of sessions) if (session.expires <= now) sessions.delete(key);
     const ip = req.ip;
-    const attempt = attempts.get(ip) ?? { count: 0, expires: now + 60_000 };
-    requireRule(attempt.count < 12, 'Zu viele Anmeldeversuche. Bitte warte eine Minute.', 429);
     const { number, birthDate, code } = req.body ?? {};
+    const key = mail && !code ? `issue:${ip}` : `verify:${ip}`;
+    const attempt = attempts.get(key) ?? { count: 0, expires: now + 60_000 };
+    requireRule(attempt.count < 12, 'Zu viele Anmeldeversuche. Bitte warte eine Minute.', 429);
     const account = demo.members.find((entry) => entry.number === number) ?? organizers.find((entry) => entry.number === number);
     const member = account && account.birthDate === birthDate && account.role !== 'disabled' ? account : null;
     if (mail && !code) {
-      attempts.set(ip, { ...attempt, count: attempt.count + 1 });
+      attempts.set(key, { ...attempt, count: attempt.count + 1 });
       if (member) void codes.issue(member);
       return res.json({ challenge: true });
     }
     if (!member || (mail && !codes.verify(member, code))) {
-      attempts.set(ip, { ...attempt, count: attempt.count + 1 });
-      throw new RequestError(401, 'Mitgliedsnummer und Geburtsdatum passen nicht zusammen.');
+      attempts.set(key, { ...attempt, count: attempt.count + 1 });
+      throw new RequestError(401, mail ? 'Bitte Mitgliedsnummer, Geburtsdatum und die Gültigkeit des Codes prüfen.' :
+        'Mitgliedsnummer und Geburtsdatum passen nicht zusammen.');
     }
     userFor(req, demo);
     sessions.delete(req.sessionToken);
@@ -1031,6 +1059,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   }));
   app.get('/announcement', async (req, res) => {
     const { demo } = load(req, await store.read());
+    requireRule(!mail || userFor(req, demo), 'Bitte anmelden.', 401);
     const file = await store.pdf(demo.id);
     requireRule(file, 'Keine Ausschreibung.', 404);
     res.attachment('Ausschreibung.pdf').send(Buffer.from(file));
@@ -1126,6 +1155,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       delete demo.members;
       return { root, until: entry.lease?.until };
     });
+    reading = undefined;
     res.json({ until: saved.until, serverTime: Date.now() });
   });
   app.post('/result', mutate(['admin', 'scorer'], (day, user, body, root, req) => {

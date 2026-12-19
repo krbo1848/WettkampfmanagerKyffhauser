@@ -28,14 +28,34 @@ services:
     command:
       - |
         umask 077
+        rm -f /tmp/backup-ok
         while true; do
           file="/backups/portal-$$(date -u +%Y%m%d-%H%M%S).dump"
           pg_dump -h db -U portal -d wettkampf -Fc -f "$$file.part"
           pg_restore -l "$$file.part" >/dev/null
           mv "$$file.part" "$$file"
           find /backups -name 'portal-*.dump' -mtime +14 -delete
-          sleep 86400
+          remaining=86400
+          if [ "$${COPY_EXTERNAL:-}" = 1 ]; then
+            target="/external/$${file##*/}"
+            until test -f /external/.kyff-backup && cp "$$file" "$$target.part" && cmp "$$file" "$$target.part" && mv "$$target.part" "$$target"; do
+              rm -f /tmp/backup-ok
+              echo "Externe Sicherung fehlgeschlagen. Ziel und Kennzeichnung prüfen." >&2
+              sleep 300
+              remaining=$$((remaining - 300))
+              if [ "$$remaining" -le 0 ]; then continue 2; fi
+            done
+          fi
+          touch /tmp/backup-ok
+          sleep "$$remaining"
         done
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/backup-ok -mmin -1500 | grep -q backup-ok"]
+      interval: 1m
+      start_period: 60s
+      start_interval: 3s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
   web:
     build: .
@@ -53,7 +73,6 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     volumes:
       - portal-data:/app/.data
-      - portal-backups:/app/.backups
     environment:
       KYFF_STORAGE: postgres
       PGHOST: db

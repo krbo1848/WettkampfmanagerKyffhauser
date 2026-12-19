@@ -1,0 +1,39 @@
+services:
+  web:
+    ports: !reset []
+    environment:
+      KYFF_AUTH: mail
+      KYFF_PROXY: "1"
+      KYFF_PRIVACY_URL: ${KYFF_PRIVACY_URL:?HTTPS-Link zur Datenschutzinformation fehlt}
+      KYFF_ADMIN_NUMBER: ${KYFF_ADMIN_NUMBER:?Verwaltungsnummer fehlt}
+      KYFF_ADMIN_BIRTHDATE: ${KYFF_ADMIN_BIRTHDATE:?Geburtsdatum fehlt}
+      KYFF_ADMIN_EMAIL: ${KYFF_ADMIN_EMAIL:?Verwaltungsadresse fehlt}
+      KYFF_FROM: ${KYFF_FROM:?Absender fehlt}
+      KYFF_SMTP_URL: ${KYFF_SMTP_URL:?SMTP-Zugang fehlt}
+  backup:
+    environment:
+      COPY_EXTERNAL: "1"
+    volumes:
+      - type: bind
+        source: ${KYFF_EXTERNAL_BACKUP:?Externes Sicherungsverzeichnis fehlt}
+        target: /external
+        bind:
+          create_host_path: false
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      KYFF_DOMAIN: ${KYFF_DOMAIN:?Domain fehlt}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:

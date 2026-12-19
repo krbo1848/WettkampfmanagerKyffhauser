@@ -1,8 +1,29 @@
 # Betrieb des Wettkampfportals
 
+## Server mit Caddy und Mailzugang
+
+Voraussetzungen: Docker Compose ab 2.24.4, eigene Domain mit passenden DNS-Einträgen, erreichbare Ports 80 und 443, SMTP-Postfach mit implizitem TLS, veröffentlichte [Datenschutzinformation](DATENSCHUTZ.md) und ein getrenntes Sicherungsziel. Der Betrieb ist für **eine** Node-Instanz hinter **einem** unmittelbar vorgeschalteten Caddy vorgesehen. Caddy setzt die Client-IP für die Anmeldebegrenzung. Kein weiterer Proxy ohne Anpassung der Vertrauenskette.
+
+1. Auf dem Server `.env.example` als `.env.server` kopieren. Nur dem Betreiber Leserechte geben. Alle Felder befüllen. `KYFF_DOMAIN` ist der Hostname ohne Protokoll und Pfad. `KYFF_PRIVACY_URL` muss ein vollständiger HTTPS-Link sein. Die Kontodaten und SMTP-URL sind unten beschrieben. Ein eigenes zufälliges PostgreSQL-Passwort wählen.
+2. Unter `KYFF_EXTERNAL_BACKUP` den absoluten, bereits eingehängten Pfad zu einem geschützten externen Speicher angeben. Auf dem **eingehängten Ziel** eine leere Datei `.kyff-backup` anlegen. Den Ordner auf Schreibzugriff und freien Platz prüfen. Eine Datei auf demselben Server schützt nicht vor dessen Ausfall.
+3. Mit separatem Projektnamen starten. Die Serverergänzung erzwingt Mailbetrieb und entfernt die veröffentlichte Portbindung des Webdienstes. Nur Caddy ist von außen erreichbar. Caddy bezieht und erneuert das Zertifikat selbst. Zertifikatsdaten liegen im Volume `caddy-data`. Die Demo darf nicht unter der Produktivdomain bereitgestellt werden.
+
+```sh
+docker compose --env-file .env.server -p kyff-server -f compose.yaml -f compose.server.yaml config --quiet
+docker compose --env-file .env.server -p kyff-server -f compose.yaml -f compose.server.yaml up --build --wait --wait-timeout 240
+docker compose --env-file .env.server -p kyff-server -f compose.yaml -f compose.server.yaml ps
+```
+
+4. Von einem anderen Netz `https://DEINE-DOMAIN` aufrufen. Zertifikat und HTTP-Weiterleitung prüfen. Anmeldung mit dem Verwaltungskonto und Code aus dem echten Postfach durchführen. Abmelden, Testmitglied importieren, Mitgliedszugang und Benachrichtigung prüfen. Für die Abnahme [Generalprobe](GENERALPROBE.md) verwenden.
+5. Den Status von `db`, `web` und `backup` sowie die HTTPS-Erreichbarkeit extern überwachen. Alarm bei `unhealthy`, Neustartschleife oder letzter externer Datei älter als 25 Stunden einrichten. Die Compose-Gesundheitsprüfung verschickt selbst keinen Alarm. Im Störungsfall mit denselben Compose-Optionen `logs --tail 100 backup web proxy` aufrufen.
+
+**Zweitkopie:** Nach dem lokalen Dump kopiert der Server die Datei zunächst als `.part`, vergleicht den Inhalt byteweise und benennt sie dann um. Bei Fehlern versucht er die Kopie nach jeweils fünf Minuten erneut. Die lokale tägliche Sicherung läuft weiter. Bei nicht erreichbarem Ziel den Mount und die Markierungsdatei prüfen. Nach einem neuen Mount gegebenenfalls den Dienst `backup` neu erstellen. Auf dem externen Speicher eine eigene Aufbewahrung und Versionierung einrichten; dort löscht das Portal nichts. Dumps enthalten personenbezogene Daten und sind nicht selbst verschlüsselt.
+
+**Am Wettkampftag:** Der Tagesrhythmus kann bis zu einem Tag Eingaben kosten. Vor Beginn, zwischen Durchgängen und nach Abschluss mit den obigen Compose-Optionen `restart backup` ausführen und jeweils die neue fertige Datei an beiden Zielen prüfen. Papierkarten bis zur abgestimmten Freigabe aufbewahren. Vor einem Update den aktuellen Stand sichern, Version und Dateinamen notieren. Bei einer Rücksicherung vor dem Umschalten Schreibzugriffe sperren und den zugehörigen Programmstand verwenden. Niemals zwei beschreibbare Instanzen derselben Meisterschaft betreiben.
+
 ## Test und Mailbetrieb
 
-Die Demo enthält bekannte Testkonten. Für den getrennten Mailbetrieb eine **neue Datenbank** und HTTPS vor dem Node-Server verwenden. Die Anwendung verweigert den Wechsel zwischen Demo- und Mailbetrieb mit derselben Datenbank. Die Demo-Zugänge und der Demo-Reset sind im Mailbetrieb deaktiviert. Der initiale Wettkampf ist eine zu bearbeitende Vorlage ohne Teilnehmende. Bei Compose einen eigenen Projektnamen für die separaten Volumes verwenden, z. B. `docker compose -p kyff-mail up --build -d`.
+Die Demo enthält bekannte Testkonten. Für den getrennten Mailbetrieb eine **neue Datenbank** und HTTPS vor dem Node-Server verwenden. Die Anwendung verweigert den Wechsel zwischen Demo- und Mailbetrieb mit derselben Datenbank. Die Demo-Zugänge und der Demo-Reset sind im Mailbetrieb deaktiviert. Der initiale Wettkampf ist eine zu bearbeitende Vorlage ohne Teilnehmende. Für den Server immer beide oben genannten Compose-Dateien und einen eigenen Projektnamen verwenden.
 
 Die Umgebungsvariablen kommen bei Compose aus der lokalen `.env`; bei direktem Node-Aufruf in der Prozessumgebung setzen. Keine echten Zugangsdaten ins Repository aufnehmen.
 

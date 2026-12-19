@@ -1,0 +1,31 @@
+services:
+  proxy:
+    ports: !override
+      - "127.0.0.1::443"
+    environment:
+      TEST_TLS: tls internal
+    volumes:
+      - test-ca:/ca
+      - test-smtp:/smtp
+  web:
+    environment:
+      NODE_EXTRA_CA_CERTS: /ca/root.crt
+    volumes:
+      - test-ca:/ca:ro
+  mailbox:
+    image: axllent/mailpit:v1.35.1
+    networks:
+      default:
+        aliases:
+          - portal.test
+    ports:
+      - "127.0.0.1::8025"
+    volumes:
+      - test-smtp:/smtp:ro
+    environment:
+      MP_SMTP_TLS_CERT: /smtp/portal.test.crt
+      MP_SMTP_TLS_KEY: /smtp/portal.test.key
+      MP_SMTP_REQUIRE_TLS: "true"
+volumes:
+  test-ca:
+  test-smtp:

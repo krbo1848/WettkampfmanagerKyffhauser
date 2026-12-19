@@ -127,6 +127,14 @@ GT-B-002;2026-09-05;000124;lga;2;Zehntel;Serien;99,8 97,1 101,2;298,1
 
 **Offen für Gütersloh und Siegen:** Gerätedaten und anonymisierte Originalexporte mit unveränderten Spalten, Dezimalformaten und konsistent ersetzten Kennungen beschaffen. Pro Modell prüfen, ob die Startnummer übertragen werden kann, wie Probeschüsse markiert sind und ob Ergebnis-IDs bei erneutem Export stabil bleiben. Dann den jeweiligen Import anpassen und vor Ort mit einem bekannten Ergebnis, erneutem Export, falscher Zuordnung und Vergleich mit der Papierkarte testen.
 
+## Phase 10 – Serverbetrieb und Generalprobe
+
+Das [Serverprofil](BETRIEB.md) ergänzt Caddy, verschlüsselte Mailanmeldung und eine geprüfte Zweitkopie. Gleichzeitige Abrufe teilen sich eine laufende Datenbankabfrage und die Berechnung der Standbelegung. Berechtigungen, persönliche Ranglisten und Antworten werden je Sitzung gebildet. Die Oberfläche wartet den aktuellen Abruf ab, bevor sie die nächste Aktualisierung plant.
+
+[Kurzanleitung](ANLEITUNG.md) · [Testumfang, Messwerte und Vor-Ort-Protokoll](GENERALPROBE.md) · [Aufbewahrungsentscheidungen](DATENSCHUTZ.md)
+
+Offen sind der Zielserver mit Domain, reales Postfach, externer Speicher, verbindliche Datenschutz- und Rechnungsangaben sowie die Abnahme mit Helfern und den Geräten beider Standorte. Die lokale Vorschau nutzt weiter die getrennte Demodatenbank.
+
 ## Ziel und Vorbilder
 
 Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Startgeld und Auswertung für Wettkämpfe an unterschiedlichen Orten.

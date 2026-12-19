@@ -1,5 +1,9 @@
 # Kyffhäuser Wettkampfportal
 
+[Kurzanleitung für Teilnehmer und Helfer](docs/ANLEITUNG.md) · [Generalprobe](docs/GENERALPROBE.md) · [HTTPS-Server und Sicherungen](docs/BETRIEB.md) · [Datenschutz und Aufbewahrung](docs/DATENSCHUTZ.md)
+
+**Phase 10:** `npm run test:server` prüft einen isolierten HTTPS-Aufbau mit Testpostfach, Wiederherstellung und künstlicher Saison (500 Mitglieder, 600 Starts). Dafür werden Docker Compose ab 2.24.4 und Node.js 24 benötigt. Die lokale Vorschau bleibt unter `http://localhost:8080` im Demomodus.
+
 ## Saisonvorschau
 
 Für die vollständige Saison `KYFF_SCENARIO=season` und einen neuen SQLite-Pfad setzen. Beispiel in PowerShell mit Node.js 24:

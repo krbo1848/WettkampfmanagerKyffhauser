@@ -835,7 +835,7 @@ function App() {
     if (writing.current) return;
     const version = ++refreshVersion.current;
     try {
-      const state = await request('/state', undefined, selected.current);
+      const state = await request('/state', { signal: AbortSignal.timeout(20000) }, selected.current);
       if (version === refreshVersion.current) {
         setOffline(false);
         setDemo(state);
@@ -854,10 +854,16 @@ function App() {
   }
 
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
+    let active = true;
+    let timer;
+    async function poll() {
+      await refresh();
+      if (active) timer = window.setTimeout(poll, 3000);
+    }
+    poll();
     return () => {
-      window.clearInterval(timer);
+      active = false;
+      window.clearTimeout(timer);
       refreshVersion.current += 1;
     };
   }, []);
@@ -924,6 +930,7 @@ function App() {
     {connection}
     {error && <p className="error" role="alert">{error}</p>}
     <Login onLogin={login} mailLogin={demo.mailLogin} siegen={demo.events.some((d) => d.title.includes('Siegen'))} />
+    {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
   </main>;
   const member = session?.role === 'member' ? demo.members[0] : null;
   const registration = demo.registrations[member?.number] ?? emptyRegistration;
@@ -959,7 +966,7 @@ function App() {
             <button key={id} aria-current={currentPage === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={19} /><span>{label}</span>{currentPage === id && <ChevronRight className="nav-chevron" size={16} />}</button>
           ))}
         </nav>
-        <div className="sidebar-footer"><Flag size={16} /><span>Interne Projektvorschau</span></div>
+        <div className="sidebar-footer"><Flag size={16} /><span>{demo.mailLogin ? 'Wettkampfportal' : 'Interne Projektvorschau'}</span></div>
       </aside>
       <div className="workspace">
         <header className="topbar"><span>Wettkampfportal</span><div className="account">
@@ -997,7 +1004,9 @@ function App() {
           {['configuration', 'members'].includes(currentPage) && <Configuration key={currentPage} membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}
-          <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>{canConfigure && !demo.mailLogin &&
+          <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>
+            {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
+            {canConfigure && !demo.mailLogin &&
             <button className="text-button" onClick={async () => {
               if (window.confirm('Alle Wettkampftage, Mitglieder, Dokumente, Ergebnisse und Meldungen dieser Demo zurücksetzen?') && await command('/reset')) navigate('overview');
             }}>Demo zurücksetzen</button>}
