@@ -199,6 +199,25 @@ th { background: #f3f7f5; color: #37564d; }
   .club-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media screen {
+  body:has(.welcome) { background: linear-gradient(165deg, #123f35, #176356 320px, #eef5f2 321px); min-height: 100vh; }
+  .welcome { max-width: 550px; margin: auto; padding: clamp(24px, 7vh, 85px) 16px; }
+  .welcome-brand { display: flex; align-items: center; gap: 16px; color: white; margin: 0 0 24px 8px; }
+  .welcome-brand strong { display: block; font-size: clamp(1.25rem, 5vw, 1.65rem); line-height: 1.2; }
+  .welcome-brand .brand-mark { width: 64px; height: 64px; flex: none; }
+  .welcome .panel { padding: clamp(20px, 5vw, 38px); box-shadow: 0 16px 48px #123f351a; }
+  .welcome .fields { grid-template-columns: minmax(0, 1fr); margin: 22px 0; gap: 18px; }
+  .welcome .button { width: 100%; min-height: 56px; font-size: 1.12rem; }
+  .welcome .office-row { margin-top: 20px; padding: 0; border: 0; }
+  .welcome summary { color: #15574b; }
+  .welcome input { font-size: 1.12rem; }
+  .personal .event-card { border-left: 0; border-top: 4px solid var(--teal); }
+  .personal .event-card .eyebrow { letter-spacing: .03em; }
+  .personal .event-card p { color: #274c42; }
+  .personal .step-count { margin-bottom: 12px; }
+  .button:disabled { opacity: 1; background: #dce5e1; color: #465e55; }
+  .app main:focus, h1[tabindex]:focus { outline: none; }
+  .content .error { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); width: min(94%, 640px); box-shadow: 0 5px 25px #123f3522; }
+  .error button { margin-left: 16px; }
   :root { font-size: 112.5%; line-height: 1.5; }
   .app { overflow-wrap: anywhere; }
   .sidebar nav button, .button, .text-button, table { font-size: 1rem; }

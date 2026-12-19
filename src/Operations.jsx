@@ -16,7 +16,8 @@ export function Calendar({ demo, command, selectDay }) {
   const [message, setMessage] = useState('');
   return <>
     <div className="page-heading"><h1>Wettkampfkalender</h1></div>
-    <section className="calendar-grid spaced">
+    {admin && <p className="spaced">Wähle oben den Wettkampftag, den du als Vorlage verwenden möchtest.</p>}
+    {!admin && <section className="calendar-grid spaced">
       {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => (
         <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id, admin ? day.unpublished ? 'configuration' : 'calendar' : 'overview')}>
           <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
@@ -26,8 +27,10 @@ export function Calendar({ demo, command, selectDay }) {
           {day.status && <span className="status">{statusLabels[day.status]}</span>}
         </button>
       ))}
-    </section>
+    </section>}
     {admin && <>
+      {demo.unpublished && <section className="panel spaced"><h2>{event.title}</h2><p>Dieser Termin ist noch ein Entwurf.</p>
+        <button className="button" onClick={() => selectDay(demo.eventId, 'configuration')}>Entwurf fortsetzen</button></section>}
       <section className="panel spaced">
         <h2>Neuen Wettkampf anlegen</h2>
         <p>Vorlage: <strong>{event.title} · {formatDate(event.date)}</strong></p>
@@ -46,8 +49,8 @@ export function Calendar({ demo, command, selectDay }) {
           <button className="button">Als Entwurf anlegen und weiter</button>
         </form>
       </section>
-      <section className="panel spaced">
-        <h2>{event.title} · {formatDate(event.date)}</h2>
+      <details className="panel spaced">
+        <summary>Ausschreibung und Archiv · {event.title} · {formatDate(event.date)}</summary>
         <form className="import-form" onSubmit={(e) => {
           const { file } = data(e);
           if (file.size > 5242880) return setMessage('Die PDF ist größer als 5 MB.');
@@ -64,7 +67,7 @@ export function Calendar({ demo, command, selectDay }) {
         <button className="text-button" onClick={() => {
           if (window.confirm(`${event.title} am ${formatDate(event.date)} ${demo.archived ? 'wieder öffnen' : 'archivieren'}?`)) command('/archive');
         }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
-      </section>
+      </details>
       <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
         {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} · {item.action} {item.subject} {item.slot} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
       </details>
