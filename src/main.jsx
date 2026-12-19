@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDown, ArrowRight, CalendarDays, Check, ChevronRight, ClipboardList, Clock3,
+  ArrowRight, CalendarDays, Check, ChevronRight, ClipboardList, Clock3,
   Flag, LayoutDashboard, ListChecks, MapPin, Printer, Settings, Trophy, UsersRound,
 } from 'lucide-react';
 import {
@@ -21,7 +21,7 @@ const navigation = [
   { id: 'schedule', label: 'Startplan', icon: CalendarDays },
   { id: 'office', label: 'Wettkampfbüro', icon: ClipboardList },
   { id: 'results', label: 'Ergebnisse', icon: Trophy },
-  { id: 'configuration', label: 'Konfiguration', icon: Settings },
+  { id: 'configuration', label: 'Wettkampf einrichten', icon: Settings },
 ];
 
 const progress = [
@@ -135,6 +135,48 @@ function EntryTable({ entries, config, draft, remove, updateTeam }) {
   );
 }
 
+const memberMessages = {
+  draft: 'Deine Auswahl ist gespeichert. Erst beim Abschicken werden deine Stände reserviert.',
+  submitted: 'Deine Anmeldung ist angekommen. Dein Verein prüft sie jetzt. Du musst nichts weiter tun.',
+  confirmed: 'Dein Verein hat deine Anmeldung bestätigt. Sobald der Startplan fertig ist, findest du hier deine Startkarten.',
+  released: 'Der Startplan steht fest. Deine Startkarten und deine Rechnung sind bereit.',
+};
+
+function MemberHome({ demo, selectDay, all }) {
+  const days = [...demo.events].sort((a, b) => a.date.localeCompare(b.date));
+  const mine = days.filter((d) => d.status && !d.archived);
+  const open = days.filter((d) => !d.status && !d.closed);
+  const other = days.filter((d) => !mine.includes(d) && !open.includes(d));
+  const groups = all ? [['Alle Termine', days]] : [['Meine Anmeldungen', mine], ['Jetzt anmelden', open], ['Weitere Termine und Ergebnisse', other]];
+  return <div className="member-home">
+    <h1>{all ? 'Wettkämpfe' : `Hallo, ${demo.session.name}!`}</h1>
+    <p>{all ? 'Wähle einen Wettkampftag aus.' : demo.session.club}</p>
+    {groups.map(([label, events]) => events.length > 0 && <section key={label}>
+      <h2>{label}</h2>
+      {events.map((day) => {
+        const released = day.status === 'released';
+        const action = released ? 'Startkarten und Rechnung' : day.status === 'draft' && !day.closed ? 'Anmeldung fortsetzen'
+          : day.status ? 'Anmeldung ansehen' : day.closed ? 'Startplan ansehen' : 'Jetzt teilnehmen';
+        return <article className="panel event-card" key={day.id}>
+          <div>
+            <div className="eyebrow">{formatDate(day.date)} {day.archived && '· Archiv'}</div>
+            <h3>{day.title}</h3>
+            <div>{day.place}</div>
+            <p>{day.closed && (!day.status || day.status === 'draft') ? 'Anmeldung geschlossen.' :
+              memberMessages[day.status] ?? (day.reportUntil ? `Anmelden bis ${formatDate(day.reportUntil)}` : 'Anmeldung geöffnet.')}</p>
+          </div>
+          <div className="day-actions">
+            {day.publication && <button className="button" onClick={() => selectDay(day.id, 'results')}>
+              {day.publication === 'final' ? 'Ergebnisse ansehen' : 'Live-Ergebnisse ansehen'}</button>}
+            <button className={day.publication ? 'text-button' : 'button'} onClick={() =>
+              selectDay(day.id, released || (!day.status && day.closed) ? 'schedule' : 'registration')}>{action}</button>
+          </div>
+        </article>;
+      })}
+    </section>)}
+  </div>;
+}
+
 function Registration({ demo, member, registration, change, command }) {
   const { config } = demo;
   const { disciplines, slots } = config;
@@ -148,16 +190,40 @@ function Registration({ demo, member, registration, change, command }) {
   const codes = [...new Set([...demo.weaponBookings, ...registration.entries].map((entry) => entry.weapon).filter(Boolean))];
   const [notice, setNotice] = useState('');
   const draft = registration.status === 'draft';
-  const closed = demo.closed || demo.expired;
+  const closed = demo.closed || demo.expired || demo.archived;
+  const [step, setStep] = useState(registration.entries.length ? 4 : 1);
+  const review = !draft || closed || step === 4;
+  const chosen = registration.entries.map((entry) => resolveEntry(entry, config).discipline.id);
+  const available = disciplines.filter(({ id }) => demo.eligibleClasses[id] && !chosen.includes(id) && !demo.bookedElsewhere?.includes(id));
+  function go(next) {
+    setNotice('');
+    setStep(next);
+    window.scrollTo(0, 0);
+  }
   const discipline = disciplines.find(({ id }) => id === selectedId) ??
     disciplines.find(({ id }) => demo.eligibleClasses[id]) ?? disciplines[0];
   const disciplineId = discipline.id;
-  const sharedWith = disciplines.filter((other) => other.id !== disciplineId && rangeKey(other.range) === rangeKey(discipline.range));
   const category = demo.eligibleClasses[disciplineId];
   const qualification = demo.qualifications[disciplineId];
   const slot = slots.find(({ id }) => id === slotId);
   const occupied = slot ? occupiedLanes(slot, demo, member.number) : new Set();
   const conflict = slot && timeConflict(slot, registration.entries, demo, weapon);
+  const times = slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes);
+  function suggest() {
+    for (const time of times) {
+      if (timeConflict(time, registration.entries, demo, weapon)) continue;
+      const taken = occupiedLanes(time, demo, member.number);
+      for (let i = 0; i < discipline.capacity; i++) {
+        const number = (discipline.firstLane ?? 1) + i;
+        if (taken.has(number)) continue;
+        setSlotId(time.id);
+        setLane(number);
+        setNotice('');
+        return;
+      }
+    }
+    setNotice('Es gibt keine passende freie Startzeit. Bitte wähle eine andere Disziplin oder einen anderen Tag.');
+  }
   function clearTime() {
     setSlotId('');
     setLane(null);
@@ -176,48 +242,70 @@ function Registration({ demo, member, registration, change, command }) {
       setWeaponChoice('');
       setNewCode('');
       setTeamRequested(false);
-      setNotice('Start zum Entwurf hinzugefügt.');
+      go(4);
     }
   }
 
   return (
     <>
-      <PageHeading section="MITGLIED" title="Meine Meldung" description={`${member.name} · Nr. ${member.number} · Jahrgang ${member.year} · ${member.club}`}><Status registration={registration} /></PageHeading>
-      <p className="spaced"><strong>{config.event.title} · {formatDate(config.event.date)}</strong><br />{config.event.place}</p>
+      <PageHeading section={formatDate(config.event.date)} title={config.event.title} description={config.event.place} />
+      {draft && !closed && <p className="step-count">Schritt {step} von 4</p>}
+      {!draft && <p className="notice" role="status">{memberMessages[registration.status]}</p>}
       {draft && closed && <p className="notice spaced">Neue Meldungen sind für diesen Tag geschlossen.</p>}
       {!draft && !closed && <button className="text-button spaced" onClick={() => {
         if (window.confirm('Zurück zum Entwurf? Stand und gemeinsame Waffe werden freigegeben.')) command('/withdraw');
       }}>Zur Änderung zurückziehen</button>}
-      {draft && !closed && (
+      {!review && (
         <section className="panel spaced">
-          <h2>Start hinzufügen</h2>
-          <form onSubmit={add}>
+          {step === 1 && <>
+            <h2>Was möchtest du schießen?</h2>
+            <p>Wähle eine Disziplin. Weitere kannst du danach hinzufügen.</p>
+            <div className="discipline-list">{available.map(({ id, name }) => {
+              const q = demo.qualifications[id];
+              return <button className="lane-tile" key={id} disabled={!q.passed} onClick={() => {
+                if (selectedId !== id) { setWeaponChoice(''); setNewCode(''); setTeamRequested(false); }
+                setDisciplineId(id); clearTime(); go(2);
+              }}>
+                <strong>{name} · {formatFee(q.fee)}</strong>
+                <span>{demo.eligibleClasses[id]}</span>
+                {!q.passed && <span>Nachweis über {q.minimum} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
+              </button>;
+            })}</div>
+            {!!demo.bookedElsewhere?.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
+            {!available.length && <p>Für deine Wertungsklasse gibt es keine weiteren Disziplinen.</p>}
+            {!!chosen.length && <button className="text-button" onClick={() => go(4)}>Zurück zu meiner Auswahl</button>}
+          </>}
+          {step === 2 && <form onSubmit={(e) => { e.preventDefault(); go(3); }}>
+            <h2>{discipline.name} · Wie nimmst du teil?</h2>
+            <label className="checkbox"><input type="checkbox" checked={teamRequested} onChange={(event) => setTeamRequested(event.target.checked)} /> Ich möchte in einer Mannschaft starten.</label>
             <div className="fields">
-              <label>Disziplin<select value={disciplineId} onChange={(event) => { setDisciplineId(event.target.value); clearTime(); }}>
-                {disciplines.map(({ id, name }) => <option key={id} value={id}>{name}{!demo.eligibleClasses[id] && ' · keine Klasse zugeordnet'}</option>)}
-              </select></label>
-              <label>Waffe<select value={weaponChoice} onChange={(event) => { setWeaponChoice(event.target.value); clearTime(); }}>
+              <label>Teilst du eine Waffe mit jemandem?<select value={weaponChoice} onChange={(event) => { setWeaponChoice(event.target.value); clearTime(); }}>
                 <option value="">Ich teile keine Waffe</option>
                 {codes.map((code) => <option key={code} value={code}>Geteilt · {code}</option>)}
                 <option value="+">Neue gemeinsame Kennung</option>
               </select></label>
               {weaponChoice === '+' && <label>Gemeinsame Kennung<input required pattern="[a-zA-Z0-9\-]{1,24}" maxLength="24"
                 placeholder="z. B. VEREIN-1" value={newCode} onChange={(e) => { setNewCode(e.target.value); clearTime(); }} /></label>}
-              <label>Startzeit<select required disabled={!category || !qualification.passed || (weaponChoice === '+' && !weapon)} value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
+            </div>
+            {weaponChoice && <p>Wer dieselbe Waffe benutzt, wählt im Verein dieselbe Kennung. So könnt ihr nacheinander starten.</p>}
+            <div className="panel-actions"><button type="button" className="text-button" onClick={() => go(1)}>Zurück</button>
+              <button className="button" disabled={weaponChoice === '+' && !weapon}>Weiter zur Startzeit</button></div>
+          </form>}
+          {step === 3 && <form onSubmit={add}>
+            <h2>{discipline.name} · Wann möchtest du starten?</h2>
+            <p>{category} · {discipline.duration} Minuten · {formatFee(qualification.fee)}</p>
+            <button className="button" type="button" onClick={suggest}>Freie Zeit und Stand vorschlagen</button>
+            <div className="fields">
+              <label>Startzeit<select required value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
                 <option value="">Zeit auswählen</option>
-                {slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes).map((time) => {
+                {times.map((time) => {
                   const free = discipline.capacity - occupiedLanes(time, demo, member.number).size;
                   const blocked = timeConflict(time, registration.entries, demo, weapon);
-                  return <option key={time.id} value={time.id} disabled={!!blocked}>{formatTime(time.minutes)} Uhr · {blocked || (free > 0 ? `${free} frei` : 'ausgebucht')}</option>;
+                  return <option key={time.id} value={time.id} disabled={!!blocked || free <= 0}>{formatTime(time.minutes)} Uhr · {blocked || (free > 0 ? `${free} frei` : 'ausgebucht')}</option>;
                 })}
               </select></label>
             </div>
-            {weaponChoice && <p className="form-detail">Alle im Verein, die dieselbe Waffe teilen, wählen dieselbe Kennung. Mit dem Einreichen ist sie für die Dauer des Starts reserviert.</p>}
-            {conflict && <p className="notice" role="alert">{conflict}. Bitte wähle eine andere Zeit.</p>}
-            <p className="class-tag">{category ? `Deine Wertungsklasse: ${category}` : 'Für dich ist in dieser Disziplin keine Klasse hinterlegt. Bitte beim Verein nachfragen.'}</p>
-            {!!qualification.minimum && <p>Qualifikation: {qualification.score ?? 'kein Ergebnis'} / {qualification.minimum} Ringe · {qualification.passed ? 'zugelassen' : 'Nachweis erforderlich'}</p>}
-            <p className="form-detail">{discipline.range} · {discipline.duration} Minuten · {formatFee(qualification.fee)} Startgeld</p>
-            {sharedWith.length > 0 && <p className="form-detail">Gemeinsame Stände mit {sharedWith.map(({ name }) => name).join(', ')}.</p>}
+            {(conflict || occupied.has(lane)) && <p className="notice" role="alert">Dieser Start ist nicht mehr frei. Bitte wähle erneut.</p>}
             {slot && !conflict && <fieldset className="lane-picker">
               <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
               <div className="lane-grid">
@@ -230,23 +318,33 @@ function Registration({ demo, member, registration, change, command }) {
                 })}
               </div>
             </fieldset>}
-            <label className="checkbox"><input type="checkbox" checked={teamRequested} onChange={(event) => setTeamRequested(event.target.checked)} /> Ich möchte in einer Mannschaft starten.</label>
-            <button className="button" type="submit" disabled={!lane || !!conflict || occupied.has(lane)}>Start hinzufügen <ArrowDown size={16} /></button>
-          </form>
+            <div className="panel-actions"><button type="button" className="text-button" onClick={() => go(2)}>Zurück</button>
+              <button className="button" type="submit" disabled={!lane || !!conflict || occupied.has(lane)}>Auswahl übernehmen</button></div>
+          </form>}
         </section>
       )}
-      <section className="panel">
-        <div className="section-heading"><h2>Gewählte Starts</h2><strong>{formatFee(totalFee(registration.entries, config))}</strong></div>
-        {registration.entries.length ? <EntryTable entries={registration.entries} config={config} draft={draft} remove={async (id) => {
-          if (await change({ ...registration, entries: registration.entries.filter(({ slotId }) => slotId !== id) })) setNotice('');
-        }} /> : <p className="empty">Du hast noch keine Starts hinzugefügt.</p>}
-        {draft && !closed && <div className="panel-actions"><button className="button" disabled={!registration.entries.length} onClick={async () => {
+      {review && <section className="panel">
+        <div className="section-heading"><h2>{draft && !closed ? 'Alles richtig?' : 'Meine Starts'}</h2><strong>{formatFee(totalFee(registration.entries, config))}</strong></div>
+        {draft && !closed && <p>{memberMessages.draft}</p>}
+        {registration.entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, lane, category, team, teamRequested, weapon }) =>
+          <div className="office-row" key={slot.id}>
+            <strong>{discipline.name} · {formatFee(discipline.fee)}</strong>
+            <div>{formatTime(slot.minutes)} Uhr · Stand {lane} · {discipline.range}</div>
+            <div>{category} · {team || (teamRequested ? 'Mannschaft gewünscht' : 'Einzelstart')}{weapon && ` · Waffe ${weapon}`}</div>
+            {draft && !closed && <button className="text-button" onClick={async () => {
+              const entries = registration.entries.filter(({ slotId }) => slotId !== slot.id);
+              if (await change({ ...registration, entries })) go(entries.length ? 4 : 1);
+            }}>Start entfernen</button>}
+          </div>)}
+        {draft && !closed && <div className="panel-actions">
+          {!!available.length && <button className="text-button" onClick={() => go(1)}>Weitere Disziplin hinzufügen</button>}
+          <button className="button" disabled={!registration.entries.length} onClick={async () => {
           const error = submissionError(registration.entries, demo);
           if (error) setNotice(error);
-          else if (await change({ ...registration, status: 'submitted' })) setNotice('Meldung eingereicht. Deine Stände sind vorläufig reserviert.');
-        }}>Meldung einreichen <ArrowRight size={17} /></button></div>}
-        {notice && <p className="notice" role="status">{notice}</p>}
-      </section>
+          else if (await change({ ...registration, status: 'submitted' })) go(4);
+        }}>Anmeldung abschicken <ArrowRight size={17} /></button></div>}
+      </section>}
+      {notice && <p className="notice" role="status">{notice}</p>}
     </>
   );
 }
@@ -271,7 +369,6 @@ function Review({ demo, review, release, navigate, command }) {
       <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description={isState ? 'Meldungen aller Vereine und gemeinsamer Startplan.' : `Meldungen für ${demo.session.club}.`}><Status registration={registration} /></PageHeading>
       <ProxyForm demo={demo} command={command} />
       <div className="import-form spaced">
-        <a href={download(demo, 'excel')}>Geprüfte Meldungen als Excel</a>
         {demo.closed && <a href={download(demo, 'cards')}>Startkarten gesammelt (PDF)</a>}
         {!isState && demo.closed && <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a>}
         {!isState && !demo.closed && <button className="text-button" onClick={() => command('/suggest')}>Dreierteams aus Wünschen vorschlagen</button>}
@@ -404,10 +501,13 @@ function App() {
     const version = ++refreshVersion.current;
     try {
       const state = await request('/state', undefined, selected.current);
-      if (version === refreshVersion.current) setDemo(state);
-    } catch {
       if (version === refreshVersion.current) {
-        if (selected.current !== 'main') {
+        setDemo(state);
+        return state.eventId;
+      }
+    } catch (problem) {
+      if (version === refreshVersion.current) {
+        if (problem.status === 404 && selected.current !== 'main') {
           selected.current = 'main';
           sessionStorage.removeItem('eventId');
           return refresh();
@@ -458,11 +558,20 @@ function App() {
 
   async function selectDay(id, next = 'overview') {
     if (writing.current) return;
-    selected.current = id;
-    sessionStorage.setItem('eventId', id);
+    writing.current = true;
+    refreshVersion.current += 1;
     setError('');
-    await refresh();
-    navigate(next);
+    try {
+      const state = await request('/state', undefined, id);
+      selected.current = id;
+      sessionStorage.setItem('eventId', id);
+      setDemo(state);
+      navigate(next);
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      writing.current = false;
+    }
   }
 
   if (!demo) return <main className="content"><p role="status">{error || 'Wettkampfportal wird geladen …'}</p></main>;
@@ -471,25 +580,30 @@ function App() {
   const registration = demo.registrations[member?.number] ?? emptyRegistration;
   const canReview = session?.role === 'club' || session?.role === 'state';
   const canConfigure = session?.role === 'admin';
-  const visibleNavigation = navigation.filter(({ id }) =>
+  const visibleNavigation = member ? [
+    { id: 'overview', label: 'Startseite', icon: LayoutDashboard },
+    { id: 'calendar', label: 'Wettkämpfe', icon: CalendarDays },
+    { id: 'results', label: 'Ergebnisse', icon: Trophy },
+  ] : navigation.filter(({ id }) =>
     (id !== 'review' || canReview) && (id !== 'configuration' || canConfigure) &&
     (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'results' || session) &&
     (id !== 'registration' || !session || member));
-  const currentPage = visibleNavigation.some(({ id }) => id === page) ? page : 'overview';
+  const currentPage = (member && ['schedule', 'registration'].includes(page)) || visibleNavigation.some(({ id }) => id === page) ? page : 'overview';
+  const memberHome = member && ['overview', 'calendar'].includes(currentPage);
 
   async function login(credentials) {
     const state = await command('/login', credentials);
     if (!state || state.challenge) return state;
     const role = state.session.role;
-    navigate(role === 'member' ? 'registration' : role === 'admin' ? 'configuration' : 'review');
+    navigate(role === 'member' ? 'overview' : role === 'admin' ? 'office' : 'review');
   }
 
   return (
-    <div className="app">
+    <div className={member ? 'app personal' : 'app'}>
       <aside className="sidebar">
         <button className="brand" onClick={() => navigate('overview')}><Tower className="brand-mark" /><span><strong>Kyffhäuser</strong><small>WETTKAMPFPORTAL</small></span></button>
         <nav aria-label="Hauptnavigation">
-          <div className="nav-label">ORGANISATION</div>
+          <div className="nav-label">{member ? 'MEIN BEREICH' : 'ORGANISATION'}</div>
           {visibleNavigation.map(({ id, label, icon: Icon }) => (
             <button key={id} aria-current={currentPage === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={19} /><span>{label}</span>{currentPage === id && <ChevronRight className="nav-chevron" size={16} />}</button>
           ))}
@@ -503,18 +617,20 @@ function App() {
             <button className="text-button" onClick={() => navigate('registration')}>Zum Login</button>}
         </div></header>
         <main className="content" key={`${demo.eventId}-${session?.number ?? ''}`}>
-          <div className="event-switch spaced">
-            <label>Wettkampftag<select value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+          {member && !memberHome && <button className="text-button spaced" onClick={() => navigate('overview')}>← Zurück zur Startseite</button>}
+          {!memberHome && <div className="event-switch spaced">
+            {(!member || currentPage === 'results') && <label>Wettkampftag<select value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
               {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => <option value={day.id} key={day.id}>{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
-            </select></label>
+            </select></label>}
             {demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
             {demo.config.event.reportUntil && <small>Meldeschluss {formatDate(demo.config.event.reportUntil)}</small>}
-          </div>
+          </div>}
           {error && <p className="error" role="alert">{error}</p>}
-          {currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
+          {memberHome && <MemberHome demo={demo} selectDay={selectDay} all={currentPage === 'calendar'} />}
+          {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
           {currentPage === 'office' && <Operations demo={demo} command={command} />}
           {currentPage === 'results' && <Results demo={demo} command={command} />}
-          {currentPage === 'overview' && <Overview demo={demo} registration={registration} navigate={navigate} />}
+          {!member && currentPage === 'overview' && <Overview demo={demo} registration={registration} navigate={navigate} />}
           {currentPage === 'registration' && (member ? <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', next, 'PUT')} /> :
             <Login onLogin={login} mailLogin={demo.mailLogin} siegen={demo.config.event.title === 'Bundesmeisterschaft Siegen 2026'} />)}
           {currentPage === 'review' && <Review demo={demo} command={command} review={(next) => command('/review', next)} release={() => command('/release')} navigate={navigate} />}
@@ -536,7 +652,7 @@ function App() {
 async function request(path, options, eventId) {
   const response = await fetch(`/api${path}?event=${encodeURIComponent(eventId)}`, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? 'Die Anfrage ist fehlgeschlagen.');
+  if (!response.ok) throw Object.assign(new Error(result.error ?? 'Die Anfrage ist fehlgeschlagen.'), { status: response.status });
   return result;
 }
 

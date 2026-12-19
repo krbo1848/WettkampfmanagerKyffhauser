@@ -9,7 +9,7 @@ import {
 import { siegenDemo } from './siegen.js';
 import { conflictsElsewhere, expired, loadSeason, newSeason, today } from './season.js';
 import { standings, starts, sum, teams } from './results.js';
-import { pdf, workbook } from './documents.js';
+import { pdf } from './documents.js';
 import { configuredMail, mailCodes, notify, validEmail } from './mail.js';
 
 const staff = [
@@ -244,11 +244,23 @@ function snapshot(demo, user, root) {
   const allRegistrations = Object.values(demo.registrations);
   const related = root.events.filter((day) => day.series && day.series === demo.series &&
     (internal || (role && day.publication)));
+  const released = internal || (role && demo.publication) ? starts(demo) : [];
+  const scored = released.filter((r) => r.series?.length).length;
+  const absent = released.filter((r) => r.absent).length;
   return {
+    progress: released.length ? { scored, absent, open: released.length - scored - absent } : null,
     mailLogin: !!root.mailLogin,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
     events: root.events.map((day) => ({ ...day.config.event, id: day.id, archived: !!day.archived, series: day.series,
-      publication: day.publication, status: role === 'member' ? day.registrations[user.number]?.status : undefined })),
+      closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
+        Object.values(day.registrations).some((reg) => reg.status === 'released'),
+      publication: day.publication, status: role === 'member' && day.registrations[user.number]?.entries.length
+        ? day.registrations[user.number].status : undefined })),
+    bookedElsewhere: role === 'member' && demo.series ? root.events.flatMap((day) => {
+      const reg = day.registrations[user.number];
+      if (day.id === demo.id || day.series !== demo.series || !reg || reg.status === 'draft') return [];
+      return reg.entries.map((entry) => resolveEntry(entry, day.config).discipline.id);
+    }) : [],
     expired: expired(demo.config.event.reportUntil) || expired(demo.config.event.reviewUntil),
     audit: admin ? root.audit.slice(-50).reverse() : undefined,
     exceptions: admin ? demo.exceptions : undefined,
@@ -388,10 +400,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const { demo } = load(req);
     const user = userFor(req, demo);
     const { kind } = req.params;
-    const roles = { excel: ['club', 'state', 'admin'], cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin'],
+    const roles = { cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin'],
       invoice: ['member', 'admin'], credit: ['member', 'admin'], awards: ['state', 'admin'] };
     requireRule(Object.hasOwn(roles, kind) && roles[kind].includes(user?.role), 'Kein Zugriff.', 403);
-    if (kind === 'excel') return res.attachment('Meldebogen.xlsx').send(await workbook(demo, user));
     if (kind === 'awards') requireRule(demo.publication === 'final' && standings(demo).length, 'Endgültige Ergebnisse fehlen.');
     if (kind === 'credit') requireRule((user.role !== 'member' || user.number === req.query.number) &&
       demo.registrations[req.query.number]?.invoice?.cancelled, 'Kein Storno.');
@@ -584,12 +595,13 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.post('/result', mutate('admin', (day, user, body) => {
     const reg = day.registrations[body.number];
     const entry = reg?.entries.find((item) => item.slotId === body.slotId);
-    requireRule(entry && reg.status === 'released' && !day.publication, 'Nur freigegebene Starts in interner Wertung bearbeiten.', 409);
+    requireRule(entry && reg.status === 'released' && day.publication !== 'final', 'Der Start ist nicht freigegeben oder die Wertung ist abgeschlossen.', 409);
+    requireRule((body.revision ?? 0) === (entry.revision ?? 0), 'Dieser Start wurde inzwischen geändert. Bitte die neuen Angaben prüfen.', 409);
     const { series, targets, present, checked, absent } = body;
     requireRule([present, checked, absent].every((v) => typeof v === 'boolean') && typeof targets === 'string' && targets.length <= 120 &&
       Array.isArray(series) && series.length <= 20 && series.every((n) => Number.isFinite(n) && n >= 0 && n <= 109 && Number.isInteger(n * 10)) &&
       (!series.length || (present && checked && !absent)) && (!absent || (!present && !checked)), 'Anwesenheit, Kontrolle und 10er-Serien (0–109) prüfen.');
-    Object.assign(entry, { present, checked, absent, targets, series });
+    Object.assign(entry, { present, checked, absent, targets, series, revision: (entry.revision ?? 0) + 1 });
   }));
   app.post('/publish', mutate('state', (day, user, { stage, reviewed }) => {
     const rows = starts(day);

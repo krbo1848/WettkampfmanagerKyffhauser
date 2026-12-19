@@ -1,56 +1,6 @@
-import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { formatDate, formatFee, formatTime, totalFee } from '../src/demo.js';
 import { starts, standings } from './results.js';
-
-const guetersloh = ['lipu', 'lg', 'lg-su-frei', 'lga', 'lp', 'lpa', 'kk', 'kk-su-frei', 'kka', 'em',
-  'sp-kk', 'sp-gk', 'fp', 'gk-k1', 'gk-k1a', 'gk-k1a-su', 'gk-k2a', 'gk-l3-su'];
-
-export async function workbook(day, user) {
-  const { event, disciplines } = day.config;
-  const rows = starts(day, ['confirmed', 'released']).filter(({ member }) => user.role !== 'club' || member.club === user.club);
-  const book = new ExcelJS.Workbook();
-  const details = book.addWorksheet('Startliste');
-  details.addRow(['Verein', 'Name', 'Mitglied-Nr.', 'Jahrgang', 'Disziplin', 'Klasse', 'Mannschaft', 'Datum', 'Start', 'Bereich', 'Stand', 'Kennung', 'Startgeld EUR']);
-  const columns = /Siegen/i.test(event.place) || disciplines.every((d) => ['gk-l2', 'gk-l3', 'gk-l4'].includes(d.id))
-    ? ['', '', 'gk-l2', 'gk-l3', 'gk-l4'] : [...guetersloh];
-  for (const { id } of disciplines) if (!columns.includes(id)) columns.push(id);
-  const clubs = new Map();
-  for (const { member, slot, discipline, category, lane, team, weapon } of rows) {
-    const year = Number(member.birthDate.slice(0, 4));
-    details.addRow([member.club, member.name, member.number, year, discipline.name, category, team, formatDate(event.date),
-      formatTime(slot.minutes), discipline.range, lane, weapon, discipline.fee / 100]);
-    if (!clubs.has(member.club)) {
-      const sheet = book.addWorksheet(`Meldebogen ${clubs.size + 1}`, { pageSetup: { orientation: 'landscape', fitToPage: true, fitToHeight: 0 } });
-      sheet.getCell('B3').value = `${event.title} · ${formatDate(event.date)}`;
-      sheet.getCell('B4').value = event.place;
-      sheet.getCell('A5').value = 'Landesverband';
-      sheet.getCell('B5').value = 'Westfalen-Lippe';
-      sheet.getCell('A7').value = 'Kameradschaft';
-      sheet.getCell('B7').value = member.club;
-      sheet.getRow(9).values = ['Name', 'Mitglied-Nr.', 'Jahrgang', 'Klasse', '', '', 'Samstag', 'Sonntag'];
-      columns.forEach((id, i) => { sheet.getCell(10, i + 9).value = disciplines.find((d) => d.id === id)?.name ?? id.toUpperCase(); });
-      sheet.getRow(10).height = 70;
-      sheet.getRow(10).alignment = { wrapText: true, vertical: 'bottom' };
-      sheet.getRow(13).height = 4;
-      clubs.set(member.club, { sheet, entries: new Map() });
-    }
-    const { sheet, entries } = clubs.get(member.club);
-    const key = JSON.stringify([member.number, category]);
-    if (!entries.has(key)) {
-      const weekday = new Date(event.date).getUTCDay();
-      const row = sheet.getRow(entries.size + 14);
-      row.values = [member.name, member.number, year, category, '', '', weekday === 6 ? 'X' : '', weekday === 0 ? 'X' : ''];
-      entries.set(key, row);
-    }
-    entries.get(key).getCell(columns.indexOf(discipline.id) + 9).value = team || 'X';
-  }
-  for (const sheet of book.worksheets) {
-    sheet.columns.forEach((column, i) => { column.width = i < 4 ? 25 : sheet === details ? 20 : 13; });
-    sheet.getRow(sheet === details ? 1 : 9).font = { bold: true };
-  }
-  return book.xlsx.writeBuffer();
-}
 
 export function pdf(res, day, user, kind, query) {
   const { event, issuer } = day.config;

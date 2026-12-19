@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
-import ExcelJS from 'exceljs';
 import { createApi } from './api.js';
 import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
@@ -37,7 +36,7 @@ async function setup(t, scenario = 'standard', mail = null) {
   return { client, login };
 }
 
-test('season workflow: copies, scoped reservations, team scores, published rankings, spreadsheet and invoice', async (t) => {
+test('season workflow: copies, scoped reservations, team scores, live rankings and invoice', async (t) => {
   const { client, login } = await setup(t, 'season');
   const admin = client(), club = client(), state = client(), alex = client(), kim = client();
   await Promise.all([[admin, '9003'], [club, '9001'], [state, '9002'], [alex, '1001'], [kim, '1002', '1970-01-01']]
@@ -77,10 +76,6 @@ test('season workflow: copies, scoped reservations, team scores, published ranki
   assert.equal((await state('/release' + day, 'POST', {})).status, 200);
   assert.equal((await state('/move' + day, 'POST', { number: '1001', slotId: 'gk-l2-0900', nextSlot: 'gk-l2-0940', lane: 2 })).status, 409);
   assert.equal((await state('/move' + day, 'POST', { number: '1001', slotId: 'gk-l2-0900', nextSlot: 'gk-l2-0900', lane: 2 })).status, 200);
-  const excel = await club('/download/excel' + day);
-  const book = await new ExcelJS.Workbook().xlsx.load(excel.data);
-  assert.equal(book.worksheets[0].rowCount, 5);
-  assert.equal(book.worksheets[1].getCell('L15').value, 'M1');
   assert.equal((await kim('/download/invoice' + day + '&number=1001')).status, 404);
   for (const kind of ['invoice', 'cards']) {
     const pdf = await alex('/download/' + kind + day);
@@ -91,14 +86,20 @@ test('season workflow: copies, scoped reservations, team scores, published ranki
   assert.equal((await alex('/download/credit' + day + '&number=1001')).status, 200);
   for (const [number, series] of [['1001', [85, 90]], ['1003', [90, 90]], ['1004', [88, 92]], ['1005', [91, 91]]]) {
     const body = { number, slotId: number === '1001' ? 'gk-l2-0900' : 'gk-l3-1020', series, checked: true, present: true, absent: false, targets: '1–3' };
+    if (number === '1005') {
+      assert.deepEqual((await alex('/state' + day)).data.standings, []);
+      assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary' })).status, 200);
+      assert.equal((await state('/publish' + day, 'POST', { stage: 'final' })).status, 409);
+    }
     assert.equal((await admin('/result' + day, 'POST', body)).status, 200);
+    assert.equal((await admin('/result' + day, 'POST', { ...body, series: [0, 0] })).status, 409);
   }
-  assert.deepEqual((await alex('/state' + day)).data.standings, []);
-  assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary' })).status, 200);
   const tables = (await alex('/state' + day)).data.standings;
   assert.equal(tables.find((g) => g.kind === 'Mannschaft').scores[0].total, 542);
   assert.equal(tables.find((g) => g.kind === 'Einzel' && g.name === 'GK-L3').scores[1].name, 'Tom Muster');
   assert.equal((await state('/publish' + day, 'POST', { stage: 'final' })).status, 200);
+  assert.equal((await admin('/result' + day, 'POST', { number: '1005', slotId: 'gk-l3-1020', series: [1, 2],
+    present: true, checked: true, absent: false, targets: '', revision: 1 })).status, 409);
   assert.equal((await state('/download/awards' + day)).status, 200);
   assert.equal((await admin('/archive' + day, 'POST', {})).status, 200);
   assert.equal((await admin('/config' + day, 'PUT', config)).status, 409);
@@ -145,6 +146,8 @@ test('two-day championship, automatic qualification from final scores, and archi
   await Promise.all([login(admin, '9003'), login(state, '9002'), login(lea, '1003', '1994-01-01'), login(alex, '1001')]);
   const submit = { status: 'submitted', entries: [{ slotId: 'lg-0900', lane: 1, teamRequested: false }] };
   assert.equal((await alex('/registration?event=2026-06-27', 'PUT', submit)).status, 200);
+  assert.deepEqual((await alex('/state?event=2026-06-28')).data.bookedElsewhere, ['lg']);
+  assert.deepEqual((await alex('/state?event=2026-09-06')).data.bookedElsewhere, ['gk-l2']); // BM Siegen, not LM Gütersloh
   assert.equal((await alex('/registration?event=2026-06-28', 'PUT', submit)).status, 409);
   assert.equal((await alex('/registration?event=2026-09-06', 'PUT', submit)).status, 200);
   const lm = (await lea('/state?event=lm-siegen')).data;

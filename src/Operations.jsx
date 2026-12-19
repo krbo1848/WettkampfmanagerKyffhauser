@@ -137,21 +137,41 @@ export function ProxyForm({ demo, command }) {
 
 function ResultForm({ row, command }) {
   const [notice, setNotice] = useState('');
-  return <form onChange={() => setNotice('')} onSubmit={async (e) => {
+  const [edit, setEdit] = useState(null);
+  const current = edit ?? row;
+  const stale = edit && edit.revision !== row.revision;
+  const values = current.series?.length ? current.series : ['', '', ''];
+  const numbers = values.filter((s) => String(s).trim()).map((s) => Number(String(s).replace(',', '.')));
+  const gap = values.some((s, i) => !String(s).trim() && values.slice(i + 1).some((n) => String(n).trim()));
+  function update(changes) {
+    setNotice('');
+    setEdit({ ...current, ...changes });
+  }
+  return <form onSubmit={async (e) => {
     const v = data(e);
-    const series = v.series.trim() ? v.series.trim().split(/[;\s]+/).map((s) => Number(s.replace(',', '.'))) : [];
-    if (await command('/result', { number: row.member.number, slotId: row.slot.id, targets: v.targets, series,
-      checked: !!v.checked, present: !!v.present, absent: !!v.absent })) setNotice('Gespeichert.');
+    if (gap || stale) return;
+    if (await command('/result', { number: row.member.number, slotId: row.slot.id, revision: current.revision, targets: v.targets, series: numbers,
+      checked: !!v.checked, present: !!v.present, absent: !!v.absent })) {
+      setEdit(null);
+      setNotice('Gespeichert.');
+    }
   }}>
     <div className="import-form">
       {[['present', 'Anwesend'], ['checked', 'Waffenkontrolle'], ['absent', 'Nicht angetreten']].map(([key, title]) =>
-        <label key={key}><input type="checkbox" name={key} defaultChecked={row[key]} /> {title}</label>)}
+        <label key={key}><input type="checkbox" name={key} checked={!!current[key]} onChange={(e) => update({ [key]: e.target.checked })} /> {title}</label>)}
     </div>
     <div className="fields">
-      <label>Scheibennummern<input name="targets" defaultValue={row.targets} /></label>
-      <label>10er-Serien (mit Leerzeichen)<input name="series" defaultValue={row.series?.join(' ')} placeholder="91 95 97" /></label>
+      <label>Scheibennummern<input name="targets" value={current.targets ?? ''} onChange={(e) => update({ targets: e.target.value })} /></label>
+      {values.map((value, i) => <label key={i}>{i + 1}. Serie
+        <input inputMode="decimal" pattern="[0-9]{1,3}([.,][0-9])?" value={value}
+          onChange={(e) => update({ series: values.with(i, e.target.value) })} /></label>)}
     </div>
-    <button className="button">Start speichern</button> <span role="status">{notice}</span>
+    {values.length < 20 && <button className="text-button" type="button" onClick={() => update({ series: [...values, ''] })}>Weitere Serie</button>}
+    <p><strong>Summe: {numbers.every(Number.isFinite) ? numbers.reduce((a, b) => a + b, 0).toLocaleString('de-DE') : '–'} Ringe</strong></p>
+    {gap && <p role="alert">Bitte die Serien der Reihe nach eintragen.</p>}
+    {stale && <p role="alert">Dieser Start wurde an einem anderen Arbeitsplatz geändert. Deine Eingaben sind noch sichtbar.
+      {' '}<button type="button" className="text-button" onClick={() => setEdit(null)}>Eigene Eingaben verwerfen und aktuellen Stand laden</button></p>}
+    <button className="button" disabled={gap || stale}>Start speichern</button> <span role="status">{notice}</span>
   </form>;
 }
 
@@ -202,7 +222,6 @@ export function Operations({ demo, command }) {
       <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>
     {view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
       <div className="import-form">
-        <a href={download(demo, 'excel')}>Excel-Meldebogen</a>
         {!!released.length && <a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>}
         {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
       </div>
@@ -229,7 +248,7 @@ export function Operations({ demo, command }) {
         {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.member.number + r.slot.id} className="office-row">
           <summary>{formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
             r.series?.length ? `${r.series.reduce((a, b) => a + b, 0).toLocaleString('de-DE')} Ringe` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
-          {demo.publication === 'internal' ? <ResultForm row={r} command={command} /> : <p>Wertung veröffentlicht.</p>}
+          {demo.publication !== 'final' && !demo.archived ? <ResultForm row={r} command={command} /> : <p>Wertung abgeschlossen.</p>}
         </details>)}
       </>}
       {view === 'Rechnungen' && <Payments demo={demo} command={command} />}
@@ -284,17 +303,19 @@ export function Results({ demo, command }) {
   const standings = combined && demo.combined ? demo.combined : demo.standings;
   const state = demo.session.role === 'state';
   const ties = standings.some((group) => group.scores.some((score) => score.review));
-  const labels = { internal: 'Interne Wertung', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
+  const labels = { internal: state || demo.session.role === 'admin' ? 'Interne Wertung' : 'Noch keine Ergebnisse veröffentlicht', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
   return <section className="panel print-panel">
     <div className="eyebrow">{demo.config.event.title} · {formatDate(demo.config.event.date)}</div>
     <h1>{combined ? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
+    {!combined && demo.progress && <p>{demo.progress.scored} Ergebnisse · {demo.progress.absent} nicht angetreten · {demo.progress.open} Starts offen</p>}
+    {(publication === 'preliminary' || combined) && <p className="notice">Unter Vorbehalt · Ergebnisse und Platzierungen können sich noch ändern.</p>}
     <div className="import-form print-controls">
       {demo.combined && <button className="text-button" onClick={() => setCombined(!combined)}>{combined ? 'Zur Tageswertung' : 'Meisterschaft zusammenfassen'}</button>}
       {!combined && <>
-      {state && publication === 'internal' && <button className="button" disabled={!standings.length} onClick={() => command('/publish', { stage: 'preliminary' })}>Vorläufig veröffentlichen</button>}
+      {state && publication === 'internal' && <button className="button" disabled={!demo.progress} onClick={() => command('/publish', { stage: 'preliminary' })}>Live-Ergebnisse für alle angemeldeten Benutzer öffnen</button>}
       {state && publication === 'preliminary' && <>
-        <button className="text-button" onClick={() => command('/publish', { stage: 'internal' })}>Zur Korrektur zurückziehen</button>
-        <button className="button" onClick={() => {
+        <button className="text-button" onClick={() => command('/publish', { stage: 'internal' })}>Live-Ergebnisse ausblenden</button>
+        <button className="button" disabled={!!demo.progress?.open} onClick={() => {
           if (window.confirm(ties ? 'Gleichstände geprüft und geteilte Plätze bestätigt? Endgültig abschließen?' : 'Wertung endgültig abschließen?')) command('/publish', { stage: 'final', reviewed: ties });
         }}>Endgültig freigeben</button>
       </>}
