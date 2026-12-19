@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   bookingError, emptyRegistration, formatDate, formatFee, formatTime,
-  occupiedLanes, rangeKey, resolveEntry, statusLabels, submissionError, timeConflict, totalFee, weaponKey,
+  occupiedLanes, rangeKey, resolveEntry, statusLabels, timeConflict, weaponKey,
 } from './demo';
 import Configuration from './Configuration';
 import { roleNames } from './roles';
@@ -169,7 +169,7 @@ function MemberHome({ demo, selectDay, page, navigate }) {
       </details>}
     </section> : <section className="panel first-task">
       <h2>{open.length ? 'Du möchtest teilnehmen?' : 'Keine offene Anmeldung'}</h2>
-      <p>{open.length ? 'Wähle zuerst den Wettkampftag. Danach helfen wir dir bei jedem Schritt.' : 'Im Kalender findest du alle Termine und deine bisherigen Starts.'}</p>
+      <p>{open.length ? 'Wähle zuerst die Meisterschaft. Danach helfen wir dir bei jedem Schritt.' : 'Im Kalender findest du alle Termine und deine bisherigen Starts.'}</p>
     </section>}
     <div className="home-actions">
       <button className={next ? 'secondary' : 'button'} onClick={() => navigate('calendar')}><CalendarDays />{open.length ? 'Wettkampf auswählen' : 'Alle Wettkämpfe'}</button>
@@ -177,26 +177,50 @@ function MemberHome({ demo, selectDay, page, navigate }) {
     </div>
   </div>;
   return <div className="member-home">
-    <h1>{results ? 'Ergebnisse' : 'Wähle deinen Wettkampftag'}</h1>
-    <p>{results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Achte auf den Ort und das Datum.'}</p>
+    <h1>{results ? 'Ergebnisse' : 'Wähle deine Meisterschaft'}</h1>
+    <p>{results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Du kannst mehrere Tage und Orte zusammen anmelden.'}</p>
     {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Es sind noch keine Ergebnisse veröffentlicht.' : 'Zurzeit gibt es keine offenen Anmeldungen.'}</p>}
     {groups.map(([label, events]) => events.length > 0 && <section key={events[0].id}>
       {!results && <h2>{label}</h2>}
-      {events.map((day) => <DayCard key={day.id} day={day} selectDay={selectDay} results={results} />)}
+      {!results && events.some((d) => !d.closed && (!d.status || d.status === 'draft')) && <div className="panel">
+        {events.filter((d) => !d.closed && (!d.status || d.status === 'draft')).map((d) =>
+          <p key={d.id}>{formatDate(d.date)} · {d.place}{d.reportUntil && ` · Meldeschluss ${formatDate(d.reportUntil)}`}</p>)}
+        <button className="button" onClick={() => selectDay((events.find((d) => !d.closed && d.status === 'draft') ??
+          events.find((d) => !d.closed && !d.status)).id, 'registration')}>
+          {events.some((d) => !d.closed && d.status === 'draft') ? 'Anmeldung fortsetzen' : 'Jetzt teilnehmen'} <ArrowRight /></button>
+      </div>}
+      {events.filter((d) => results || d.closed || (d.status && d.status !== 'draft')).map((day) =>
+        <DayCard key={day.id} day={day} selectDay={selectDay} results={results} />)}
     </section>)}
   </div>;
 }
 
-function Registration({ demo, member, registration, change, command, navigate }) {
-  const { config } = demo;
-  const { disciplines, slots } = config;
-  const key = selectionKey(member.number, demo.eventId);
+function Registration({ demo: portal, member, command, navigate }) {
+  const key = selectionKey(member.number, portal.eventId);
+  const reg = (day) => day.registrations[member.number] ?? emptyRegistration;
+  const [sent, setSent] = useState(null);
+  const draft = !sent && reg(portal).status === 'draft';
+  const closed = portal.closed || portal.expired;
+  const days = sent ? portal.plan.filter((d) => sent.includes(d.eventId))
+    : draft && !closed ? portal.plan.filter((d) => !d.closed && reg(d).status === 'draft') : [portal];
+  const rows = days.flatMap((day) => reg(day).entries.map((entry) => ({ day, ...resolveEntry(entry, day.config) })));
+  const chosen = rows.map((r) => r.discipline.id);
+  const booked = portal.bookedElsewhere;
+  const options = (id) => days.filter((d) => d.eligibleClasses[id]);
+  const available = [...new Map(days.flatMap((d) => d.config.disciplines.filter(({ id }) =>
+    d.eligibleClasses[id] && !chosen.includes(id) && !booked.includes(id)).map((item) => [item.id, item]))).values()];
   const [saved] = useState(() => {
     const item = JSON.parse(sessionStorage.getItem(key) || 'null');
-    return item && registration.status === 'draft' && demo.qualifications[item.selectedId]?.passed &&
-      !demo.bookedElsewhere.includes(item.selectedId) && item.version === (registration.version ?? 0) &&
-      (!item.slotId || slots.some((s) => s.id === item.slotId && s.disciplineId === item.selectedId)) ? item : null;
+    const day = days.find((d) => d.eventId === item?.dayId);
+    return day && draft && day.qualifications[item.selectedId]?.passed &&
+      !booked.includes(item.selectedId) && item.version === (reg(day).version ?? 0) &&
+      (!item.slotId || day.config.slots.some((s) => s.id === item.slotId && s.disciplineId === item.selectedId)) ? item : null;
   });
+  const [dayId, setDayId] = useState(saved?.dayId ?? portal.eventId);
+  const current = days.find((d) => d.eventId === dayId) ?? days[0] ?? portal;
+  const { config } = current;
+  const { disciplines, slots } = config;
+  const registration = reg(current);
   const [selectedId, setDisciplineId] = useState(saved?.selectedId ?? '');
   const [slotId, setSlotId] = useState(saved?.slotId ?? '');
   const [lane, setLane] = useState(saved?.lane ?? null);
@@ -204,23 +228,30 @@ function Registration({ demo, member, registration, change, command, navigate })
   const [weaponChoice, setWeaponChoice] = useState(saved?.weaponChoice ?? '');
   const [newCode, setNewCode] = useState(saved?.newCode ?? '');
   const [editing, setEditing] = useState(saved?.editing ?? '');
+  const [editVersion, setEditVersion] = useState(saved?.editVersion);
   const [custom, setCustom] = useState(false);
-  const [sent, setSent] = useState(false);
+  const original = rows.find((r) => r.startNumber === editing);
+  const demo = { ...current, external: [...(current.external ?? []), ...rows.filter((r) =>
+    r.day !== current && r.startNumber !== editing && r.day.config.event.date === config.event.date).map((r) => ({
+    own: true, minutes: r.slot.minutes, duration: r.discipline.duration, weapon: r.weapon, buffer: r.day.config.event.buffer,
+  }))] };
   const weapon = weaponChoice === '+' ? weaponKey(newCode) : weaponChoice;
-  const codes = [...new Set([...demo.weaponBookings, ...registration.entries].map((entry) => entry.weapon).filter(Boolean))];
+  const codes = [...new Set([...days.flatMap((d) => d.weaponBookings), ...rows].map((entry) => entry.weapon).filter(Boolean))];
   const [notice, setNotice] = useState('');
-  const draft = registration.status === 'draft';
-  const closed = demo.closed || demo.expired || demo.archived;
-  const [step, setStep] = useState(saved?.step ?? (registration.entries.length ? 4 : 1));
+  const [step, setStep] = useState(saved?.step ?? (rows.length ? 4 : 1));
   useEffect(() => {
     if (closed || !draft || ![2, 3].includes(step)) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify({ step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode,
-      editing, version: registration.version ?? 0 }));
-  }, [closed, draft, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, editing, registration.version]);
-  const others = registration.entries.filter((entry) => entry.slotId !== editing);
+      editing, editVersion, dayId, version: registration.version ?? 0 }));
+  }, [closed, draft, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, editing, editVersion, dayId, registration.version]);
+  const others = registration.entries.filter((entry) => entry.startNumber !== editing);
   const review = !draft || closed || step === 4;
-  const chosen = registration.entries.map((entry) => resolveEntry(entry, config).discipline.id);
-  const available = disciplines.filter(({ id }) => demo.eligibleClasses[id] && !chosen.includes(id) && !demo.bookedElsewhere?.includes(id));
+  function selection(day, entries = reg(day).entries) {
+    return { id: day.eventId, configVersion: day.configVersion, version: reg(day).version ?? 0, entries };
+  }
+  function change(items, status = 'draft') {
+    return command('/selection', { days: items, status }, 'PUT');
+  }
   function go(next) {
     setNotice('');
     setStep(next);
@@ -247,8 +278,15 @@ function Registration({ demo, member, registration, change, command, navigate })
     return false;
   }
   function suggest() {
+    let blocked;
     for (const time of times) {
-      if (!timeConflict(time, others, demo, weapon) && chooseTime(time)) return;
+      const reason = timeConflict(time, others, demo, weapon);
+      if (reason) {
+        blocked ??= `${formatTime(time.minutes)} Uhr: ${reason}.`;
+      } else if (chooseTime(time)) {
+        if (blocked) setNotice(`${blocked} Der nächste passende Start ist um ${formatTime(time.minutes)} Uhr.`);
+        return;
+      }
     }
     setSlotId('');
     setLane(null);
@@ -263,10 +301,10 @@ function Registration({ demo, member, registration, change, command, navigate })
   async function add(event) {
     event.preventDefault();
     const error = bookingError(slot, lane, others, demo, undefined, weapon);
-    if (editing && !registration.entries.some((e) => e.slotId === editing)) {
+    if ((editing && (!original || reg(original.day).version !== editVersion)) || current.eventId !== dayId || selectedId !== disciplineId) {
       setEditing('');
-      go(registration.entries.length ? 4 : 1);
-      setNotice('Dieser Start wurde inzwischen entfernt. Bitte prüfe deine Auswahl.');
+      go(rows.length ? 4 : 1);
+      setNotice('Dieser Start wurde inzwischen geändert. Bitte prüfe deine Auswahl.');
       return;
     }
     if (error) {
@@ -274,8 +312,9 @@ function Registration({ demo, member, registration, change, command, navigate })
       return;
     }
     const start = { slotId, lane, teamRequested, weapon };
-    const entries = editing ? registration.entries.map((e) => e.slotId === editing ? start : e) : [...others, start];
-    if (await change({ ...registration, entries })) {
+    const items = [selection(current, [...others, start])];
+    if (original && original.day !== current) items.push(selection(original.day, reg(original.day).entries.filter((e) => e.startNumber !== editing)));
+    if (await change(items)) {
       clearTime();
       setEditing('');
       setWeaponChoice('');
@@ -287,9 +326,10 @@ function Registration({ demo, member, registration, change, command, navigate })
 
   return (
     <>
-      <div className="registration-title"><strong>{config.event.title}</strong><p>{longDate(config.event.date)} · {config.event.place}</p></div>
-      {registration.question && <div className="notice"><strong>Rückfrage deines Vereins</strong>
-        <p>{registration.question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>}
+      <div className="registration-title"><strong>{portal.championships.find((c) => c.id === portal.series)?.name ?? config.event.title}</strong>
+        {(step === 3 || days.length === 1) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
+      {days.filter((d) => reg(d).question).map((d) => <div key={d.eventId} className="notice"><strong>Rückfrage deines Vereins · {formatDate(d.config.event.date)}</strong>
+        <p>{reg(d).question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>)}
       {draft && !closed && <div className="step-count" role="status">Schritt {step} von 4 · {['Disziplin', 'Teilnahme', 'Zeit und Stand', 'Prüfen'][step - 1]}
         <progress value={step} max="4" aria-label="Anmeldung" /></div>}
       {!draft && <section className="success-panel spaced" role="status">
@@ -304,18 +344,20 @@ function Registration({ demo, member, registration, change, command, navigate })
             <h2>Was möchtest du schießen?</h2>
             <p>Wähle eine Disziplin. Weitere kannst du danach hinzufügen.</p>
             <div className="discipline-list">{available.map(({ id, name }) => {
-              const q = demo.qualifications[id];
+              const choices = options(id);
+              const first = choices.find((d) => d.qualifications[id].passed) ?? choices[0];
+              const q = first.qualifications[id];
               return <button className="lane-tile" key={id} disabled={!q.passed} onClick={() => {
                 if (selectedId !== id) { setWeaponChoice(''); setNewCode(''); setTeamRequested(false); }
-                setDisciplineId(id); clearTime(); go(2);
+                setDayId(first.eventId); setDisciplineId(id); clearTime(); go(2);
               }}>
                 <strong>{name} · {formatFee(q.fee)}</strong>
-                <span>{demo.eligibleClasses[id]}</span>
+                <span>{first.eligibleClasses[id]} · {choices.length === 1 ? formatDate(first.config.event.date) : `${choices.length} Termine`}</span>
                 <span>{programLabel(q.program)}</span>
                 {!q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>;
             })}</div>
-            {!!demo.bookedElsewhere?.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
+            {!!booked.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
             {!available.length && <p>Für deine Wertungsklasse gibt es keine weiteren Disziplinen.</p>}
             {!!chosen.length && <button className="text-button" onClick={() => go(4)}>Zurück zu meiner Auswahl</button>}
           </>}
@@ -326,6 +368,12 @@ function Registration({ demo, member, registration, change, command, navigate })
             if (!slot || !lane || conflict || occupied.has(lane)) suggest();
           }}>
             <h2>{discipline.name}</h2>
+            <fieldset className="choices day-choices"><legend>Wann und wo möchtest du starten?</legend>
+              {options(disciplineId).map((d) => <button type="button" key={d.eventId} aria-pressed={current === d}
+                disabled={!d.qualifications[disciplineId].passed} onClick={() => { setDayId(d.eventId); clearTime(); }}>
+                {longDate(d.config.event.date)} · {d.config.event.place} · {formatFee(d.qualifications[disciplineId].fee)}
+                {!d.qualifications[disciplineId].passed && ' · Nachweis fehlt'}</button>)}
+            </fieldset>
             <fieldset className="choices"><legend>Möchtest du in einer Mannschaft starten?</legend>
               <button type="button" aria-pressed={!teamRequested} onClick={() => setTeamRequested(false)}>Nur einzeln</button>
               <button type="button" aria-pressed={teamRequested} onClick={() => setTeamRequested(true)}>Ja, gerne</button>
@@ -385,15 +433,18 @@ function Registration({ demo, member, registration, change, command, navigate })
         </section>
       )}
       {review && <section className="panel">
-        <div className="section-heading"><h2>{draft && !closed ? 'Alles richtig?' : 'Meine Starts'}</h2><strong>{formatFee(totalFee(registration.entries, config))}</strong></div>
+        <div className="section-heading"><h2>{draft && !closed ? 'Alles richtig?' : 'Meine Starts'}</h2><strong>{formatFee(rows.reduce((sum, r) => sum + r.discipline.fee, 0))}</strong></div>
         {draft && !closed && <p>{memberMessages.draft}</p>}
-        {registration.entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, lane, category, team, teamRequested, weapon }) =>
-          <div className="office-row" key={slot.id}>
+        {rows.map(({ day, startNumber, slot, discipline, lane, category, team, teamRequested, weapon }) =>
+          <div className="office-row" key={startNumber}>
+            <div>{longDate(day.config.event.date)} · {day.config.event.place}</div>
             <strong>{discipline.name} · {formatFee(discipline.fee)}</strong>
             <div>{formatTime(slot.minutes)} Uhr · Stand {lane} · {discipline.range}</div>
             <div>{category} · {team || (teamRequested ? 'Mannschaft gewünscht' : 'Einzelstart')}{weapon && ` · Waffe ${weapon}`}</div>
             {draft && !closed && <div className="import-form"><button className="secondary" onClick={() => {
-              setEditing(slot.id);
+              setDayId(day.eventId);
+              setEditing(startNumber);
+              setEditVersion(reg(day).version);
               setDisciplineId(discipline.id);
               setSlotId(slot.id);
               setLane(lane);
@@ -403,21 +454,20 @@ function Registration({ demo, member, registration, change, command, navigate })
               go(2);
             }}>Start ändern</button><button className="text-button" onClick={async () => {
               if (!window.confirm(`${discipline.name} um ${formatTime(slot.minutes)} Uhr aus deiner Auswahl entfernen?`)) return;
-              const entries = registration.entries.filter(({ slotId }) => slotId !== slot.id);
-              if (await change({ ...registration, entries })) go(entries.length ? 4 : 1);
+              const entries = reg(day).entries.filter((e) => e.startNumber !== startNumber);
+              if (await change([selection(day, entries)])) go(rows.length > 1 ? 4 : 1);
             }}>Start entfernen</button></div>}
           </div>)}
         {draft && !closed && <div className="panel-actions">
           {!!available.length && <button className="text-button" onClick={() => { setDisciplineId(''); go(1); }}>Weitere Disziplin hinzufügen</button>}
-          <button className="button" disabled={!registration.entries.length} onClick={async () => {
-          const error = submissionError(registration.entries, demo);
-          if (error) setNotice(error);
-          else if (await change({ ...registration, status: 'submitted' })) { setSent(true); go(4); }
+          <button className="button" disabled={!rows.length} onClick={async () => {
+          const items = days.filter((d) => reg(d).entries.length).map((d) => selection(d));
+          if (await change(items, 'submitted')) { setSent(items.map((item) => item.id)); go(4); }
         }}>Anmeldung abschicken <ArrowRight size={17} /></button></div>}
-        {!draft && !closed && <details className="office-row"><summary>Ich möchte meine Anmeldung ändern</summary>
+        {!draft && !closed && (!sent || (sent.length === 1 && sent[0] === portal.eventId)) && <details className="office-row"><summary>Ich möchte meine Anmeldung ändern</summary>
           <p>Deine Reservierung wird aufgehoben. Danach musst du die Anmeldung erneut abschicken.</p>
           <button className="text-button" onClick={async () => {
-            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(false); go(4); }
+            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(null); go(4); }
           }}>Anmeldung zurückziehen</button>
         </details>}
       </section>}
@@ -426,8 +476,9 @@ function Registration({ demo, member, registration, change, command, navigate })
   );
 }
 
-function ClubReview({ demo, review, command }) {
+function ClubReview({ demo, review, command, selectDay }) {
   const { questions, issues } = demo.clubTasks ?? { questions: {}, issues: {} };
+  const { roster, summary, count, teams } = demo.clubTasks;
   const [view, setView] = useState(demo.closed ? 'confirmed' : 'pending');
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(null);
@@ -448,9 +499,16 @@ function ClubReview({ demo, review, command }) {
   }
   return <>
     <PageHeading section="MEINE KAMERADSCHAFT" title={demo.session.club} description={`${demo.config.event.title} · ${formatDate(demo.config.event.date)}`} />
+    <section className="panel spaced">
+      <h2>{demo.championships.find((c) => c.id === demo.series)?.name}</h2>
+      <p>Teilnehmer: {demo.clubTasks.people} · Starts: {count} · Vollständige Dreiergruppen: {teams}</p>
+      {summary.filter((d) => d.id !== demo.eventId && (d.pending || d.questions)).map((d) =>
+        <button key={d.id} className="text-button" onClick={() => selectDay(d.id, 'review')}>
+          {formatDate(d.date)} · {d.place}: {d.pending} zu prüfen · {d.questions} Rückfragen →</button>)}
+    </section>
     <div className="club-tasks spaced">
       {Object.entries(tabs).map(([id, [label, rows]]) => <button key={id} aria-pressed={view === id}
-        onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{rows.length}</strong>{label}</button>)}
+        onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{id === 'teams' ? roster.length : rows.length}</strong>{label}</button>)}
     </div>
     <section className="panel spaced">
       <h2>{tabs[view][0]}</h2>
@@ -458,12 +516,21 @@ function ClubReview({ demo, review, command }) {
         <p>Nur Anmeldungen ohne offene Prüfpunkte werden gemeinsam bestätigt.</p>
         <button className="button" onClick={confirmReady}>Alle geprüften Anmeldungen bestätigen ({ready.length})</button>
       </>}
-      {view === 'teams' && <p>Hier siehst du alle Personen mit Mannschaftswunsch oder Zuordnung. Eine Mannschaft braucht drei Personen derselben Klasse und Disziplin.</p>}
-      {view === 'teams' && canEdit && pending.length > 0 && <button className="button" onClick={async () => {
+      {view === 'teams' && <>
+        <p>Alle Wettkampftage · Starts mit Mannschaftswunsch oder Zuordnung: {roster.length}. Die Vorschläge berücksichtigen je drei Personen derselben Disziplin und Klasse.</p>
+        {[...roster].sort((a,b) => `${a.discipline} ${a.team}`.localeCompare(`${b.discipline} ${b.team}`, 'de')).map((r) =>
+          <div className="office-row" key={r.start}>
+            <strong>{r.discipline} · {r.team || 'Offen'} · {r.category}</strong>
+            <div>{r.name} · {formatDate(r.date)} · {statusLabels[r.status]}</div>
+            {r.id !== demo.eventId && <button className="text-button" onClick={() => selectDay(r.id, 'review')}>Zu diesem Tag</button>}
+          </div>)}
+      </>}
+      {view === 'teams' && !demo.archived && roster.some((r) => !r.team && r.status === 'submitted') && <button className="button" onClick={async () => {
         if (await command('/suggest')) setNotice('Vorschläge eingetragen. Prüfe die Zuordnungen vor dem Bestätigen.');
       }}>Dreiermannschaften vorschlagen</button>}
       {view === 'questions' && <p>Hier stehen die Rückfragen, auf die noch eine erneute Anmeldung aussteht.</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
+      {view === 'teams' && <h3>Zuordnung am {formatDate(demo.config.event.date)} bearbeiten</h3>}
       {!tabs[view][1].length && <p>Keine Einträge für diesen Wettkampftag.</p>}
       {tabs[view][1].map(({ number, name, reg }) => view === 'questions'
         ? <div className="office-row" key={number}><strong>{name}</strong><p>{questions[number]}</p></div>
@@ -500,6 +567,64 @@ function ClubReview({ demo, review, command }) {
   </>;
 }
 
+function Lineups({ lineups: { free, groups }, command }) {
+  const [mode, setMode] = useState('');
+  const [notice, setNotice] = useState('');
+  const group = groups.find((g) => g.roster.map((r) => r.start).join(',') === mode);
+  const special = mode === 'A' || mode === 'K';
+  const describe = (r) => `${r.name} · ${r.category} · ${r.club} · ${formatDate(r.date)} · Nr. ${r.start}`;
+  if (!groups.length && free.length < 3 && !notice) return null;
+  return <details className="panel spaced">
+    <summary>Mannschaften ändern · Ersatz, Auffüllung und Kreisverband</summary>
+    <p>Alle Wettkampftage. Wähle bestätigte oder freigegebene Einzelstarts. Bei Ersatz bleibt der bisherige Einzelstart bestehen.</p>
+    <label>Mannschaft<select value={mode} onChange={(e) => { setMode(e.target.value); setNotice(''); }}>
+      <option value="">Bitte auswählen</option>
+      {groups.map((g) => {
+        const key = g.roster.map((r) => r.start).join(',');
+        return <option key={key} value={key}>{g.roster[0].discipline} · {g.category} · {g.district ?? g.roster[0].club} · {g.team}</option>;
+      })}
+      <option value="A">Neue aufgefüllte Mannschaft</option>
+      <option value="K">Neue Kreisverbandsmannschaft</option>
+    </select></label>
+    {(group || special) && <form key={mode} onSubmit={async (e) => {
+      e.preventDefault();
+      const data = new FormData(e.currentTarget);
+      const dissolve = e.nativeEvent.submitter?.value === 'remove';
+      if (dissolve && !window.confirm('Mannschaft auflösen? Alle Einzelstarts bleiben erhalten.')) return;
+      const selected = group ? group.roster.map((r) => r.start === data.get('out') ? data.get('in') : r.start) : data.getAll('start');
+      if (await command('/lineup', { previous: group?.roster.map((r) => r.start) ?? [], selected: dissolve ? [] : selected,
+        team: mode + data.get('number'), category: data.get('category'), district: data.get('district'),
+        verified: data.has('verified'), reason: data.get('reason') })) {
+        setMode(''); setNotice(dissolve ? 'Mannschaft aufgelöst.' : 'Aufstellung gespeichert. Bitte betroffene Startkarten neu drucken.');
+      }
+    }}>
+      {special ? <>
+        <div className="fields">
+          <label>Nummer<input type="number" name="number" min="1" max="99" defaultValue="1" required /></label>
+          {mode === 'K' && <label>Kreisverband<input name="district" required maxLength="80" /></label>}
+          <label>Mannschaftsklasse<select name="category">{(mode === 'K'
+            ? ['Senioren I', 'Damen Senioren I', 'Senioren II', 'Damen Senioren II', 'Beh I', 'Beh II']
+            : ['Schützen', 'Klasse I']).map((c) => <option key={c}>{c}</option>)}</select></label>
+        </div>
+        {[1,2,3].map((n) => <label key={n}>{n}. Start<select required name="start">
+          <option value="">Bitte auswählen</option>
+          {free.map((r) => <option key={r.start} value={r.start}>{r.discipline} · {describe(r)}</option>)}
+        </select></label>)}
+      </> : <>
+        <label>Wer scheidet aus?<select name="out">{group.roster.map((r) => <option key={r.start} value={r.start}>{describe(r)}</option>)}</select></label>
+        <label>Wer rückt nach?<select name="in"><option value="">Bitte auswählen</option>
+          {free.filter((r) => r.id === group.roster[0].id).map((r) => <option key={r.start} value={r.start}>{describe(r)}</option>)}
+        </select></label>
+      </>}
+      <label>Begründung / Nachweis<input required name="reason" maxLength="250" /></label>
+      <label><input type="checkbox" required name="verified" /> Noch kein erster Schuss der Beteiligten. Startberechtigung, gleicher Anschlag, Vorrang der Stammklasse und ggf. Kreiszugehörigkeit geprüft.</label>
+      <div className="panel-actions"><button className="button">{group ? 'Ersatz eintragen' : 'Mannschaft bilden'}</button>
+        {group && !group.released && <button className="text-button" value="remove">Mannschaft auflösen</button>}</div>
+    </form>}
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
 function Review({ demo, release, navigate, command }) {
   const submittedMembers = demo.members.filter(({ number }) =>
     (demo.registrations[number]?.status ?? 'draft') !== 'draft'
@@ -512,7 +637,7 @@ function Review({ demo, release, navigate, command }) {
   const advice = demo.archived ? 'Dieser Tag ist archiviert.' : demo.closed
     ? `Der Startplan ist freigegeben. Noch ${progress?.open ?? 0} Starts ohne Ergebnis.`
     : pending ? 'Bitte die unten genannten Vereine um Prüfung ihrer Anmeldungen.'
-    : teamProblems.length ? 'Bitte die Mannschaften mit den Vereinen klären.'
+    : teamProblems.length ? 'Bitte die folgenden Punkte vor der Freigabe klären.'
     : ready ? 'Alle Vereine haben bestätigt. Prüfe jetzt die Standbelegung.' : 'Es liegen noch keine Anmeldungen vor.';
   return (
     <>
@@ -531,6 +656,7 @@ function Review({ demo, release, navigate, command }) {
             <button className="button" onClick={() => navigate('results')}>Zur Ergebnisliste</button></>}
         </div>
       </section>
+      {!demo.archived && <Lineups lineups={demo.lineups} command={command} />}
       {submittedMembers.length > 0 && <section className="panel spaced">
         <h2>Anmeldungen nach Verein</h2>
         <div className="fields"><label>Name oder Verein suchen<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>
@@ -818,10 +944,10 @@ function App() {
           {currentPage === 'office' && <Operations demo={demo} command={command} />}
           {currentPage === 'results' && <Results demo={demo} command={command} />}
           {canConfigure && currentPage === 'overview' && <AdminHome demo={demo} navigate={navigate} />}
-          {currentPage === 'registration' && <Registration demo={demo} member={member} registration={registration} navigate={navigate} command={command} change={(next) => command('/registration', { version: 0, ...next }, 'PUT')} />}
+          {currentPage === 'registration' && <Registration key={demo.eventId} demo={demo} member={member} navigate={navigate} command={command} />}
           {currentPage === 'review' && (session.role === 'club'
-            ? <ClubReview demo={demo} command={command} review={(next) => command('/review', next)} />
-            : <Review demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
+            ? <ClubReview key={demo.eventId} demo={demo} selectDay={selectDay} command={command} review={(next) => command('/review', next)} />
+            : <Review key={demo.eventId} demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
           {['schedule', 'invoice'].includes(currentPage) && <Schedule key={currentPage} invoice={currentPage === 'invoice'} demo={demo} member={member} registration={registration} />}
           {['configuration', 'members'].includes(currentPage) && <Configuration key={currentPage} membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}

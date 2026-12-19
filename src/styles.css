@@ -213,6 +213,7 @@ th { background: #f3f7f5; color: #37564d; }
   .secondary:hover, .choices button:hover { background: var(--mint); }
   .choices { border: none; padding: 0; margin: 24px 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .choices legend { padding: 0 0 8px; font-weight: 650; }
+  .choices.day-choices { grid-template-columns: 1fr; }
   .choices button[aria-pressed=true] { background: #14675b; color: white; }
   .choices button[aria-pressed=true]::before { content: '✓'; }
   .personal .step-count progress { display: block; width: 100%; height: 12px; accent-color: #14675b; margin: 6px 0 16px; }

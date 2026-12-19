@@ -121,7 +121,11 @@ export function loadSeason(data) {
   for (const day of root.events) {
     if (!expired(day.config.event.reviewUntil)) continue;
     for (const registration of Object.values(day.registrations)) {
-      if (registration.status === 'submitted') registration.status = 'draft';
+      if (registration.status === 'submitted') {
+        registration.status = 'draft';
+        registration.version = (registration.version ?? 0) + 1;
+        for (const entry of registration.entries) delete entry.team;
+      }
     }
   }
   return root;

@@ -7,7 +7,7 @@ export function starts(day, statuses = ['released']) {
     const registration = day.registrations[member.number];
     if (!statuses.includes(registration?.status)) continue;
     for (const entry of registration.entries) {
-      rows.push({ member, registration, entry, ...resolveEntry(entry, day.config) });
+      rows.push({ day, member, registration, entry, ...resolveEntry(entry, day.config) });
     }
   }
   return rows.sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
@@ -17,7 +17,8 @@ export function teams(rows) {
   const groups = new Map();
   for (const row of rows.filter(({ team }) => team)) {
     const band = row.team.startsWith('G') ? mixedBand(row.discipline.id, row.category) : row.category;
-    const key = JSON.stringify([row.member.club, row.discipline.id, band, row.team]);
+    const key = JSON.stringify([row.day.series, row.district ?? row.member.club, row.discipline.id,
+      row.teamClass ?? band, row.team]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
@@ -25,6 +26,7 @@ export function teams(rows) {
 }
 
 export function teamLeader(group) {
+  if (group[0].teamClass) return group.find((r) => r.category === r.teamClass) ?? group[0];
   return group.find((r) => group.filter((other) => other.category === r.category).length >= 2) ?? group[0];
 }
 
@@ -45,12 +47,12 @@ export function standings(day, days = [day]) {
     const { version, blocks, size, mode } = row.program;
     const key = JSON.stringify([row.discipline.id, row.category, kind, version, blocks, size, mode]);
     if (!groups.has(key)) groups.set(key, { name: row.discipline.name, category: row.category, kind, program: row.program, scores: [] });
-    groups.get(key).scores.push({ ...score, club: row.member.club });
+    groups.get(key).scores.push({ ...score, club: kind === 'Mannschaft' && row.district ? `KV ${row.district}` : row.member.club });
   }
   for (const row of rows) {
     if (complete(row)) add(row, 'Einzel', { name: row.member.name, series: row.series, total: sum(row.series) });
   }
-  for (const group of days.flatMap((d) => teams(starts({ ...d, members: day.members })))) {
+  for (const group of teams(rows)) {
     if (group.length !== 3 || !group.every((r) => complete(r) && sameProgram(r.program, group[0].program) &&
       r.program.version === group[0].program.version)) continue;
     const totals = group.map(({ series }) => sum(series));

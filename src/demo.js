@@ -69,9 +69,14 @@ export function hasLane({ firstLane = 1, capacity }, lane) {
   return Number.isInteger(lane) && lane >= firstLane && lane < firstLane + capacity;
 }
 
-export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, memberNumber) {
+export function occupiedLanes(slot, { config, registrations, occupiedBySlot, external = [] }, memberNumber) {
   const target = resolveEntry({ slotId: slot.id }, config);
   const occupied = new Set(occupiedBySlot?.[slot.id]);
+  for (const other of external) {
+    if (other.range && rangeKey(other.range) === rangeKey(target.discipline.range) &&
+      hasLane(target.discipline, other.lane) && other.minutes < slot.minutes + target.discipline.duration &&
+      slot.minutes < other.minutes + other.duration) occupied.add(other.lane);
+  }
   for (const block of config.blocks ?? []) {
     if (rangeKey(block.range) !== rangeKey(target.discipline.range) || block.end <= slot.minutes ||
       block.start >= slot.minutes + target.discipline.duration) continue;
@@ -99,12 +104,17 @@ export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, m
 
 export const weaponKey = (code) => code.trim().toUpperCase();
 
-export function timeConflict(slot, entries, { config, weaponBookings = [] }, weapon = '') {
+export function timeConflict(slot, entries, { config, weaponBookings = [], external = [] }, weapon = '') {
   const target = resolveEntry({ slotId: slot.id }, config);
   if (entries.some((entry) => overlaps(resolveEntry(entry, config), target))) return 'Eigener Start';
   const code = weaponKey(weapon);
   const buffer = config.event.buffer ?? 0;
-  if (code && weaponBookings.some((entry) => {
+  for (const other of external) {
+    const gap = Math.max(other.minutes - slot.minutes - target.discipline.duration, slot.minutes - other.minutes - other.duration);
+    if (other.own && gap < 0) return 'Eigener Start';
+    if (code && other.weapon === code && gap < Math.max(buffer, other.buffer ?? 0)) return `Waffe ${code} belegt`;
+  }
+  if (code && [...entries, ...weaponBookings].some((entry) => {
     if (entry.weapon !== code) return false;
     const other = resolveEntry(entry, config);
     return slot.minutes < other.slot.minutes + other.discipline.duration + buffer &&

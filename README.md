@@ -17,6 +17,7 @@ Eine neue Compose-Installation verwendet PostgreSQL 17 und die Beispielsaison. D
 
 | Wo testen? | Beispiel |
 |---|---|
+| BM 2026 an zwei Orten | Mit `1004` / `01.01.1990` „Wettkampf auswählen“ → „Bundesmeisterschaft 2026“ → „Jetzt teilnehmen“. Luftgewehr am 06.09. in Gütersloh wählen, dann „Weitere Disziplin hinzufügen“ → GK-L2 am 12.09. in Siegen. Gesamtbetrag im Beispiel: 23 €. |
 | BM Siegen, 12.09.2026 | Als `1003` mit `01.01.1994` die vorbereitete Meldung prüfen. Nach Einreichen prüft `9001` die eingereichten Meldungen und `9002` gibt frei. |
 | LM Siegen, 04.07.2026 | Drei freigegebene Teststarts, vorläufige Ergebnisse und offene Musterrechnungen. `9002` kann die Wertung zur Korrektur zurückziehen oder abschließen. `9003` sieht Standplan, Kontrolle, Ringe und Zahlungen im Wettkampfbüro. |
 | LM Gütersloh, 27./28.06.2026, BM Gütersloh, 05./06.09.2026 | Zwei Wochenenden mit gemeinsam genutzten Ständen. Vor der ersten Meldung als `9003` konfigurieren. |

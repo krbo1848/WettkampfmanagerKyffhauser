@@ -50,6 +50,7 @@ export async function notify(mail, day, action, actor, body) {
     '/move': 'Deine Startzeit oder dein Stand wurde geändert. Bitte prüfe deinen Startplan.',
     '/publish': 'Der Veröffentlichungsstatus der Ergebnislisten hat sich geändert.',
     '/registration': body.status === 'submitted' ? 'Deine Meldung ist eingegangen.' : '',
+    '/selection': body.status === 'submitted' ? `Deine Meldung für ${body.days.length} Wettkampftag(e) ist eingegangen.` : '',
     '/confirm-ready': 'Dein Verein hat deine Meldung bestätigt.',
     '/review': body.confirm ? 'Dein Verein hat deine Meldung bestätigt.' : body.sendBack ? 'Deine Meldung wurde zur Korrektur zurückgegeben.' : '',
   };
@@ -58,7 +59,7 @@ export async function notify(mail, day, action, actor, body) {
     if (!member.email) continue;
     if (action === '/confirm-ready' ? !body.items.some((item) => item.number === member.number)
       : ['/release', '/publish'].includes(action) ? day.registrations[member.number]?.status !== 'released'
-      : member.number !== (action === '/registration' ? actor.number : body.number)) continue;
+      : member.number !== (['/registration', '/selection'].includes(action) ? actor.number : body.number)) continue;
     try {
       await mail.send(member.email, `Wettkampfportal · ${day.config.event.title}`, messages[action]);
     } catch {
