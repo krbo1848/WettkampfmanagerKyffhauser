@@ -1,5 +1,7 @@
 # Projekt: Kyffhäuser Wettkampfportal
 
+Weiterentwicklung: [Plan für den vollständigen Wettkampfbetrieb – Phasen 11–22](PLAN-VOLLBETRIEB.md) · [Regelabgleich 2026](REGELABGLEICH-2026.md)
+
 ## Phase 1 – Bedienung und Design
 
 - Mitglieder: Geburtsdatum mit acht Ziffern eingeben, Wettkampf auswählen, in vier Schritten anmelden. Die Startseite hebt Rückfragen und Entwürfe hervor und zeigt Startzeit, Startgeld und nach Freigabe auch die Kontrollzeit. Startkarten und Rechnung lassen sich direkt öffnen. Die begonnene Auswahl bleibt beim Zurückgehen im selben Browser-Tab erhalten. Nach der Frage zur gemeinsamen Waffe erscheint automatisch ein freier Startvorschlag. Über „Andere Zeit oder anderen Stand wählen“ lässt sich dieser anpassen. „Weiter zur Übersicht“ speichert den Entwurf auf dem Server. Über „Start ändern“ kann man ihn korrigieren. Erst „Anmeldung abschicken“ reserviert den Stand.
