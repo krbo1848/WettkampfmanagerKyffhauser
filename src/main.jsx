@@ -11,7 +11,7 @@ import {
 import Configuration from './Configuration';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
-import { Calendar, Operations, ProxyForm, Results, download } from './Operations';
+import { Calendar, Operations, ProxyForm, Results, championshipGroups, download } from './Operations';
 import './styles.css';
 
 const navigation = [
@@ -117,14 +117,14 @@ function MemberHome({ demo, selectDay, page }) {
   const open = days.filter((d) => !d.status && !d.closed);
   const results = page === 'published';
   const groups = results ? [['Ergebnisse', days.filter((d) => d.publication).reverse()]]
-    : page === 'calendar' ? [['Alle Wettkämpfe', days]]
+    : page === 'calendar' ? championshipGroups({ ...demo, events: days }).map((group) => [group.name, group.days])
     : [['Meine Anmeldungen', mine], ['Jetzt anmelden', open]];
   return <div className="member-home">
-    <h1>{page === 'overview' ? `Hallo, ${demo.session.name}!` : groups[0][0]}</h1>
+    <h1>{page === 'overview' ? `Hallo, ${demo.session.name}!` : results ? 'Ergebnisse' : 'Alle Wettkämpfe'}</h1>
     <p>{page === 'overview' ? demo.session.club : results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Wähle einen Wettkampftag aus.'}</p>
     {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Es sind noch keine Ergebnisse veröffentlicht.' : 'Zurzeit gibt es keine offenen Anmeldungen.'}</p>}
-    {groups.map(([label, events]) => events.length > 0 && <section key={label}>
-      {page === 'overview' && <h2>{label}</h2>}
+    {groups.map(([label, events]) => events.length > 0 && <section key={events[0].id}>
+      {!results && <h2>{label}</h2>}
       {events.map((day) => {
         const released = day.status === 'released';
         const action = released ? 'Startkarten und Rechnung' : day.status === 'draft' && !day.closed ? 'Anmeldung fortsetzen'
@@ -718,7 +718,9 @@ function App() {
           {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>← Zurück {canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
           {!memberHome && currentPage !== 'members' && <div className="event-switch spaced">
             {!member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
-              {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
+              {championshipGroups(demo).map((group) => <optgroup key={group.id} label={group.name}>
+                {group.days.map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
+              </optgroup>)}
             </select></label>}
             {demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
             {demo.config.event.reportUntil && <small>Meldeschluss {formatDate(demo.config.event.reportUntil)}</small>}

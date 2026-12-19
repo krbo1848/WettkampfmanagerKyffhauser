@@ -62,9 +62,29 @@ export function newSeason(seed, full) {
 export function prepareSeason(data) {
   const root = data.events ? data : newSeason(data, false);
   for (const member of root.members) member.roles ??= [member.role ?? 'member'];
+  root.championships ??= [];
   root.startSequence ??= 0;
+  const used = new Set();
+  for (const day of root.events) {
+    for (const reg of Object.values(day.registrations)) {
+      for (const { startNumber } of reg.entries) {
+        if (startNumber == null) continue;
+        if (!/^\d{6,}$/.test(startNumber) || !Number.isSafeInteger(Number(startNumber)) || used.has(startNumber))
+          throw new Error('Doppelte oder ungültige Startnummer im Datenbestand.');
+        used.add(startNumber);
+        root.startSequence = Math.max(root.startSequence, Number(startNumber));
+      }
+    }
+  }
   for (const day of root.events) {
     day.series ??= day.id;
+    if (!root.championships.some((c) => c.id === day.series)) {
+      const { title, date } = day.config.event;
+      const year = Number(date.slice(0, 4));
+      const kind = /^(Landesmeisterschaft|Bundesmeisterschaft)\b/.exec(title)?.[1] ?? 'Sonstiger Wettkampf';
+      const name = ['lm-2026', 'bm-2026'].includes(day.series) ? `${kind} ${year}` : title;
+      root.championships.push({ id: day.series, name, kind, year });
+    }
     for (const reg of Object.values(day.registrations)) {
       for (const entry of reg.entries) {
         entry.startNumber ??= String(++root.startSequence).padStart(6, '0');

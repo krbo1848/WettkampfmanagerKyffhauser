@@ -301,14 +301,16 @@ function snapshot(demo, user, root) {
   const released = internal || (role && demo.publication) ? starts(demo) : [];
   const scored = released.filter((r) => r.series?.length).length;
   const absent = released.filter((r) => r.absent).length;
+  const visibleDays = root.events.filter((day) => admin || !day.unpublished);
   return {
+    championships: root.championships.filter((c) => visibleDays.some((day) => day.series === c.id)),
     unpublished: !!demo.unpublished,
     teamProblems: role === 'state' ? teamProblems(demo, root) : undefined,
     clubTasks: role === 'club' ? clubTasks(demo, user, root) : undefined,
     progress: released.length ? { scored, absent, open: released.length - scored - absent } : null,
     mailLogin: !!root.mailLogin,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
-    events: root.events.filter((day) => admin || !day.unpublished).map((day) => ({
+    events: visibleDays.map((day) => ({
       ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
       closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
         Object.values(day.registrations).some((reg) => reg.status === 'released'),
@@ -417,6 +419,10 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         const user = userFor(req, demo);
         requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
         requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
+        const previous = ['/result', '/control', '/move'].includes(req.path)
+          ? demo.registrations[req.body.number]?.entries.find((e) => e.slotId === req.body.slotId) : null;
+        const before = previous && { lane: previous.lane, targets: previous.targets, series: previous.series,
+          present: previous.present, checked: previous.checked, absent: previous.absent };
         if (req.path === '/reset') {
           requireRule(!mail, 'Zurücksetzen ist nur in der Demo möglich.', 403);
           root = prepareSeason(seed());
@@ -429,6 +435,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         demo.members = root.members;
         const entry = demo.registrations[req.body?.number]?.entries?.find((e) => e.slotId === (req.body.nextSlot ?? req.body.slotId));
         root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, role: user.role, action: req.path,
+          championship: demo.series, before: before ?? undefined,
+          after: before && entry ? { lane: entry.lane, targets: entry.targets, series: entry.series,
+            present: entry.present, checked: entry.checked, absent: entry.absent, slot: entry.slotId } : undefined,
           startNumber: entry?.startNumber, revision: entry?.revision,
           series: req.path === '/result' ? entry?.series : undefined,
           roles: req.path === '/access' ? req.body.roles ?? [req.body.role] : undefined,
@@ -597,6 +606,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       'Die Einstellungen wurden inzwischen geändert. Bitte öffne den Termin erneut.', 409);
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
     validateConfig(config);
+    const championship = root.championships.find((c) => c.id === demo.series);
+    requireRule(Number(config.event.date.slice(0, 4)) === championship.year,
+      `Dieser Tag gehört zur Saison ${championship.year}. Für ein anderes Jahr bitte eine neue Meisterschaft anlegen.`);
     requireRule(!root.events.some((d) => d.id !== demo.id && ['title', 'place', 'date'].every((key) =>
       d.config.event[key] === config.event[key])), 'Dieser Termin besteht bereits. Bitte Name, Ort oder Datum ändern.', 409);
     demo.config = config;
@@ -644,8 +656,23 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     config.blocks = [];
     for (const slot of config.slots) slot.occupied = [];
     const id = randomUUID();
-    if (sameSeries) day.series ??= day.id;
-    const next = { id, series: sameSeries ? day.series : id, config, registrations: {}, unpublished: true };
+    const year = Number(date.slice(0, 4));
+    const target = body.championshipId || (sameSeries ? day.series : null);
+    if (target) {
+      const championship = root.championships.find((c) => c.id === target);
+      requireRule(championship && championship.year === year, 'Bitte wähle eine Meisterschaft aus dem Jahr des neuen Termins.');
+      requireRule(root.events.some((d) => d.series === target && !d.archived) &&
+        !root.events.some((d) => d.series === target && d.publication === 'final'),
+      'Diese Meisterschaft ist archiviert oder bereits endgültig gewertet.', 409);
+    } else {
+      const { name = title, kind = 'Sonstiger Wettkampf' } = body;
+      requireRule(isText(name) && ['Landesmeisterschaft', 'Bundesmeisterschaft', 'Sonstiger Wettkampf'].includes(kind),
+        'Bitte Name und Art der Meisterschaft angeben.');
+      requireRule(!root.championships.some((c) => c.year === year && c.name.trim().toLowerCase() === name.trim().toLowerCase()),
+        'Diese Meisterschaft gibt es bereits. Bitte wähle sie unter „Gehört zu“ aus.', 409);
+      root.championships.push({ id, name: name.trim(), kind, year });
+    }
+    const next = { id, series: target || id, config, registrations: {}, unpublished: true };
     root.events.push(next);
     return next;
   }));

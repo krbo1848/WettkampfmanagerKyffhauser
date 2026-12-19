@@ -18,6 +18,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      web:
+        condition: service_healthy
     environment:
       PGPASSWORD: ${KYFF_PG_PASSWORD}
     volumes:
@@ -37,6 +39,13 @@ services:
     restart: unless-stopped
   web:
     build: .
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/state').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 3s
+      timeout: 10s
+      retries: 5
     depends_on:
       db:
         condition: service_healthy

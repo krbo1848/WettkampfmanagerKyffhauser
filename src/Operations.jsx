@@ -11,44 +11,80 @@ function data(e) {
   return Object.fromEntries(new FormData(e.currentTarget));
 }
 
+export function championshipGroups(demo) {
+  const days = [...demo.events].sort((a, b) => a.date.localeCompare(b.date));
+  const championships = demo.championships ?? [...new Map(days.map((day) => [day.series, {
+    id: day.series, name: day.title, year: Number(day.date.slice(0, 4)),
+  }])).values()];
+  return championships.map((c) => ({ ...c, days: days.filter((d) => d.series === c.id) }))
+    .sort((a, b) => b.year - a.year || a.days[0].date.localeCompare(b.days[0].date));
+}
+
+function AuditChange({ value }) {
+  return <span>Stand {value.lane} · {value.present ? 'anwesend' : 'nicht anwesend'} · {value.checked ? 'kontrolliert' : 'nicht kontrolliert'}
+    {value.targets && ` · Scheiben ${value.targets}`} · {value.absent ? 'nicht angetreten' : value.series?.join(' / ') || 'noch keine Ringe'}</span>;
+}
+
 export function Calendar({ demo, command, selectDay }) {
   const { event } = demo.config;
   const admin = demo.session?.role === 'admin';
   const [message, setMessage] = useState('');
+  const [target, setTarget] = useState('');
+  const groups = championshipGroups(demo);
+  const selected = groups.find((c) => c.id === target);
+  const active = groups.find((c) => c.id === demo.series);
   return <>
-    <div className="page-heading"><h1>Wettkampfkalender</h1></div>
-    {admin && <p className="spaced">Wähle oben den Wettkampftag, den du als Vorlage verwenden möchtest.</p>}
-    {!admin && <section className="calendar-grid spaced">
-      {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => (
+    <div className="page-heading"><h1>Meisterschaften</h1></div>
+    {!admin && groups.map((group) => <section key={group.id} className="spaced">
+      <h2>{group.name}</h2>
+      <div className="calendar-grid">{group.days.map((day) => (
         <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id)}>
           <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
-          <h2>{day.title}</h2><p>{day.place}</p>
+          <h3>{day.title}</h3><p>{day.place}</p>
           {day.reportUntil && <small>Meldeschluss {formatDate(day.reportUntil)}</small>}
           {day.status && <span className="status">{statusLabels[day.status]}</span>}
         </button>
-      ))}
-    </section>}
+      ))}</div>
+    </section>)}
     {admin && <>
       {demo.unpublished && <section className="panel spaced"><h2>{event.title}</h2><p>Dieser Termin ist noch ein Entwurf.</p>
         <button className="button" onClick={() => selectDay(demo.eventId, 'configuration')}>Entwurf fortsetzen</button></section>}
       <section className="panel spaced">
-        <h2>Neuen Wettkampf anlegen</h2>
+        <h2>Neuen Wettkampftag anlegen</h2>
         <p>Vorlage: <strong>{event.title} · {formatDate(event.date)}</strong></p>
-        <p>Übernimmt Disziplinen, Zeiten, Stände und Rechnungsdaten des oben ausgewählten Tages. Fristen, Sperren, Meldungen und Ergebnisse starten leer.</p>
+        <p>Der Tag oben liefert nur die Vorlage für Disziplinen, Zeiten, Stände und Rechnungsdaten.</p>
         <form onSubmit={async (e) => {
           const values = data(e);
-          const next = await command('/copy', { ...values, sameSeries: !!values.sameSeries });
+          const next = await command('/copy', values);
           if (next) selectDay(next.eventId, 'configuration');
         }}>
+          <label>Gehört zu <select name="championshipId" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">Neue Meisterschaft</option>
+            {groups.map((c) => <option key={c.id} value={c.id} disabled={c.days.every((d) => d.archived) || c.days.some((d) => d.publication === 'final')}>
+              {c.year} · {c.name}</option>)}
+          </select></label>
+          {!selected ? <div className="fields">
+            <label>Name der Meisterschaft<input name="name" required maxLength={250} placeholder="z. B. Landesmeisterschaft 2027" /></label>
+            <label>Art<select name="kind" defaultValue={active?.kind}>
+              {['Landesmeisterschaft', 'Bundesmeisterschaft', 'Sonstiger Wettkampf'].map((kind) => <option key={kind}>{kind}</option>)}
+            </select></label>
+          </div> : <p className="notice">Gemeinsame Wertung mit {selected.days.length} weiteren Terminen. Pro Person und Disziplin ist ein Start möglich.</p>}
           <div className="fields">
-            <label>Wettkampf<input required name="title" defaultValue={event.title} /></label>
+            <label>Wettkampf am neuen Ort<input required name="title" placeholder="z. B. Landesmeisterschaft Siegen" /></label>
             <label>Ort<input required name="place" defaultValue={event.place} /></label>
-            <label>Neuer Wettkampftag<input required type="date" name="date" /></label>
+            <label>Neuer Wettkampftag<input required type="date" name="date" min={selected && `${selected.year}-01-01`} max={selected && `${selected.year}-12-31`} /></label>
           </div>
-          <label className="checkbox"><input type="checkbox" name="sameSeries" /> Weiterer Tag derselben Meisterschaft (je Disziplin nur ein Start)</label>
           <button className="button">Als Entwurf anlegen und weiter</button>
         </form>
       </section>
+      {groups.map((group) => <details className="panel spaced" key={group.id} open={group.id === demo.series}>
+        <summary>{group.name} · {group.days.length} {group.days.length === 1 ? 'Termin' : 'Termine'}</summary>
+        {group.days.map((day) => <div key={day.id} className="office-row">
+          <strong>{formatDate(day.date)} · {day.title}</strong><p>{day.place}{day.archived && ' · Archiv'}</p>
+          <button className="text-button" onClick={() => selectDay(day.id, 'configuration')}>
+            {day.unpublished ? 'Entwurf fortsetzen' : 'Einstellungen ansehen'}</button>
+        </div>)}
+      </details>)}
       <details className="panel spaced">
         <summary>Ausschreibung und Archiv · {event.title} · {formatDate(event.date)}</summary>
         <form className="import-form" onSubmit={(e) => {
@@ -69,12 +105,28 @@ export function Calendar({ demo, command, selectDay }) {
         }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
       </details>
       <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
-        {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {item.action} {item.subject}
-          {item.startNumber && ` · Start ${item.startNumber}`} {item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
+        {demo.audit.map((item, i) => <div key={i} className="office-row">
+          <strong>{auditLabels[item.action] ?? item.action} {item.subject}{item.startNumber && ` · Start ${item.startNumber}`}</strong>
+          <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
+          {item.before && item.after ? <>
+            <p>Vorher: <AuditChange value={item.before} /></p><p>Danach: <AuditChange value={item.after} /></p>
+          </> : item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')}
+        </div>)}
       </details>
     </>}
   </>;
 }
+
+const auditLabels = {
+  '/copy': 'Termin angelegt', '/config': 'Wettkampf eingerichtet', '/result': 'Ergebnis gespeichert',
+  '/control': 'Kontrolle gespeichert', '/move': 'Start verschoben', '/access': 'Zugang geändert',
+  '/registration': 'Anmeldung gespeichert', '/review': 'Vereinsprüfung', '/release': 'Startplan freigegeben',
+  '/withdraw': 'Anmeldung zurückgezogen', '/proxy': 'Stellvertretend angemeldet', '/publish': 'Ergebnisfreigabe geändert',
+  '/confirm-ready': 'Anmeldungen bestätigt', '/payment': 'Zahlung geändert', '/club-payment': 'Vereinszahlung',
+  '/archive': 'Archivstatus geändert', '/reset': 'Demo zurückgesetzt', '/members': 'Mitglieder importiert',
+  '/qualification': 'Qualifikation geändert', '/member-division': 'Wertungsgruppe geändert',
+  '/suggest': 'Mannschaften vorgeschlagen', '/announcement': 'Ausschreibung gespeichert',
+};
 
 export function Qualifications({ demo, command }) {
   const [notice, setNotice] = useState('');
@@ -324,7 +376,7 @@ export function Results({ demo, command }) {
   const labels = { internal: state || demo.session.role === 'admin' ? 'Interne Wertung' : 'Noch keine Ergebnisse veröffentlicht', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
   return <section className="panel print-panel">
     <div className="eyebrow">{demo.config.event.title} · {formatDate(demo.config.event.date)}</div>
-    <h1>{combined ? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
+    <h1>{combined ? demo.championships?.find((c) => c.id === demo.series)?.name ?? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
     {!combined && demo.progress && <p>{demo.progress.scored} Ergebnisse · {demo.progress.absent} nicht angetreten · {demo.progress.open} Starts offen</p>}
     {(publication === 'preliminary' || combined) && <p className="notice">Unter Vorbehalt · Ergebnisse und Platzierungen können sich noch ändern.</p>}
     <div className="import-form print-controls">

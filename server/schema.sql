@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS member_roles (
   member text REFERENCES members, role text, pos integer NOT NULL, PRIMARY KEY(member,role)
 );
 CREATE TABLE IF NOT EXISTS championships (id text PRIMARY KEY);
+ALTER TABLE championships ADD COLUMN IF NOT EXISTS name text,
+  ADD COLUMN IF NOT EXISTS kind text, ADD COLUMN IF NOT EXISTS year integer,
+  ADD COLUMN IF NOT EXISTS pos integer;
 CREATE TABLE IF NOT EXISTS venues (place text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS event_days (
   id text PRIMARY KEY, championship text NOT NULL REFERENCES championships DEFERRABLE INITIALLY DEFERRED, place text NOT NULL REFERENCES venues DEFERRABLE INITIALLY DEFERRED,

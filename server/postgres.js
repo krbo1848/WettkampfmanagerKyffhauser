@@ -15,11 +15,11 @@ const keys = {
 };
 const tables = Object.keys(keys);
 const select = `SELECT ${tables.map((table) =>
-  `(SELECT coalesce(json_agg(t${['members','member_roles','event_days','disciplines','scoring_classes','slots','starts','score_series'].includes(table) ? ' ORDER BY pos' : ''}), '[]') FROM ${table} t) AS ${table}`
+  `(SELECT coalesce(json_agg(t${['members','member_roles','championships','event_days','disciplines','scoring_classes','slots','starts','score_series'].includes(table) ? ' ORDER BY pos' : ''}), '[]') FROM ${table} t) AS ${table}`
 ).join(',')}, (SELECT coalesce(json_agg(data ORDER BY id), '[]') FROM
   (SELECT id,data FROM audit_log ORDER BY id DESC LIMIT 2000) recent) AS audit`;
 
-function split({ members, events, audit, ...meta }) {
+function split({ members, events, audit, championships, ...meta }) {
   const rows = Object.fromEntries(tables.map((name) => [name, []]));
   rows.portal_meta.push({ id: 1, data: meta });
   rows.clubs = [...new Set(members.map((m) => m.club))].map((name) => ({ name }));
@@ -27,7 +27,7 @@ function split({ members, events, audit, ...meta }) {
     rows.members.push({ number, club, pos, data });
     roles.forEach((role, pos) => rows.member_roles.push({ member: number, role, pos }));
   });
-  rows.championships = [...new Set(events.map((d) => d.series))].map((id) => ({ id }));
+  rows.championships = championships.map((c, pos) => ({ ...c, pos }));
   rows.venues = [...new Set(events.map((d) => d.config.event.place))].map((place) => ({ place }));
   events.forEach(({ id: event, series: championship, config, registrations, exceptions, ...day }, pos) => {
     const { disciplines, slots, event: { place, date: scheduled, title, ...info }, ...settings } = config;
@@ -87,7 +87,8 @@ function join(rows) {
     if (r.data.absent !== undefined) entry.absent = r.data.absent;
   }
   for (const r of rows.score_series) starts.get(r.start_number).series.push(r.score);
-  return { ...rows.portal_meta[0].data, members: [...members.values()], events: [...days.values()], audit: rows.audit };
+  const championships = rows.championships.filter((c) => c.name).map(({ pos, ...c }) => c);
+  return { ...rows.portal_meta[0].data, championships, members: [...members.values()], events: [...days.values()], audit: rows.audit };
 }
 
 async function persist(client, before, after, audit) {
@@ -158,7 +159,16 @@ export async function postgresStore(options, seed, path) {
           assert.ok(Buffer.from(file.pdf).equals(await pdf(file.event, client)));
         }
         assert.ok(isDeepStrictEqual(await read(client), root), 'Datenübernahme unvollständig. Abbruch.');
-      } else assert.equal(!!meta.data.mailLogin, !!seed().mailLogin, 'Demo und Mailbetrieb benötigen getrennte Datenbanken.');
+      } else {
+        assert.equal(!!meta.data.mailLogin, !!seed().mailLogin, 'Demo und Mailbetrieb benötigen getrennte Datenbanken.');
+        if ((await client.query('SELECT 1 FROM championships WHERE name IS NULL LIMIT 1')).rowCount) {
+          const legacy = await read(client);
+          const before = split(legacy);
+          await persist(client, before, split(prepareSeason(legacy)), []);
+        }
+      }
+      await client.query(`ALTER TABLE championships ALTER COLUMN name SET NOT NULL,
+        ALTER COLUMN kind SET NOT NULL, ALTER COLUMN year SET NOT NULL, ALTER COLUMN pos SET NOT NULL`);
     });
   } catch (error) { await pool.end(); throw error; }
   return {

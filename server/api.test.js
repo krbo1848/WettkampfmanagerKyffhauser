@@ -53,6 +53,32 @@ async function setup(t, scenario = 'standard', mail = null) {
   return { client, login };
 }
 
+test('championship is independent of template, private until publication, and shared across venues', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), alex = client();
+  await login(admin, '9003');
+  await login(alex, '1001');
+  const first = await admin('/copy', 'POST', { date: '2027-04-04', title: 'Erster Tag', place: 'Siegen',
+    name: 'Westfalen 2027', kind: 'Landesmeisterschaft' });
+  assert.equal(first.status, 200);
+  const championshipId = first.data.series;
+  assert.equal((await alex('/state')).data.championships.length, 2);
+  const second = { championshipId, date: '2027-04-11', title: 'Zweiter Tag', place: 'Gütersloh' };
+  assert.equal((await admin('/copy', 'POST', { ...second, date: '2028-04-11' })).status, 400);
+  const copy = await admin('/copy?event=lm-siegen', 'POST', second);
+  assert.equal(copy.data.series, championshipId);
+  for (const { data } of [first, copy]) {
+    assert.equal((await admin(`/config?event=${data.eventId}`, 'PUT', data.config)).status, 200);
+  }
+  const visible = (await alex('/state')).data;
+  assert.deepEqual(visible.championships.find((c) => c.id === championshipId),
+    { id: championshipId, year: 2027, name: 'Westfalen 2027', kind: 'Landesmeisterschaft' });
+  assert.deepEqual(visible.events.filter((d) => d.series === championshipId).map((d) => d.place), ['Siegen', 'Gütersloh']);
+  const booking = { status: 'submitted', entries: [{ slotId: 'gk-l2-0900', lane: 1, teamRequested: false }] };
+  assert.equal((await alex(`/registration?event=${first.data.eventId}`, 'PUT', booking)).status, 200);
+  assert.equal((await alex(`/registration?event=${copy.data.eventId}`, 'PUT', booking)).status, 409);
+});
+
 test('stale configuration and member drafts cannot overwrite newer edits', async (t) => {
   const { client, login } = await setup(t);
   const admin = client(), alex = client();
@@ -88,6 +114,9 @@ test('role changes are scoped to granted tasks, concurrent scoring keeps both st
   const final = (await admin('/state' + day)).data;
   assert.equal(final.registrations['1004'].entries[0].series[0], 92);
   assert.equal(final.audit.filter((item) => item.action === '/result' && item.startNumber).length, 2);
+  const correction = final.audit.find((item) => item.subject === '1004' && item.action === '/result');
+  assert.deepEqual(correction.before.series, [90, 93, 93]);
+  assert.deepEqual(correction.after.series, [92]);
   assert.equal((await person('/role', 'POST', { role: 'member' })).data.members.length, 1);
   assert.equal((await update(person, '1004', 99)).status, 403);
 });
@@ -230,10 +259,11 @@ test('legacy migration and review expiry keep confirmed bookings and reopen pend
   const demo = structuredClone(initialDemo);
   demo.config.event.reviewUntil = '2000-01-01';
   demo.registrations['1001'] = { status: 'submitted', entries: [{ slotId: 'lg-0900', lane: 3 }] };
-  demo.registrations['1002'] = { status: 'confirmed', entries: [{ slotId: 'lp-0900', lane: 4 }] };
+  demo.registrations['1002'] = { status: 'confirmed', entries: [{ slotId: 'lp-0900', lane: 4, startNumber: '000001' }] };
   const root = loadSeason(demo);
   const day = { ...root.events[0], members: root.members };
   assert.equal(day.registrations['1001'].status, 'draft');
+  assert.equal(day.registrations['1001'].entries[0].startNumber, '000002');
   assert.deepEqual([...occupiedLanes(day.config.slots[0], day)].sort(), [2, 4, 5, 8]);
 });
 

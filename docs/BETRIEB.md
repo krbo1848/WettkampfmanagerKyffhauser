@@ -32,6 +32,8 @@ Für automatisierte Tests mit einer separaten PostgreSQL-Testdatenbank die `PG*`
 
 ## Sicherungen und Wiederherstellung
 
+Auf einem Rechner mit Docker und Compose ab 2.20.2 im Projektordner `npm run test:compose` ausführen. Der Test startet eine eigene Demo mit zufälligem Projektnamen und Port. Er wartet auf die erste automatische Sicherung, stellt sie in einer zweiten Datenbank wieder her und vergleicht die Anzahl der Meisterschaften, Termine, Mitglieder, Startnummern und Serien. Danach entfernt er die Container und Volumes des Testprojekts.
+
 **PostgreSQL:** Der Compose-Dienst `backup` erzeugt täglich einen `pg_dump` im Custom-Format und prüft das Inhaltsverzeichnis. Dateien älter als 14 Tage werden bereinigt. Für einen Rücksicherungstest mit PostgreSQL 17 eine leere Datenbank anlegen und `pg_restore --exit-on-error --no-owner -d ZIELDATENBANK DATEI.dump` ausführen. Inhalt vor Umschaltung prüfen. Das Sicherungsvolume liegt auf demselben Host, daher auch extern sichern.
 
 **SQLite:** Bei gesetztem `KYFF_BACKUP_DIR` wird beim Start und alle 24 Stunden eine konsistente SQLite-Online-Sicherung erstellt. Die letzten 14 Sicherungsdateien bleiben erhalten.
