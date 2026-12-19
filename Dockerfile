@@ -14,6 +14,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && mkdir -p .data && chown node:node .data
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/src/demo.js ./src/demo.js
+COPY --from=build /app/src/standplans.js ./src/standplans.js
 COPY --from=build /app/src/kyffhaeuser-rules.js ./src/kyffhaeuser-rules.js
 COPY --from=build /app/server ./server
 USER node

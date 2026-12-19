@@ -7,9 +7,9 @@ import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
 
-test('classes, role boundaries and simultaneous reservations use the shared database', async (t) => {
+async function setup(t, scenario = 'standard') {
   const app = express();
-  app.use('/api', createApi(':memory:'));
+  app.use('/api', createApi(':memory:', scenario));
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
@@ -29,13 +29,46 @@ test('classes, role boundaries and simultaneous reservations use the shared data
     };
   }
 
+  const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
+  return { client, login };
+}
+
+test('Siegen: a club weapon is reserved across lanes and disciplines, not by drafts or other clubs', async (t) => {
+  const { client, login } = await setup(t, 'siegen');
+  const lea = client();
+  const tom = client();
+  const kim = client();
+  const { data } = await login(lea, '1003', '1994-01-01');
+  const draft = data.registrations['1003'];
+  assert.equal(draft.entries.length, 2);
+  assert.equal(data.config.slots.length, 45);
+  assert.deepEqual(data.weaponBookings, [{ weapon: 'VEREIN-1', slotId: 'gk-l2-0900' }]);
+  assert.equal(data.registrations['1001'], undefined);
+  const second = await login(tom, '1004', '1990-01-01');
+  assert.deepEqual(second.data.weaponBookings, data.weaponBookings);
+  const otherClub = await login(kim, '1002', '1970-01-01');
+  assert.deepEqual(otherClub.data.weaponBookings, []);
+  const submit = (account, time, lane) => account('/registration', 'PUT', {
+    status: 'submitted', entries: [{ slotId: `gk-l3-${time}`, lane, teamRequested: false, weapon: 'verein-1' }],
+  });
+  assert.equal((await submit(tom, '0900', 2)).status, 409);
+  assert.equal((await submit(kim, '0900', 2)).status, 200);
+  const results = await Promise.all([
+    lea('/registration', 'PUT', { ...draft, status: 'submitted' }),
+    submit(tom, '0940', 3),
+  ]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
+  assert.match(results.find(({ status }) => status === 409).data.error, /VEREIN-1 belegt/);
+});
+
+test('classes, role boundaries and simultaneous reservations use the shared database', async (t) => {
+  const { client, login } = await setup(t);
   const alex = client();
   const kim = client();
   const admin = client();
   const club = client();
   const otherClub = client();
   const state = client();
-  const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
   const [alexLogin, kimLogin, adminLogin] = await Promise.all([
     login(alex, '1001'), login(kim, '1002', '1970-01-01'), login(admin, '9003'),
     login(club, '9001'), login(otherClub, '9004'), login(state, '9002'),

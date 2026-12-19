@@ -1,5 +1,15 @@
 # Kyffhäuser Wettkampfportal
 
+## Persönliche Testmeldung Siegen
+
+Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.
+
+- `1001` / `01.01.1980`: GK-L2 um 09:00 Uhr mit `VEREIN-1` eingereicht.
+- `1003` / `01.01.1994`: Entwurf GK-L2 um 09:40 Uhr mit derselben Waffe und GK-L4 um 11:00 Uhr ohne gemeinsame Waffe. Zusammen 28 Euro.
+- `1004` / `01.01.1990`: neue Meldung. Nach Einreichen des Entwurfs von 1003 ist `VEREIN-1` ab 10:20 Uhr wieder verfügbar.
+
+Für eine gemeinsam genutzte Waffe dieselbe Kennung pro Verein verwenden. Die Auswahl zeigt Kennungen aus eingereichten Vereinsmeldungen und eigenen Entwürfen. Neue Kennungen lassen sich direkt eingeben. Entwürfe reservieren weder Stand noch Waffe. Die Sperre gilt vom Start bis zum Ende der eingestellten Dauer, ohne zusätzliche Kontroll- oder Übergabezeit. Die Zuordnung setzt voraus, dass alle Beteiligten dieselbe Kennung angeben.
+
 Interne Projektvorschau für die Organisation von Schießsportwettkämpfen des Kyffhäuserbunds. Die selbst gehostete React-Web-App verwendet Gütersloh/Bundesmeisterschaft 2026 als Beispiel. Zeiten, Preise, Teilnehmer und Platzbelegung sind **Demodaten**.
 
 ## Mit Docker testen

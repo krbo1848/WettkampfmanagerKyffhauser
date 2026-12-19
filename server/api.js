@@ -4,8 +4,9 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import {
-  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError,
+  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError, weaponKey,
 } from '../src/demo.js';
+import { siegenDemo } from './siegen.js';
 
 const staff = [
   { number: '9001', birthDate: '1980-01-01', name: 'Vereinsschießwart', role: 'club', club: 'Muster-Kameradschaft' },
@@ -111,6 +112,14 @@ function addMembers(demo, additions) {
   }
 }
 
+function clubWeaponBookings(demo, member) {
+  return demo.members.filter((other) => other.club === member.club).flatMap(({ number }) => {
+    const registration = demo.registrations[number];
+    if (!registration || registration.status === 'draft') return [];
+    return registration.entries.filter(({ weapon }) => weapon).map(({ weapon, slotId }) => ({ weapon, slotId }));
+  });
+}
+
 function saveRegistration(demo, member, payload) {
   const previous = demo.registrations[member.number] ?? emptyRegistration;
   requireRule(previous.status === 'draft', 'Diese Meldung wurde bereits eingereicht.', 409);
@@ -118,7 +127,7 @@ function saveRegistration(demo, member, payload) {
     payload.entries.length <= demo.config.disciplines.length, 'Ungültige Meldung.');
   const removingOnly = payload.status === 'draft' && payload.entries.length < previous.entries.length &&
     payload.entries.every((entry) => previous.entries.some((start) => start.slotId === entry?.slotId &&
-      start.lane === entry.lane && start.teamRequested === entry.teamRequested));
+      start.lane === entry.lane && start.teamRequested === entry.teamRequested && (start.weapon ?? '') === (entry.weapon ?? '')));
   const closed = Object.values(demo.registrations).some(({ status }) => status === 'released');
   requireRule(!closed || removingOnly, 'Der Startplan ist bereits freigegeben.', 409);
 
@@ -128,10 +137,13 @@ function saveRegistration(demo, member, payload) {
     requireRule(discipline && hasLane(discipline, entry.lane) && typeof entry.teamRequested === 'boolean', 'Ungültiger Start.');
     const category = eligibleClass(discipline, demo.config.event.date, member);
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
-    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category };
+    const code = entry.weapon ?? '';
+    requireRule(typeof code === 'string' && /^[a-zA-Z0-9-]{0,24}$/.test(code.trim()),
+      'Für die Waffenkennung bitte maximal 24 Buchstaben, Ziffern oder Bindestriche verwenden.');
+    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category, weapon: weaponKey(code) };
   });
   if (!removingOnly && (entries.length || payload.status === 'submitted')) {
-    const problem = submissionError(entries, demo);
+    const problem = submissionError(entries, { ...demo, weaponBookings: clubWeaponBookings(demo, member) });
     requireRule(!problem, problem, 409);
   }
   demo.registrations[member.number] = { status: payload.status, entries };
@@ -174,9 +186,10 @@ function snapshot(demo, user) {
   const allRegistrations = Object.values(demo.registrations);
   return {
     config, registrations, eligibleClasses,
+    weaponBookings: role === 'member' ? clubWeaponBookings(demo, user) : [],
     session: user ? { number: user.number, role, name: user.name, club: user.club } : null,
     members: members.map(({ number, name, club, street, postalCode, city, division }) => {
-      if (role === 'member') return { number, name, club, street, postalCode, city };
+      if (role === 'member') return { number, name, club, street, postalCode, city, year: user.birthDate.slice(0, 4) };
       return role === 'admin' ? { number, name, club, division } : { number, name, club };
     }),
     configurationLocked: allRegistrations.some(({ entries }) => entries.length > 0),
@@ -186,11 +199,25 @@ function snapshot(demo, user) {
   };
 }
 
-export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite') {
+function seedDemo(scenario) {
+  if (scenario !== 'siegen') return structuredClone(initialDemo);
+  const demo = siegenDemo();
+  validateConfig(demo.config);
+  saveRegistration(demo, demo.members[0], { status: 'submitted', entries: [
+    { slotId: 'gk-l2-0900', lane: 1, teamRequested: true, weapon: 'VEREIN-1' },
+  ] });
+  saveRegistration(demo, demo.members.find(({ number }) => number === '1003'), { status: 'draft', entries: [
+    { slotId: 'gk-l2-0940', lane: 1, teamRequested: true, weapon: 'VEREIN-1' },
+    { slotId: 'gk-l4-1100', lane: 4, teamRequested: false },
+  ] });
+  return demo;
+}
+
+export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite', scenario = process.env.KYFF_SCENARIO) {
   if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
   const database = new DatabaseSync(databasePath, { timeout: 5000 });
   database.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS portal (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL)');
-  database.prepare('INSERT OR IGNORE INTO portal (id, data) VALUES (1, ?)').run(JSON.stringify(initialDemo));
+  database.prepare('INSERT OR IGNORE INTO portal (id, data) VALUES (1, ?)').run(JSON.stringify(seedDemo(scenario)));
   const read = database.prepare('SELECT data FROM portal WHERE id = 1');
   const write = database.prepare('UPDATE portal SET data = ? WHERE id = 1');
   const load = () => JSON.parse(read.get().data);
@@ -299,7 +326,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(!demo.registrations[number]?.entries.length, 'Die Wertungsgruppe kann bei vorhandenen Starts nicht geändert werden.', 409);
     member.division = division;
   }));
-  app.post('/reset', mutate('admin', () => structuredClone(initialDemo)));
+  app.post('/reset', mutate('admin', () => seedDemo(scenario)));
 
   app.use((req, res) => res.status(404).json({ error: 'Unbekannte API-Anfrage.' }));
   app.use((error, req, res, next) => {

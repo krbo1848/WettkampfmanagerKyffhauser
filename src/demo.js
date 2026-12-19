@@ -89,21 +89,34 @@ export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, m
   return occupied;
 }
 
-export function bookingError(slot, lane, entries, demo, memberNumber) {
+export const weaponKey = (code) => code.trim().toUpperCase();
+
+export function timeConflict(slot, entries, { config, weaponBookings = [] }, weapon = '') {
+  const target = resolveEntry({ slotId: slot.id }, config);
+  if (entries.some((entry) => overlaps(resolveEntry(entry, config), target))) return 'Eigener Start';
+  const code = weaponKey(weapon);
+  if (code && weaponBookings.some((entry) => entry.weapon === code && overlaps(resolveEntry(entry, config), target))) {
+    return `Waffe ${code} belegt`;
+  }
+  return '';
+}
+
+export function bookingError(slot, lane, entries, demo, memberNumber, weapon) {
   const { config } = demo;
   if (!slot) return 'Bitte wähle eine Startzeit.';
   const target = resolveEntry({ slotId: slot.id }, config);
   if (!hasLane(target.discipline, lane)) return 'Bitte wähle einen Stand.';
   const resolved = entries.map((entry) => resolveEntry(entry, config));
   if (resolved.some(({ discipline }) => discipline.id === slot.disciplineId)) return 'Diese Disziplin ist bereits in deiner Meldung.';
-  if (resolved.some((entry) => overlaps(entry, target))) return 'Die Startzeit überschneidet sich mit einem deiner Starts.';
+  const conflict = timeConflict(slot, entries, demo, weapon);
+  if (conflict) return `${formatTime(slot.minutes)} Uhr: ${conflict}. Bitte wähle eine andere Startzeit.`;
   return occupiedLanes(slot, demo, memberNumber).has(lane) ? `Stand ${lane} ist bereits belegt.` : '';
 }
 
 export function submissionError(entries, demo) {
   for (const entry of entries) {
     const slot = demo.config.slots.find(({ id }) => id === entry.slotId);
-    const error = bookingError(slot, entry.lane, entries.filter((other) => other !== entry), demo, undefined);
+    const error = bookingError(slot, entry.lane, entries.filter((other) => other !== entry), demo, undefined, entry.weapon);
     if (error) return error;
   }
   return entries.length ? '' : 'Bitte wähle mindestens einen Start.';
