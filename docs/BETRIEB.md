@@ -42,4 +42,4 @@ Zur Wiederherstellung alle schreibenden Prozesse stoppen. Die aktuelle Datenbank
 
 ## Abnahme vor dem Regelbetrieb
 
-Der lokale Build ist ein Testsystem. Noch vor Ort zu testen sind Docker, HTTPS, der tatsächliche SMTP-Versand und das Rollenmodell mit den zuständigen Vereinen. Der aktuelle Beleg ist als Muster gekennzeichnet. Aussteller, Zahlungsweg, Steuertext, verbindlicher Nummernkreis, Umgang mit Gutschriften und Aufbewahrung müssen mit der Geschäftsstelle abgeglichen werden. SQLite behält 2.000 Protokolleinträge, PostgreSQL führt das Protokoll fortlaufend. In der Oberfläche sind die letzten 50 sichtbar. Löschfristen sind noch festzulegen.
+Der lokale Build ist ein Testsystem. Noch vor Ort zu testen sind HTTPS, der tatsächliche SMTP-Versand und das Rollenmodell mit den zuständigen Vereinen. Der aktuelle Beleg ist als Muster gekennzeichnet. Aussteller, Zahlungsweg, Steuertext, verbindlicher Nummernkreis, Umgang mit Gutschriften und Aufbewahrung müssen mit der Geschäftsstelle abgeglichen werden. SQLite behält 2.000 Protokolleinträge, PostgreSQL führt das Protokoll fortlaufend. In der Oberfläche sind die letzten 50 sichtbar. Löschfristen sind noch festzulegen.
