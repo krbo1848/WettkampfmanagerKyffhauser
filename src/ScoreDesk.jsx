@@ -242,7 +242,7 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
           <button type="button" className="secondary" autoFocus onClick={() => {
             dirty.current = true; setChecked(true);
             if (targets) focusScore(); else form.current.querySelector('input').focus();
-          }}>Anwesenheit und Waffenkontrolle laut Karte bestätigen</button>)}
+          }}>Anwesenheit und Kontrollstempel auf der Startkarte bestätigen</button>)}
         {checked && !absent && !row.checked && <button type="button" className="text-button" onClick={() => setChecked(false)}>Bestätigung zurücknehmen</button>}
         <div className="import-form">
           <button type="button" className="text-button" onClick={() => {
@@ -265,6 +265,7 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
         </div>
         {single && !gap && !invalid && <p>Serien: {series.map((n) => formatRings(n, p)).join(' · ') || 'noch keine vollständig'}</p>}
         <p className="score-total">Summe: {invalid || gap ? '–' : formatRings(sum(scores), p)} von {formatRings(sum(Array(p.blocks).fill(maxBlock(p))), p)} Ringen</p>
+        {!absent && !invalid && !gap && scores.length === p.blocks && <p>Bitte vor dem Speichern die Summe mit „Gesamt“ auf der Startkarte vergleichen.</p>}
         {invalid && <p role="alert">Bitte Ringwerte und Dezimalstellen prüfen.</p>}
         {gap && <p role="alert">Bitte der Reihe nach eintragen. Für einen Fehlschuss 0 eingeben.</p>}
         {absent && !!scores.length && <p role="alert">Bei Nichtantritt bitte alle Ringe entfernen.</p>}

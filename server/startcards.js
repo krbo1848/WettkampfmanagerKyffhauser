@@ -67,23 +67,25 @@ function card(doc, row, event) {
   check(22, 'Anwesend', row.present);
   check(121, 'Waffe in Ordnung', row.checked);
   check(264, 'Nicht angetreten', row.absent);
-  text('SCHEIBENNUMMERN', 22, 321, width, 11, true, green);
+  text('Stempel Waffenkontrolle', 22, 313, 145, 11, true, green);
+  doc.rect(22, 328, 145, 86).stroke(ink);
+  text('SCHEIBENNUMMERN', 179, 313, 218, 11, true, green);
   if (row.targets) {
     // Preserve every number on a reprint, even for long lists without spaces.
     const label = row.targets.replace(/\s+/g, ' ');
-    const lines = label.length > 80 ? 3 : label.length > 40 ? 2 : 1;
-    doc.font('Helvetica-Bold').fontSize(lines === 3 ? 9 : 11).fillColor(ink)
-      .text(label, 22, 334, { width, lineGap: 0 });
+    for (let i = 0; i < label.length; i += 30) {
+      text(label.slice(i, i + 30), 179, 329 + i / 30 * 14, 218, 11, true);
+    }
   } else {
-    text('Von', 22, 342, 32);
-    line(49, 354, 199);
-    text('bis', 210, 342, 25);
-    line(232, 354, 397);
+    text('Von', 179, 342, 25);
+    line(203, 354, 281);
+    text('bis', 289, 342, 20);
+    line(310, 354, 397);
+    text('Weitere', 179, 368, 49);
+    line(224, 380, 397);
   }
-  text('Weitere', 22, 368, 49);
-  line(72, 380, 397);
-  text('Standaufsicht', 22, 394, 85);
-  line(102, 406, 397);
+  text('Standaufsicht', 179, 394, 85);
+  line(256, 406, 397);
 
   text('AUSWERTUNG', 22, 421, 100, 11, true, green);
   text(programLabel(program), 127, 421, 270, 11, true);
