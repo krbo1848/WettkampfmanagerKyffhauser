@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { formatTime } from './demo';
+import { DeviceImport } from './DeviceImport';
 import { complete, decisions, duplicateTargets, finished, formatRings, maxBlock, needsReason, programLabel, shotSeries, sum, validScore } from './scoring';
 
 function status(row) {
@@ -127,6 +128,7 @@ export function ScoreDesk({ demo, rows, command, offline }) {
       {(text ? matches : demo.recentScores?.map(find).filter(Boolean) ?? []).map((r) =>
         <div key={r.startNumber}><button className="text-button" onClick={() => open(r)}>{item(r)}</button></div>)}
     </section>
+    {!locked && <DeviceImport demo={demo} rows={rows} station={station} reserve={reserve} command={command} />}
     {!!rows.length && <section className="panel spaced"><ScoreOverview rows={rows} open={open} /></section>}
   </>;
 }

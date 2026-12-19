@@ -179,8 +179,8 @@ export async function postgresStore(options, seed, path) {
       // Scoring different starts may proceed in parallel. Publication and booking require exclusive access.
       if (['/reserve', '/result'].includes(req.path)) {
         await client.query('SELECT pg_advisory_xact_lock_shared(27021)');
-        // Two simultaneous paper submissions must see each other's target numbers.
-        if (req.path === '/result' && req.body.targets)
+        // Concurrent submissions must see previously used targets and device result IDs.
+        if (req.path === '/result' && (req.body.targets || req.body.device))
           await client.query('SELECT pg_advisory_xact_lock(27022, hashtext($1))', [req.query.event || 'main']);
         await client.query('SELECT number FROM starts WHERE event=$1 AND member=$2 AND slot=$3 FOR UPDATE',
           [req.query.event || 'main', req.body.number, req.body.slotId]);

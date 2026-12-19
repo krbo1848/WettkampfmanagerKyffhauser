@@ -34,6 +34,8 @@ Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die
 
 Unter „Ergebnisse“ kann `9002` vor dem Abschluss die Urkunden einrichten. Nach endgültiger Freigabe stehen dort die PDF-Ergebnislisten und der Sammeldruck bereit. Mitglieder wie `1003` finden auf der Startseite „Mein Wettkampfarchiv“ mit ihren Urkunden. Solange die LM vorläufig ist, erscheint sie dort noch nicht. [Dokumente, Qualifikation und CSV-Format](docs/PROJEKT.md#phase-8--dokumente-qualifikation-und-finanzen).
 
+**Phase 9 ausprobieren:** Als Verwaltung (`9003` / `01.01.1980`) im Wettkampfbüro „Kontrolle & Ringe“ → „Ergebnisse aus einer Gerätedatei übernehmen“ → „Gerät hinzufügen“. Die Auswertung (`9007` / `01.01.1980`) kann dann am ausgewählten Tag die Vorlage für offene Starts herunterladen und eine Datei im Portalformat prüfen. Für einen Speichertest wird ein freigegebener Start ohne Ergebnis benötigt. Die Siegener Beispielergebnisse sind bereits erfasst. [Dateiformat und Praxistest](docs/PROJEKT.md#phase-9--geräte-und-ergebnisdateien).
+
 ## Persönliche Testmeldung Siegen
 
 Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.

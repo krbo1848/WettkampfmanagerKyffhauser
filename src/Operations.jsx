@@ -122,6 +122,8 @@ export function Calendar({ demo, command, selectDay }) {
       <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
         {demo.audit.map((item, i) => <div key={i} className="office-row">
           <strong>{auditLabels[item.action] ?? item.action} {item.subject}{item.startNumber && ` · Start ${item.startNumber}`}</strong>
+          {item.device && <p>{item.device.label ?? demo.devices.find((d) => d.id === item.device.source)?.label}
+            {item.device.source && ` · ${item.device.id} · ${item.device.manual ? 'Manuell zugeordnet' : 'Über Startnummer zugeordnet'}`}</p>}
           <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
           {item.publication && <>
             {item.publication.stage && <p>{item.publication.stage === 'final' ? 'Endgültig freigegeben' :
@@ -144,6 +146,7 @@ export function Calendar({ demo, command, selectDay }) {
 }
 
 const auditLabels = {
+  '/device': 'Gerät eingetragen',
   '/invoice-sequence': 'Rechnungsnummernkreis geändert',
   '/template': 'Urkundenvorlage geändert', '/statement': 'Kontoauszug gebucht',
   '/result-period': 'Ergebnisfristen festgelegt',

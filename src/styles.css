@@ -144,6 +144,7 @@ th { background: #f3f7f5; color: #37564d; }
 .office-row { display: block; }
 .office-row small { margin: 4px 0; }
 .office-row summary, .panel > summary { cursor: pointer; font-weight: 600; }
+.device-import { overflow-wrap: anywhere; }
 .office-row form { padding: 10px 0; }
 .score-entry { min-width: 0; margin: 0; padding: 0; border: 0; }
 .score-warning, .score-entry [role="alert"] { color: #852d25; background: #ffe3d7; padding: 12px; margin: 10px 0; border-radius: 9px; }

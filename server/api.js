@@ -11,6 +11,7 @@ import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, toda
 import { board, starts, teamLeader, teams } from './results.js';
 import { archive, resultPdf, templateFor } from './awards.js';
 import { balance, matchInvoice } from '../src/billing.js';
+import { checkDevice, deviceTypes } from '../src/device.js';
 import { closingReview, isFederal, plusFortnight, resultDays, resultView } from './publication.js';
 import { complete, decisions, duplicateTargets, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
 import { pdf } from './documents.js';
@@ -30,7 +31,7 @@ const cookieName = 'kyff_demo_session';
 const sessionMs = 8 * 60 * 60 * 1000;
 const reserved = (row) => row?.lease?.until > Date.now();
 const ownerKey = (req) => createHash('sha256').update(`${req.sessionToken}:${req.body.desk}`).digest('hex');
-function publicEntry({ series, scoringStarted, shots, decision, note, lease, absent, present, checked, targets, handedOver, ...entry }) {
+function publicEntry({ series, scoringStarted, shots, decision, note, lease, absent, present, checked, targets, handedOver, deviceResult, ...entry }) {
   return entry;
 }
 function officeEntry({ lease, ...entry }) {
@@ -594,6 +595,7 @@ function snapshot(demo, user, root) {
     Object.values(d.registrations).filter((r) => r.invoice).map((r) => balance(r, d.config))) : null;
   return {
     nextInvoice: admin ? nextInvoice(root) : undefined,
+    devices: admin || role === 'scorer' ? root.devices ?? [] : undefined,
     financeTotals: finances?.reduce((acc, item) => {
       for (const k of Object.keys(acc)) acc[k] += item[k];
       return acc;
@@ -745,6 +747,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
           reason: ['/result', '/publish', '/result-period', '/payment', '/invoice-sequence'].includes(req.path) && isText(req.body.reason) ? req.body.reason.trim() : undefined,
           sequence: req.path === '/invoice-sequence' ? { from: req.body.previous, to: req.body.next } : undefined,
           publication: req.publicationChange,
+          device: req.deviceAudit,
           targetsVerified: req.path === '/result' && req.body.targetsVerified === true ? true : undefined,
           after: before && entry ? { lane: entry.lane, targets: entry.targets, handedOver: entry.handedOver, series: entry.series,
             shots: entry.shots, decision: entry.decision, note: entry.note,
@@ -1088,6 +1091,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     }
     entry.revision = (entry.revision ?? 0) + 1;
   }));
+  app.post('/device', mutate('admin', (day, user, body, root, req) => {
+    const { type, label, model, software, connection } = body;
+    requireRule(deviceTypes.includes(type) && [label, model, software, connection].every((v) => isText(v) && v.length <= 100),
+      'Bitte Gerät, Hersteller und Modell, Softwareversion und Schnittstelle angeben.');
+    root.devices ??= [];
+    requireRule(!root.devices.some((d) => d.label.toLowerCase() === label.trim().toLowerCase()),
+      'Diese Gerätebezeichnung ist schon vergeben.', 409);
+    const device = { id: randomUUID(), type, label: label.trim(), model, software, connection };
+    root.devices.push(device);
+    req.deviceAudit = device;
+  }));
   app.post('/reserve', async (req, res) => {
     const saved = await store.update(req, (data) => {
       const { demo, root } = load(req, data);
@@ -1122,6 +1136,18 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(entry.startNumber === body.startNumber && reserved(entry) && entry.lease.owner === ownerKey(req),
       'Keine gültige Reservierung. Bitte die Karte erneut reservieren.', 409);
     const { targets, present, checked, absent, shots, decision = '' } = body;
+    if (body.device !== undefined) {
+      const { source, record, verified } = body.device ?? {};
+      requireRule(root.devices?.some((d) => d.id === source) && record && verified === true &&
+        present && checked && !absent && !decision && targets === (entry.targets ?? ''), 'Gerät, Startkarte und Kontrolle prüfen.');
+      const used = new Map(starts(day).filter((r) => r.deviceResult).map((r) => [r.deviceResult.id, r.startNumber]));
+      const result = checkDevice(record, resolveEntry(entry, day.config), day.config.event.date, used);
+      requireRule(!result.error, result.error, 409);
+      requireRule(isDeepStrictEqual(result.series, body.series) && isDeepStrictEqual(result.shots, shots),
+        'Werte stimmen nicht mit der Gerätedatei überein.');
+      entry.deviceResult = { source, id: record.id, manual: record.start === '' };
+      req.deviceAudit = entry.deviceResult;
+    }
     requireRule(decision === '' || (typeof decision === 'string' && Object.hasOwn(decisions, decision) && !absent && isText(body.note)),
       'Bitte Rückfrage oder Entscheidung begründen.');
     let series = body.series;

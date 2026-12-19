@@ -100,6 +100,33 @@ TX123;01.07.2026;Startgeld DEMO-2026-0001;4,00;EUR
 
 Erforderlich sind eine eindeutige, über Exporte hinweg stabile Buchungs-ID (auch Umsatz-ID oder Transaktions-ID), Datum (TT.MM.JJJJ oder JJJJ-MM-TT), Verwendungszweck mit genau einer Rechnungsnummer und positiver Betrag in Euro. Ohne Währungsspalte wird EUR vorausgesetzt. Nur Auszüge mit vorzeichenbehafteten Beträgen für Eingänge und Ausgänge verwenden. Die Vorschau läuft im Browser. Nur ausgewählte Zeilen werden übertragen. Bei geänderten Restbeträgen, Doppelimport oder Überzahlung wird die Auswahl vollständig zurückgewiesen. Die Rechnung speichert Buchungsdatum, Betrag, Bearbeiter und einen Prüfwert der Buchungs-ID. Sammelüberweisungen über „Vereinsweise abrechnen“ zuordnen. Das konkrete Exportformat der Bank ist noch abzugleichen.
 
+## Phase 9 – Geräte und Ergebnisdateien
+
+**Einrichtung:** Die Verwaltung erfasst im Wettkampfbüro unter „Kontrolle & Ringe“ die Geräte für alle Termine. Pro Gerät eine eindeutige Bezeichnung mit Ort, Geräteart, Hersteller und Modell, Software mit Version und Schnittstelle bzw. Exportformat eintragen. Das ist eine Bestandsliste. Unterstützt wird derzeit das unten beschriebene Portalformat. Die Auswahl eines Geräts aktiviert keine direkte Verbindung zur Anlage.
+
+**Ablauf für die Auswertung:**
+
+1. Wettkampftag und Gerät auswählen. „Vorlage für offene Starts herunterladen“ enthält die freigegebenen, noch unbearbeiteten Starts ohne Namen. Nur benötigte Zeilen beibehalten.
+2. Ergebnisdatei auswählen. Die Vorschau läuft lokal. Erst beim Bestätigen wird das ausgewählte Ergebnis an den Server geschickt.
+3. Startnummer, Person, Disziplin, Stand, Serien und Summe mit der Startkarte vergleichen. Bei leerer Startnummer die Nummer von der Karte eintragen. Eine unbekannte Nummer, ein abweichender Stand oder eine falsche Disziplin müssen an der Quelle geklärt werden. Es gibt keine Namenssuche zur automatischen Zuordnung.
+4. „Start … übernehmen“ drücken und Anwesenheit sowie Kontrollstempel bestätigen. Jede Zeile wird einzeln gespeichert. Bereits übernommene Ergebnisse bleiben beim Abbruch erhalten. Nach Verbindungsproblemen die Vorschau mit dem aktuellen Stand vergleichen.
+5. Bei Rückfragen, Scheibendubletten oder Korrekturen die Karte im normalen Erfassungsbereich öffnen. Der Import überschreibt keine bearbeiteten Starts. Manuelle Korrekturen erfordern bei abgeschlossenen Ergebnissen eine Begründung.
+
+**Portalformat:** UTF-8, maximal 2 MB und 1.000 Ergebniszeilen. Semikolon, Tabulator oder Komma als Trennzeichen. Bei Komma als Trennzeichen Dezimalwerte mit Komma in Anführungszeichen setzen. Beispiel mit fiktiven Startnummern:
+
+```csv
+Ergebnis-ID;Datum;Startnummer;Disziplin;Stand;Wertung;Art;Werte;Gesamt
+GT-A-001;2026-09-05;000123;lg;1;Ganz;Serien;91 94 93;278
+GT-B-002;2026-09-05;000124;lga;2;Zehntel;Serien;99,8 97,1 101,2;298,1
+```
+
+- Ergebnis-ID: stabile, am Wettkampftag auch über mehrere Geräte eindeutige Kennung aus 1–80 Zeichen (A–Z, a–z, 0–9, Punkt, Unterstrich, Doppelpunkt, Bindestrich). Bei lokalen Zählern ein festes Gerätepräfix verwenden. Bei erneutem Export dieselbe Kennung liefern.
+- Datum `JJJJ-MM-TT`, Disziplinkennung und Wertung `Ganz` oder `Zehntel` wie in der Vorlage. Startnummer darf führende Nullen verlieren. Stand kann leer bleiben.
+- Art `Serien` oder `Schüsse`. Nur vollständige Wertung ohne Probeschüsse, in Schussreihenfolge, Werte mit Leerzeichen getrennt, 0 für Fehlschüsse. Gesamt muss exakt stimmen. Bei Einzelschüssen berechnet das Portal die Serien gemäß gespeichertem Wertungsprogramm.
+- Doppelte IDs und Startnummern sperren alle betroffenen Zeilen in der Vorschau. Die Speicherung prüft Programm, Zuordnung, Ergebnis-ID, Revision und Arbeitsplatzreservierung erneut. Das Änderungsprotokoll hält Gerät, ID und Art der Zuordnung fest. Bei manueller Korrektur bleibt die ID gesperrt.
+
+**Offen für Gütersloh und Siegen:** Gerätedaten und anonymisierte Originalexporte mit unveränderten Spalten, Dezimalformaten und konsistent ersetzten Kennungen beschaffen. Pro Modell prüfen, ob die Startnummer übertragen werden kann, wie Probeschüsse markiert sind und ob Ergebnis-IDs bei erneutem Export stabil bleiben. Dann den jeweiligen Import anpassen und vor Ort mit einem bekannten Ergebnis, erneutem Export, falscher Zuordnung und Vergleich mit der Papierkarte testen.
+
 ## Ziel und Vorbilder
 
 Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Startgeld und Auswertung für Wettkämpfe an unterschiedlichen Orten.

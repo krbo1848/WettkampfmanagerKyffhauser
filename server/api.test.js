@@ -13,6 +13,7 @@ import { withLimits } from '../src/limits.js';
 import { programFor, formatRings, maxBlock, mixedBand } from '../src/scoring.js';
 import { standings } from './results.js';
 import { statement } from '../src/statement.js';
+import { checkDevice, deviceFile, deviceHeader } from '../src/device.js';
 import { transfer } from '../src/billing.js';
 
 async function setup(t, scenario = 'standard', mail = null) {
@@ -412,6 +413,58 @@ test('check-in, no-show correction, range handover and scoring share one revisio
   assert.equal(after.evaluated, true);
   assert.equal(after.series, undefined);
   assert.equal((await member('/state')).data.registrations['1001'].entries[0].handedOver, undefined);
+});
+
+test('device CSV: exact tenths, matching, duplicate groups and invalid shot data', () => {
+  const line = 'R1;2026-09-05;1;lg;1;Zehntel;Schüsse;10,9 10,8 0 9,7 8,6;40,0';
+  const parse = (s) => deviceFile(`\uFEFF${deviceHeader}\r\n${s}\r\n`);
+  const row = { startNumber: '000001', discipline: { id: 'lg' }, lane: 1, program: { blocks: 1, size: 5, mode: 'tenth' } };
+  const check = (s) => checkDevice(parse(s)[0].record, row, '2026-09-05', new Map());
+  assert.deepEqual(check(line), { series: [40], shots: [10.9, 10.8, 0, 9.7, 8.6] });
+  for (const [from, to] of [[';1;lg', ';2;lg'], [';lg;', ';lp;'], ['lg;1', 'lg;2'], ['09-05', '09-06'],
+    ['10,9', '11'], ['10,9', '10,90'], [' 0 ', ' '], ['40,0', '41'], ['Zehntel', 'Ganz']])
+    assert.ok(check(line.replace(from, to)).error);
+  assert.ok(parse(`${line}\n${line.replace('R1', 'R2')}`).every((r) => r.duplicate));
+  assert.ok(parse(`${line}\n${line.replace(';1;lg', ';2;lg')}`).every((r) => r.duplicate));
+  assert.throws(() => parse(line + ';extra'));
+});
+
+test('device import: permissions, tampering, concurrent reuse, privacy and subsequent correction', async (t) => {
+  const { client, login } = await setup(t);
+  const member = client(), club = client(), admin = client(), state = client(), a = client(), b = client();
+  await Promise.all([login(member, '1001'), login(club, '9001'), login(admin, '9003'), login(state, '9002'), login(a, '9007'), login(b, '9007')]);
+  const device = { type: 'Auswertemaschine', model: 'Modell A', software: '1.2', connection: 'CSV', label: 'Testgerät' };
+  assert.equal((await a('/device', 'POST', device)).status, 403);
+  const source = (await admin('/device', 'POST', device)).data.devices[0].id;
+  assert.equal((await admin('/device', 'POST', device)).status, 409);
+  const entries = [{ slotId: 'lg-0900', lane: 1, teamRequested: false }, { slotId: 'lp-1100', lane: 3, teamRequested: false }];
+  await member('/registration', 'PUT', { entries, status: 'submitted' });
+  await club('/review', 'POST', { number: '1001', confirm: true });
+  await state('/release', 'POST', {});
+  const input = (i, changes = {}) => {
+    const record = { id: 'TX-1', start: '', date: '2026-09-05', discipline: i ? 'lp' : 'lg', lane: '',
+      mode: 'Ganz', kind: 'Serien', values: [90, 92, 93], total: 275, ...changes };
+    return { number: '1001', slotId: entries[i].slotId, targets: '', present: true, checked: true, absent: false,
+      series: record.values, device: { source, record, verified: true } };
+  };
+  assert.equal((await a.score(input(0, { start: '000002' }))).status, 409);
+  assert.equal((await a.score(input(0, { total: 276 }))).status, 409);
+  assert.equal((await a.score({ ...input(0), series: [91, 92, 93] })).status, 400);
+  const results = await Promise.all([a.score(input(0)), b.score(input(1))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const i = results.findIndex((r) => r.status === 200);
+  const data = (await admin('/state')).data;
+  assert.equal(data.audit[0].device.manual, true);
+  assert.deepEqual(data.registrations['1001'].entries[i].series, [90, 92, 93]);
+  const own = (await member('/state')).data;
+  assert.equal(own.devices, undefined);
+  assert.equal(own.registrations['1001'].entries[i].deviceResult, undefined);
+  const desk = [a, b][i];
+  assert.equal((await desk.score({ ...input(i, { id: 'TX-2' }), revision: 1, reason: 'Ersatz' })).status, 409);
+  const correction = { ...input(i), device: undefined, revision: 1, series: [90, 92, 94] };
+  assert.equal((await desk.score(correction)).status, 400);
+  assert.equal((await desk.score({ ...correction, reason: 'Karte geprüft' })).status, 200);
+  assert.equal((await [a, b][1 - i].score(input(1 - i))).status, 409);
 });
 
 test('one desk per card: parallel scans, session binding, renewal, timeout, release and stale writes', async (t) => {
