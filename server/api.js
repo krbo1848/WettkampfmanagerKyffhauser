@@ -247,9 +247,24 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
   requireRule(teams(starts(demo, ['submitted', 'confirmed'])).every((group) => group.length <= 3), 'Die Mannschaft ist bereits voll.', 409);
 }
 
+function teamProblems(day, root) {
+  const problems = [];
+  for (const group of teams(starts(day, ['submitted', 'confirmed']))) {
+    const first = group[0];
+    const checks = group.map((r) => qualification(day, r.member, r.discipline, r.category, root));
+    const limit = checks[0].teamMinimum;
+    const reason = group.length !== 3 ? `${group.length} von 3 Starts zugeordnet`
+      : limit && (checks.some((c) => c.score == null) || sum(checks.map((c) => c.score)) < limit)
+        ? `Teamlimit ${limit} nicht nachgewiesen` : '';
+    if (reason) problems.push(`${first.member.club} · ${first.discipline.name} · ${first.category} · ${first.team}: ${reason}.`);
+  }
+  return problems;
+}
+
 function snapshot(demo, user, root) {
   const role = user?.role;
   const admin = role === 'admin';
+  if (demo.unpublished && !admin) demo = { ...root.events[0], members: root.members };
   const internal = admin || role === 'state';
   const members = demo.members.filter((member) => role === 'admin' ||
     (role === 'club' && member.club === user.club) ||
@@ -272,17 +287,20 @@ function snapshot(demo, user, root) {
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
     [discipline.id, classFor(demo, user, discipline)])) : {};
   const allRegistrations = Object.values(demo.registrations);
-  const related = root.events.filter((day) => day.series && day.series === demo.series &&
+  const related = root.events.filter((day) => !day.unpublished && day.series && day.series === demo.series &&
     (internal || (role && day.publication)));
   const released = internal || (role && demo.publication) ? starts(demo) : [];
   const scored = released.filter((r) => r.series?.length).length;
   const absent = released.filter((r) => r.absent).length;
   return {
+    unpublished: !!demo.unpublished,
+    teamProblems: role === 'state' ? teamProblems(demo, root) : undefined,
     clubTasks: role === 'club' ? clubTasks(demo, user, root) : undefined,
     progress: released.length ? { scored, absent, open: released.length - scored - absent } : null,
     mailLogin: !!root.mailLogin,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
-    events: root.events.map((day) => ({ ...day.config.event, id: day.id, archived: !!day.archived, series: day.series,
+    events: root.events.filter((day) => admin || !day.unpublished).map((day) => ({
+      ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
       closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
         Object.values(day.registrations).some((reg) => reg.status === 'released'),
       question: role === 'member' && !!day.registrations[user.number]?.question,
@@ -353,6 +371,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const demo = root.events.find(({ id }) => id === (req.query.event || 'main'));
     requireRule(demo, 'Wettkampftag nicht gefunden.', 404);
     demo.members = root.members;
+    requireRule(!demo.unpublished || userFor(req, demo)?.role === 'admin', 'Wettkampftag nicht gefunden.', 404);
     return { root, demo };
   }
   const app = express();
@@ -542,21 +561,19 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const registrations = Object.values(demo.registrations);
     requireRule(!registrations.some(({ status }) => status === 'submitted'), 'Es sind noch ungeprüfte Meldungen vorhanden.', 409);
     requireRule(registrations.some(({ status }) => status === 'confirmed'), 'Es sind keine bestätigten Meldungen vorhanden.', 409);
-    for (const group of teams(starts(demo, ['confirmed']))) {
-      requireRule(group.length === 3, 'Jede Mannschaft benötigt drei Starts derselben Klasse und Disziplin. Bitte die Zuordnung prüfen.', 409);
-      const checks = group.map((r) => qualification(demo, r.member, r.discipline, r.category, root));
-      const limit = checks[0].teamMinimum;
-      requireRule(!limit || (checks.every((c) => c.score != null) && sum(checks.map((c) => c.score)) >= limit),
-        `${group[0].member.club} · ${group[0].discipline.name} ${group[0].team}: Teamlimit ${limit} nicht nachgewiesen.`, 409);
-    }
+    const problems = teamProblems(demo, root);
+    requireRule(!problems.length, problems[0], 409);
     root.sequence = Math.max(root.sequence, ...root.events.flatMap((day) => Object.values(day.registrations)
       .map((item) => Number(item.invoice?.number.split('-').at(-1)) || 0)));
     demo.registrations = releasePlan(demo, () => ++root.sequence).registrations;
   }));
-  app.put('/config', mutate('admin', (demo, user, config) => {
+  app.put('/config', mutate('admin', (demo, user, config, root) => {
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
     validateConfig(config);
+    requireRule(!root.events.some((d) => d.id !== demo.id && ['title', 'place', 'date'].every((key) =>
+      d.config.event[key] === config.event[key])), 'Dieser Termin besteht bereits. Bitte Name, Ort oder Datum ändern.', 409);
     demo.config = config;
+    delete demo.unpublished;
     for (const list of Object.values(demo.exceptions ?? {})) {
       for (const [id, exception] of Object.entries(list)) {
         const discipline = config.disciplines.find((d) => d.id === id);
@@ -598,7 +615,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     for (const slot of config.slots) slot.occupied = [];
     const id = randomUUID();
     if (sameSeries) day.series ??= day.id;
-    const next = { id, series: sameSeries ? day.series : id, config, registrations: {} };
+    const next = { id, series: sameSeries ? day.series : id, config, registrations: {}, unpublished: true };
     root.events.push(next);
     return next;
   }));

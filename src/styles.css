@@ -198,6 +198,48 @@ th { background: #f3f7f5; color: #37564d; }
 @media (max-width: 760px) {
   .club-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media screen {
+  :root { font-size: 112.5%; line-height: 1.5; }
+  .app { overflow-wrap: anywhere; }
+  .sidebar nav button, .button, .text-button, table { font-size: 1rem; }
+  button, summary, select, input:not([type=checkbox]) { min-height: 48px; }
+  button, .time-list .text-button { min-width: 48px; }
+  input[type=checkbox] { width: 26px; height: 26px; flex: none; }
+  summary { padding-block: 10px; cursor: pointer; }
+  :is(summary, a):focus-visible { outline: 3px solid #287baf; outline-offset: 3px; }
+  .eyebrow, small, .status, .metric small { font-size: .92rem; }
+  .step-count { font-size: 1.15rem; }
+  .configuration-set legend { max-width: 100%; }
+  .configuration-set label, .import-form label, .time-list > div, .office-row, .event-card > div { min-width: 0; max-width: 100%; }
+  .panel-actions { align-items: center; }
+  .topbar, .document-tabs { flex-wrap: wrap; }
+  .notice { border-left: 5px solid #99600c; padding: 14px; background: #fff3d4; color: #49320b; }
+  .day p { margin-top: 8px; }
+  .day { padding: 20px; }
+  .sidebar nav button svg { flex: none; }
+}
+@media screen and (max-width: 850px) {
+  .topbar > span, .sidebar nav svg { display: none; }
+  .sidebar nav button { flex: 1 1 135px; justify-content: center; text-align: center; }
+  .account { width: 100%; justify-content: space-between; }
+  .entry-table table, .entry-table tbody, .entry-table tr, .entry-table td { display: block; white-space: normal; }
+  .entry-table thead { display: none; }
+  .entry-table td { border: 0; padding: 4px; }
+  .entry-table td[data-label]::before { content: attr(data-label) ': '; }
+  .entry-table tr { padding-block: 10px; border-bottom: 1px solid var(--line); }
+}
+@media screen and (max-width: 600px) {
+  .content { padding: 14px; }
+  .panel { padding: 16px; }
+  .page-heading h1, .content h1 { font-size: 1.65rem; }
+  .panel-actions > *, .day-actions, .event-switch label, .import-form label, .panel .button { width: 100%; }
+  .personal .sidebar nav button { flex: 1 1 auto; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .time-list > div { padding: 4px; }
+  .metrics { grid-template-columns: 1fr; }
+  .metric { flex-direction: row; }
+  .demo-badge { display: none; }
+}
 @media print {
   body { background: #fff; color: #000; }
   .app { display: block; }

@@ -1,5 +1,13 @@
 # Projekt: Kyffhäuser Wettkampfportal
 
+## Phase 1 – Bedienung und Design
+
+- Mitglieder: Geburtsdatum mit acht Ziffern eingeben, Wettkampf auswählen, in vier Schritten anmelden. Die begonnene Auswahl bleibt beim Zurückgehen im selben Browser-Tab erhalten. Erst „Auswahl übernehmen“ speichert den Start als Entwurf auf dem Server. Erst „Anmeldung abschicken“ reserviert den Stand.
+- Vereinsschießwart: neue Anmeldungen, Mannschaften, Rückfragen und bestätigte Anmeldungen. Die Sammelbestätigung prüft den aktuellen Stand erneut.
+- Landesschießwart: offene Vereinsprüfungen, bestätigte Starts und konkrete Mannschaftsprobleme. Die Freigabe prüft dieselben Mannschaftsregeln wie die Übersicht. Nach der Freigabe führen die Aufgaben zu den Startkarten und Ergebnissen.
+- Verwaltung: im Kalender einen Termin als Vorlage auswählen und eine Kopie anlegen. Die Kopie ist bis zur Veröffentlichung nur für die Verwaltung sichtbar. In sieben Schritten Wettkampf, Disziplinen, Stände, Zeiten, Startgelder und Fristen prüfen und in der Übersicht veröffentlichen. Änderungen vor dem Speichern bleiben im geöffneten Tab erhalten. Vorhandene Anmeldungen sperren die Einrichtung.
+- Praxistest: ohne Anleitung anmelden, eine Startzeit vorschlagen lassen, zur Startseite zurückgehen, die Auswahl fortsetzen und abschicken. Anschließend prüfen, ob der Teilnehmer den Status versteht und seine Anmeldung wiederfindet.
+
 ## Ziel und Vorbilder
 
 Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Startgeld und Auswertung für Wettkämpfe an unterschiedlichen Orten.

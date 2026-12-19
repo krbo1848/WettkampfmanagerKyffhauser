@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Papa from 'papaparse';
-import { formatTime, hasLane, parseTime, rangeKey } from './demo';
+import { formatDate, formatFee, formatTime, hasLane, parseTime, rangeKey } from './demo';
 import { standplans } from './standplans';
 import { withLimits } from './limits';
 import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
@@ -164,7 +164,7 @@ function readConfig(form, config, rows, ranges, blocks) {
   })) };
 }
 
-const sections = ['Wettkampf', 'Stände', 'Disziplinen', 'Startzeiten', 'Standpläne 2026', 'Rechnung', 'Mitglieder'];
+const sections = ['Wettkampf', 'Disziplinen', 'Stände', 'Startzeiten', 'Startgelder', 'Fristen', 'Übersicht'];
 const blankClass = { name: '', min: 0, max: null, division: 'offen' };
 
 function PlanArchive({ rows, locked, useTimes }) {
@@ -233,21 +233,44 @@ function ClassEditor({ rules, change }) {
   </details>;
 }
 
-export default function Configuration({ demo, saveConfig, saveMembers, changeDivision, command }) {
-  const { config } = demo;
+export default function Configuration({ demo, saveConfig, saveMembers, changeDivision, command, navigate, membersOnly }) {
+  const [config] = useState(demo.config);
+  const changed = JSON.stringify(config) !== JSON.stringify(demo.config);
   const locked = demo.configurationLocked;
-  const [section, setSection] = useState('Wettkampf');
-  const [ranges, setRanges] = useState(() => [...new Map(config.disciplines.map(({ range, capacity, firstLane = 1 }) =>
+  const key = `setup:${demo.session.number}:${demo.eventId}`;
+  const [saved] = useState(() => {
+    const data = JSON.parse(sessionStorage.getItem(key) || 'null');
+    return !locked && data?.base === JSON.stringify(config) ? data : null;
+  });
+  const form = useRef(null);
+  const heading = useRef(null);
+  const [section, setSection] = useState(saved?.section ?? 'Wettkampf');
+  const step = sections.indexOf(section);
+  const [values, setValues] = useState(saved?.values ?? {});
+  const [preview, setPreview] = useState(null);
+  const [dirty, setDirty] = useState(!!saved);
+  const [ranges, setRanges] = useState(() => saved?.ranges ?? [...new Map(config.disciplines.map(({ range, capacity, firstLane = 1 }) =>
     [rangeKey(range), { id: rangeKey(range), name: range, capacity, firstLane }])).values()]);
-  const [rows, setRows] = useState(() => config.disciplines.map((row) => ({
+  const [rows, setRows] = useState(() => saved?.rows ?? config.disciplines.map((row) => ({
     ...row, area: rangeKey(row.range),
     times: config.slots.filter(({ disciplineId }) => disciplineId === row.id).map(({ minutes }) => formatTime(minutes)).sort(),
   })));
   const [templateId, setTemplateId] = useState('');
-  const [blocks, setBlocks] = useState(() => (config.blocks ?? []).map((b) => ({
+  const [blocks, setBlocks] = useState(() => saved?.blocks ?? (config.blocks ?? []).map((b) => ({
     area: rangeKey(b.range), lane: b.lane, start: formatTime(b.start), end: formatTime(b.end),
   })));
   const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!dirty || locked) return;
+    sessionStorage.setItem(key, JSON.stringify({ base: JSON.stringify(config), values, rows, ranges, blocks,
+      section: step >= 0 && step < 6 ? section : 'Fristen' }));
+  }, [dirty, locked, key, values, rows, ranges, blocks, section, step, config]);
+
+  function go(name) {
+    setSection(name);
+    setNotice('');
+    requestAnimationFrame(() => heading.current?.focus());
+  }
   const updateRow = (id, patch) => setRows(rows.map((row) => row.id === id ? { ...row, ...patch } : row));
   const updateRange = (id, patch) => setRanges(ranges.map((area) => area.id === id ? { ...area, ...patch } : area));
   function addRow(template = { id: crypto.randomUUID(), name: '', classes: [blankClass] }) {
@@ -256,16 +279,52 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
     setNotice('');
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    if (locked) return;
+  function advance() {
+    if (locked) {
+      setPreview(config);
+      return go(sections[step + 1]);
+    }
+    const field = form.current.querySelector(`${step === 5 ? '' : `section[data-section="${section}"] `}:is(input, select):invalid`);
+    if (field) {
+      go(field.closest('section').dataset.section);
+      const details = field.closest('details');
+      if (details) details.open = true;
+      requestAnimationFrame(() => field.reportValidity());
+      return;
+    }
+    if (section === 'Stände') {
+      const empty = ranges.find((area) => !rows.some((row) => row.area === area.id));
+      if (empty) return setNotice(`${empty.name}: Bitte eine Disziplin zuordnen oder den Bereich entfernen.`);
+    }
+    if (section === 'Startzeiten') {
+      for (const row of rows) {
+        const times = row.times.map(parseTime).sort((a, b) => a - b);
+        const duration = Number(form.current.elements.namedItem(`${row.id}.duration`).value);
+        if (times.some((t, i) => t + duration > 1440 || (i && t < times[i - 1] + duration)))
+          return setNotice(`${row.name}: Bitte mindestens ${duration} Minuten Abstand lassen und vor Mitternacht enden.`);
+      }
+      if (blocks.some((b) => b.start >= b.end)) return setNotice('Bitte das Ende der Pause nach dem Beginn wählen.');
+    }
+    if (step < 5) return go(sections[step + 1]);
     try {
-      if (await saveConfig(readConfig(new FormData(event.currentTarget), config, rows, ranges, blocks))) {
-        setNotice('Konfiguration gespeichert.');
-      } else setNotice('Nicht gespeichert. Bitte den Hinweis oben beachten.');
+      const next = readConfig(new FormData(form.current), config, rows, ranges, blocks);
+      const { reportUntil, reviewUntil } = next.event;
+      if (reportUntil && reviewUntil && reportUntil > reviewUntil) return setNotice('Die Vereinsprüfung darf nicht vor dem Meldeschluss enden.');
+      setPreview(next);
+      go('Übersicht');
     } catch (error) {
       setNotice(error.message);
     }
+  }
+
+  async function publish() {
+    if (changed) return setNotice('Eine andere Person hat die Einstellungen geändert. Bitte öffne den Wettkampf erneut und prüfe die Änderungen.');
+    if (locked || !preview || !window.confirm(`${preview.event.title} am ${formatDate(preview.event.date)} jetzt für alle sichtbar speichern?`)) return;
+    if (await saveConfig(preview)) {
+      setDirty(false);
+      sessionStorage.removeItem(key);
+      go('Fertig');
+    } else setNotice('Nicht gespeichert. Bitte den Hinweis oben beachten.');
   }
 
   const issuerFields = [
@@ -276,41 +335,46 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
     ['taxNote', 'Steuerhinweis (bei fehlendem Steuersatz)', 'text', { required: false }],
   ];
 
+  if (membersOnly) return <Members demo={demo} save={saveMembers} changeDivision={changeDivision} command={command} />;
   return (
     <>
-      <div className="page-heading"><div><div className="eyebrow">VERWALTUNG</div><h1>Konfiguration</h1></div></div>
-      <nav className="config-nav" aria-label="Konfigurationsbereiche">
-        {sections.map((name) => <button key={name} aria-current={section === name ? 'page' : undefined} onClick={() => setSection(name)}>{name}</button>)}
-      </nav>
-      {section === 'Mitglieder' && <Members demo={demo} save={saveMembers} changeDivision={changeDivision} command={command} />}
+      <div className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{step < 0 ? section : 'Wettkampf einrichten'}</h1>
+        {step >= 0 && <p className="step-count">Schritt {step + 1} von 7 · {section}</p>}
+        {demo.unpublished && <p>Entwurf · Nur die Verwaltung sieht diesen Termin.</p>}
+        {dirty && !locked && <p>Zwischengespeichert, solange dieser Tab geöffnet bleibt.</p>}
+      </div></div>
+      {section === 'Fertig' && <section className="panel"><h2>Der Termin ist veröffentlicht.</h2>
+        <p>{demo.config.event.title} · {formatDate(demo.config.event.date)} · {demo.config.event.place}</p>
+        <button className="button" onClick={() => navigate('calendar')}>Zum Kalender</button></section>}
       <div hidden={section !== 'Standpläne 2026'}>
+        <button className="text-button" onClick={() => go('Startzeiten')}>← Zurück zu den Startzeiten</button>
         <PlanArchive rows={rows} locked={locked} useTimes={(id, times, gap) => {
           updateRow(id, { times });
-          setSection('Startzeiten');
-          setNotice(`Zeiten übernommen. Bitte unter „Disziplinen“ die Dauer prüfen (maximal ${gap} Minuten) und anschließend speichern.`);
+          setDirty(true);
+          go('Startzeiten');
+          setNotice(`Zeiten übernommen. Bitte die Dauer prüfen (maximal ${gap} Minuten).`);
         }} />
       </div>
-      <form hidden={section === 'Mitglieder' || section === 'Standpläne 2026'} onSubmit={submit} onChange={() => setNotice('')} onInvalidCapture={(event) => {
-        event.preventDefault();
-        const field = event.target;
-        if (field !== field.form.querySelector('input:invalid, select:invalid')) return;
-        setSection(field.closest('section').dataset.section);
-        const details = field.closest('details');
-        if (details) details.open = true;
-        setNotice(field.validationMessage);
-        requestAnimationFrame(() => field.focus());
+      <form ref={form} hidden={step < 0} noValidate onSubmit={(e) => { e.preventDefault(); if (step < 6) advance(); }}
+        onClick={(e) => { if (e.target.closest('fieldset button')) setDirty(true); }}
+        onChange={(e) => {
+          setNotice('');
+          setDirty(true);
+          if (e.target.name) setValues({ ...values, [e.target.name]: e.target.value });
       }}>
-        {locked && <p className="notice spaced">Wettkampf und Rechnungsdaten sind gesperrt, solange Starts vorliegen. So ändern sich gebuchte Stände und Beträge nicht nachträglich.</p>}
+        {locked && <p className="notice spaced">Dieser Termin ist archiviert oder hat bereits Anmeldungen. Du kannst die Angaben ansehen oder im Kalender eine Kopie anlegen.</p>}
         <fieldset className="configuration-set" disabled={locked}>
           <section className="panel spaced" data-section="Wettkampf" hidden={section !== 'Wettkampf'}>
-            <h2>Wettkampf</h2>
-            <div className="fields">{fields('event', [['title', 'Veranstaltung'], ['place', 'Austragungsort'], ['date', 'Wettkampftag', 'date']].map(([key, label, type]) => [key, label, type, { defaultValue: config.event[key] }]))}</div>
-            <h3>Fristen und gemeinsame Waffen</h3>
+            <h2>Wann und wo findet der Wettkampf statt?</h2>
+            <div className="fields">{fields('event', [['title', 'Veranstaltung'], ['place', 'Austragungsort'], ['date', 'Wettkampftag', 'date']].map(([key, label, type]) => [key, label, type, { defaultValue: values[`event.${key}`] ?? config.event[key] }]))}</div>
+          </section>
+          <section className="panel spaced" data-section="Fristen" hidden={section !== 'Fristen'}>
+            <h2>Bis wann kann man sich anmelden?</h2>
+            <p>Ohne Datum gilt keine automatische Frist.</p>
             <p>Fristen gelten einschließlich des gewählten Tages (deutsche Zeit). Nach der Vereinsprüffrist werden ungeprüfte Reservierungen wieder zu Entwürfen.</p>
             <div className="fields">
               {fields('event', [['reportUntil', 'Meldeschluss'], ['reviewUntil', 'Vereinsprüfung bis'], ['submitUntil', 'Offizielle Abgabe'], ['resultsUntil', 'Ergebnisabgabe']]
-                .map(([key, label]) => [key, label, 'date', { required: false, defaultValue: config.event[key] ?? '' }]))}
-              <label>Übergabezeit in Minuten<input type="number" min="0" max="240" name="event.buffer" defaultValue={config.event.buffer ?? 0} /></label>
+                .map(([key, label]) => [key, label, 'date', { required: false, defaultValue: values[`event.${key}`] ?? config.event[key] ?? '' }]))}
             </div>
           </section>
           <section className="panel spaced" data-section="Stände" hidden={section !== 'Stände'}>
@@ -326,12 +390,23 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                   <label>Anzahl Stände<input required type="number" min="1" max="100" value={area.capacity} onChange={(e) => updateRange(area.id, { capacity: e.target.value })} /></label>
                 </div>
                 <p>{assigned.length ? `Stand ${area.firstLane}${area.capacity > 1 ? `–${Number(area.firstLane) + Number(area.capacity) - 1}` : ''}: ${assigned.map((row) => row.name).join(' · ')}` : 'Noch keine Disziplin zugeordnet.'}</p>
-                {assigned.length ? <button type="button" className="text-button" onClick={() => setSection('Disziplinen')}>Zuordnung ändern</button> :
-                  <button type="button" className="text-button" onClick={() => setRanges(ranges.filter(({ id }) => id !== area.id))}>Bereich entfernen</button>}
+                {!assigned.length && <button type="button" className="text-button" onClick={() => {
+                  if (blocks.some((b) => b.area === area.id) && !window.confirm('Auch die Pausen dieses Bereichs löschen?')) return;
+                  setBlocks(blocks.filter((b) => b.area !== area.id));
+                  setRanges(ranges.filter(({ id }) => id !== area.id));
+                }}>Bereich entfernen</button>}
               </fieldset>;
             })}
             <button type="button" className="text-button" onClick={() => setRanges([...ranges, { id: crypto.randomUUID(), name: '', firstLane: 1, capacity: 10 }])}>+ Standbereich hinzufügen</button>
-            <h3>Umbauten und Sperrzeiten</h3>
+            <h3>Wo wird geschossen?</h3>
+            <div className="fields">{rows.map((row) => <label key={row.id}>{row.name}
+              <select value={row.area} onChange={(e) => updateRow(row.id, { area: e.target.value })}>
+                {ranges.map(({ id, name, capacity }) => <option key={id} value={id}>{name} · {capacity} Stände</option>)}
+              </select></label>)}</div>
+          </section>
+          <section className="panel spaced" data-section="Startzeiten" hidden={section !== 'Startzeiten'}>
+            <h2>Pausen und gemeinsame Waffen</h2>
+            <label>Wie viele Minuten braucht die Waffenübergabe? <input type="number" min="0" max="240" name="event.buffer" defaultValue={values['event.buffer'] ?? config.event.buffer ?? 0} /></label>
             {blocks.map((block, index) => {
               const edit = (key) => (e) => setBlocks(blocks.map((b, i) => i === index ? { ...b, [key]: e.target.value } : b));
               return <div key={index} className="fields">
@@ -344,11 +419,11 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                 <button type="button" className="text-button" onClick={() => setBlocks(blocks.filter((_, i) => i !== index))}>Sperrung entfernen</button>
               </div>;
             })}
-            <button type="button" className="text-button" onClick={() => setBlocks([...blocks, { area: ranges[0].id, lane: 0, start: '12:00', end: '12:30' }])}>+ Sperrzeit hinzufügen</button>
+            <button type="button" className="text-button" onClick={() => setBlocks([...blocks, { area: ranges[0].id, lane: 0, start: '12:00', end: '12:30' }])}>+ Pause oder Sperrzeit hinzufügen</button>
           </section>
           <section className="panel spaced" data-section="Disziplinen" hidden={section !== 'Disziplinen'}>
             <h2>Disziplinen und Klassen</h2>
-            <p>Für parallele Starts wie Luftgewehr und Luftpistole denselben Standbereich auswählen.</p>
+            <p>Prüfe die Liste unten. Fehlt eine Disziplin? Wähle sie aus der Vorlage aus.</p>
             <button type="button" className="text-button" onClick={() => {
               if (!window.confirm('Ringlimits für passende Standardklassen aus der BM-Tabelle 2026 ersetzen?')) return;
               setRows(rows.map((row) => ({ ...row, classes: withLimits(row.id, row.classes) })));
@@ -369,25 +444,22 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                 {row.reference && <p>Vorlage: {row.reference}{row.note && ` · ${row.note}`}</p>}
                 <div className="fields">
                   <label>Disziplin<input name={`${row.id}.name`} required value={row.name} onChange={(e) => updateRow(row.id, { name: e.target.value })} /></label>
-                  <label>Standbereich<select value={row.area} onChange={(e) => updateRow(row.id, { area: e.target.value })}>
-                    {ranges.map(({ id, name, capacity }) => <option key={id} value={id}>{name} · {capacity} Stände</option>)}
-                  </select></label>
-                  {fields(row.id, [
-                    ['duration', 'Dauer in Minuten', 'number', { min: 1, max: 720, defaultValue: row.duration }],
-                    ['fee', 'Startgeld in Euro', 'number', { min: 0, max: 9999, step: '.01', defaultValue: (row.fee ?? 0) / 100 }],
-                  ])}
                 </div>
                 <ClassEditor rules={row.classes} change={(classes) => updateRow(row.id, { classes })} />
-                <button className="text-button" type="button" disabled={rows.length === 1} onClick={() => setRows(rows.filter(({ id }) => id !== row.id))}>Disziplin entfernen</button>
+                <button className="text-button" type="button" disabled={rows.length === 1} onClick={() => {
+                  if (window.confirm(`${row.name || 'Diese Disziplin'} mit allen Klassen und Zeiten entfernen?`)) setRows(rows.filter(({ id }) => id !== row.id));
+                }}>Disziplin entfernen</button>
               </fieldset>
             ))}
             <button type="button" className="text-button" onClick={() => addRow()}>+ Eigene Disziplin hinzufügen</button>
           </section>
           <section className="panel spaced" data-section="Startzeiten" hidden={section !== 'Startzeiten'}>
             <h2>Startzeiten</h2>
+            <button type="button" className="text-button" onClick={() => go('Standpläne 2026')}>Zeiten aus einem Standplan von 2026 übernehmen</button>
             <p>Gleiche Zeiten sind bei verschiedenen Disziplinen möglich. Jede Standnummer ist während eines Starts nur einmal buchbar.</p>
             {rows.map((row) => <fieldset className="discipline-settings" key={row.id}>
               <legend>{row.name} · {ranges.find(({ id }) => id === row.area).name}</legend>
+              {fields(row.id, [['duration', 'Dauer in Minuten', 'number', { min: 1, max: 720, defaultValue: values[`${row.id}.duration`] ?? row.duration }]])}
               <div className="time-list">
                 {row.times.map((time, index) => <div key={index}>
                   <input aria-label={`Startzeit ${index + 1} ${row.name}`} type="time" required value={time}
@@ -404,13 +476,38 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
               </select>}
             </fieldset>)}
           </section>
-          <section className="panel spaced" data-section="Rechnung" hidden={section !== 'Rechnung'}>
+          <section className="panel spaced" data-section="Startgelder" hidden={section !== 'Startgelder'}>
+            <h2>Wie viel kostet ein Start?</h2>
+            <p>Abweichende Beträge für einzelne Klassen stehen in Schritt 2.</p>
+            <div className="fields">{rows.map((row) => fields(row.id, [['fee', `${row.name} in Euro`, 'number',
+              { min: 0, max: 9999, step: '.01', defaultValue: values[`${row.id}.fee`] ?? (row.fee ?? 0) / 100 }]]))}</div>
             <h2>Rechnung und Überweisung</h2>
-            <div className="fields">{fields('issuer', issuerFields.map(([key, label, type, options]) => [key, label, type, { ...options, defaultValue: config.issuer[key] ?? '' }]))}</div>
+            <div className="fields">{fields('issuer', issuerFields.map(([key, label, type, options]) => [key, label, type, { ...options, defaultValue: values[`issuer.${key}`] ?? config.issuer[key] ?? '' }]))}</div>
           </section>
-          <button className="button">Alle Einstellungen speichern</button>
         </fieldset>
+        {section === 'Übersicht' && preview && <section className="panel">
+          <h2>{preview.event.title}</h2>
+          <p>{formatDate(preview.event.date)} · {preview.event.place}</p>
+          {preview.disciplines.map((d) => <div className="office-row" key={d.id}>
+            <strong>{d.name} · {formatFee(d.fee)}</strong>
+            <p>{d.range} · Stand {d.firstLane ?? 1} bis {(d.firstLane ?? 1) + d.capacity - 1} · {d.duration} Minuten</p>
+            <p>Starts: {preview.slots.filter((s) => s.disciplineId === d.id).map((s) => formatTime(s.minutes)).sort().join(', ')} Uhr</p>
+            <details><summary>{d.classes.length} Klassen prüfen</summary>
+              {d.classes.map((c, i) => <p key={i}>{c.name} · {formatFee(c.fee ?? d.fee)}</p>)}</details>
+          </div>)}
+          {preview.blocks?.map((b, i) => <p key={i}>Pause: {b.range} · {b.lane ? `Stand ${b.lane}` : 'alle Stände'} · {formatTime(b.start)} bis {formatTime(b.end)} Uhr</p>)}
+          <p>Waffenübergabe: {preview.event.buffer ?? 0} Minuten</p>
+          <p>Rechnung: {preview.issuer.name} · Zahlungsziel: {preview.issuer.paymentDays} Tage</p>
+          <p>Meldeschluss: {preview.event.reportUntil ? formatDate(preview.event.reportUntil) : 'ohne Frist'} · Vereinsprüfung: {preview.event.reviewUntil ? formatDate(preview.event.reviewUntil) : 'ohne Frist'}</p>
+          {!locked && <div className="config-nav">{sections.slice(0, 6).map((name) =>
+            <button type="button" key={name} onClick={() => go(name)}>{name} ändern</button>)}</div>}
+        </section>}
         {notice && <p className="notice" role="status">{notice}</p>}
+        <div className="panel-actions">
+          <button type="button" className="text-button" onClick={() => step ? go(sections[step - 1]) : navigate('calendar')}>← Zurück{!step && ' zum Kalender'}</button>
+          {step < 6 ? <button className="button" type="submit">Weiter: {sections[step + 1]} →</button>
+            : !locked && <button className="button" type="button" onClick={publish}>{demo.unpublished ? 'Termin veröffentlichen' : 'Änderungen speichern'}</button>}
+        </div>
       </form>
     </>
   );

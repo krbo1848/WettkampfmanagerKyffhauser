@@ -18,9 +18,10 @@ export function Calendar({ demo, command, selectDay }) {
     <div className="page-heading"><h1>Wettkampfkalender</h1></div>
     <section className="calendar-grid spaced">
       {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => (
-        <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id)}>
+        <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id, admin ? day.unpublished ? 'configuration' : 'calendar' : 'overview')}>
           <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
           <h2>{day.title}</h2><p>{day.place}</p>
+          {admin && <strong>{day.unpublished ? 'Entwurf fortsetzen →' : day.id === demo.eventId ? '✓ Als Vorlage ausgewählt' : 'Als Vorlage wählen'}</strong>}
           {day.reportUntil && <small>Meldeschluss {formatDate(day.reportUntil)}</small>}
           {day.status && <span className="status">{statusLabels[day.status]}</span>}
         </button>
@@ -28,7 +29,8 @@ export function Calendar({ demo, command, selectDay }) {
     </section>
     {admin && <>
       <section className="panel spaced">
-        <h2>Neuen Termin aus Vorlage anlegen</h2>
+        <h2>Neuen Wettkampf anlegen</h2>
+        <p>Vorlage: <strong>{event.title} · {formatDate(event.date)}</strong></p>
         <p>Übernimmt Disziplinen, Zeiten, Stände und Rechnungsdaten des oben ausgewählten Tages. Fristen, Sperren, Meldungen und Ergebnisse starten leer.</p>
         <form onSubmit={async (e) => {
           const values = data(e);
@@ -41,7 +43,7 @@ export function Calendar({ demo, command, selectDay }) {
             <label>Neuer Wettkampftag<input required type="date" name="date" /></label>
           </div>
           <label className="checkbox"><input type="checkbox" name="sameSeries" /> Weiterer Tag derselben Meisterschaft (je Disziplin nur ein Start)</label>
-          <button className="button">Termin anlegen</button>
+          <button className="button">Als Entwurf anlegen und weiter</button>
         </form>
       </section>
       <section className="panel spaced">
@@ -59,7 +61,9 @@ export function Calendar({ demo, command, selectDay }) {
           <button className="button" disabled={demo.archived}>PDF hinterlegen</button>
         </form>
         <p role="status">{message}</p>
-        <button className="text-button" onClick={() => command('/archive')}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
+        <button className="text-button" onClick={() => {
+          if (window.confirm(`${event.title} am ${formatDate(event.date)} ${demo.archived ? 'wieder öffnen' : 'archivieren'}?`)) command('/archive');
+        }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
       </section>
       <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
         {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} · {item.action} {item.subject} {item.slot} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
@@ -326,10 +330,10 @@ export function Results({ demo, command }) {
     {!standings.length && <p>Es liegen noch keine sichtbaren Ergebnisse vor.</p>}
     {standings.map((group, i) => <div key={i} className="office-row">
       <h2>{group.name} · {group.category} · {group.kind}</h2>
-      <div className="table-scroll"><table>
+      <div className="table-scroll entry-table"><table>
         <thead><tr><th>Platz</th><th>Name</th><th>Verein</th><th>Serien / Einzelringe</th><th>Summe</th></tr></thead>
-        <tbody>{group.scores.map((s, j) => <tr key={j}><td>{s.rank} {s.review && (publication === 'final' ? 'geteilt' : '· prüfen')}</td><td>{s.name}</td>
-          <td>{s.club}</td><td>{s.series.join(' · ')}{s.spread != null && ` (Δ ${s.spread})`}</td><td><strong>{s.total}</strong></td></tr>)}</tbody>
+        <tbody>{group.scores.map((s, j) => <tr key={j}><td data-label="Platz">{s.rank} {s.review && (publication === 'final' ? 'geteilt' : '· prüfen')}</td><td>{s.name}</td>
+          <td>{s.club}</td><td data-label="Ringe">{s.series.join(' · ')}{s.spread != null && ` (Δ ${s.spread})`}</td><td data-label="Summe"><strong>{s.total}</strong></td></tr>)}</tbody>
       </table></div>
     </div>)}
   </section>;
