@@ -36,6 +36,36 @@ async function setup(t, scenario = 'standard', mail = null) {
   return { client, login };
 }
 
+test('club tasks: questions are private, resubmission clears them and a stale batch rolls back', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const club = client(), other = client(), alex = client(), tom = client();
+  await Promise.all([login(club, '9001'), login(other, '9004'), login(alex, '1001'), login(tom, '1004', '1990-01-01')]);
+  const question = 'Bitte die Startzeit prüfen.';
+  assert.equal((await club('/review', 'POST', { number: '1001', sendBack: true, question })).status, 200);
+  assert.equal((await alex('/state')).data.registrations['1001'].question, question);
+  assert.equal((await club('/state')).data.clubTasks.questions['1001'], question);
+  assert.deepEqual((await other('/state')).data.clubTasks.questions, {});
+  const submit = (user, lane, teamRequested) => user('/registration', 'PUT', {
+    status: 'submitted', entries: [{ slotId: 'gk-l2-0900', lane, teamRequested }],
+  });
+  assert.equal((await submit(alex, 1, false)).status, 200);
+  assert.equal((await submit(tom, 2, true)).status, 200);
+  const { registrations, clubTasks } = (await club('/state')).data;
+  assert.deepEqual(clubTasks.questions, {});
+  assert.ok(clubTasks.issues['1004']);
+  const items = ['1001', '1004'].map((number) => ({ number, entries: registrations[number].entries }));
+  assert.equal((await other('/confirm-ready', 'POST', { items })).status, 403);
+  assert.equal((await club('/confirm-ready', 'POST', { items })).status, 409);
+  assert.equal((await alex('/state')).data.registrations['1001'].status, 'submitted');
+  assert.equal((await tom('/withdraw', 'POST', {})).status, 200);
+  await submit(tom, 3, false);
+  assert.equal((await club('/confirm-ready', 'POST', { items })).status, 409);
+  items[1].entries = (await club('/state')).data.registrations['1004'].entries;
+  const confirmed = await club('/confirm-ready', 'POST', { items });
+  assert.equal(confirmed.status, 200);
+  for (const { number } of items) assert.equal(confirmed.data.registrations[number].status, 'confirmed');
+});
+
 test('season workflow: copies, scoped reservations, team scores, live rankings and invoice', async (t) => {
   const { client, login } = await setup(t, 'season');
   const admin = client(), club = client(), state = client(), alex = client(), kim = client();

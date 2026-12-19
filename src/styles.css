@@ -190,6 +190,14 @@ th { background: #f3f7f5; color: #37564d; }
   .personal .sidebar nav svg { display: none; }
   .personal .panel-actions > button { width: 100%; }
 }
+.club-tasks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.club-tasks button { border: 1px solid var(--line); padding: 14px 6px; background: white; color: var(--forest); border-radius: 12px; overflow-wrap: anywhere; }
+.club-tasks strong { display: block; font-size: 1.65rem; }
+.club-tasks button[aria-pressed=true] { background: #14675b; color: white; }
+.office-row textarea { width: 100%; min-height: 90px; }
+@media (max-width: 760px) {
+  .club-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media print {
   body { background: #fff; color: #000; }
   .app { display: block; }

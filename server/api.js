@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -190,10 +191,34 @@ function saveRegistration(demo, member, payload, root, late = false) {
     const external = conflictsElsewhere(root?.events ?? [], demo, member, entries);
     requireRule(!external, external, 409);
   }
-  demo.registrations[member.number] = { status: payload.status, entries };
+  demo.registrations[member.number] = { status: payload.status, entries,
+    question: payload.status === 'draft' ? previous.question : undefined };
 }
 
-function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sendBack, reopen } = {}) {
+function clubTasks(day, reviewer, root) {
+  const rows = starts(day, ['submitted', 'confirmed']).filter((r) => r.member.club === reviewer.club);
+  const issues = {};
+  const questions = {};
+  for (const member of day.members) {
+    if (member.club !== reviewer.club) continue;
+    const reg = day.registrations[member.number];
+    if (reg?.status === 'draft' && reg.question) questions[member.number] = reg.question;
+  }
+  for (const r of rows) {
+    if (r.teamRequested && !r.team) issues[r.member.number] = 'Mannschaftswunsch offen';
+    if (!qualification(day, r.member, r.discipline, r.category, root).passed) issues[r.member.number] = 'Qualifikation prüfen';
+  }
+  for (const group of teams(rows)) {
+    const checks = group.map((r) => qualification(day, r.member, r.discipline, r.category, root));
+    const limit = checks[0].teamMinimum;
+    const issue = group.length !== 3 ? `Mannschaft unvollständig (${group.length}/3)`
+      : limit && (checks.some((c) => c.score == null) || sum(checks.map((c) => c.score)) < limit) ? 'Teamlimit prüfen' : '';
+    if (issue) for (const r of group) issues[r.member.number] = issue;
+  }
+  return { issues, questions };
+}
+
+function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sendBack, reopen, question } = {}) {
   const member = demo.members.find((entry) => entry.number === number);
   requireRule(member && member.club === reviewer.club, 'Diese Meldung gehört nicht zu deinem Verein.', 403);
   const registration = demo.registrations[number];
@@ -203,6 +228,11 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
     return;
   }
   if (sendBack && ['submitted', 'confirmed'].includes(registration?.status)) {
+    requireRule(isText(question), 'Bitte die Rückfrage in höchstens 250 Zeichen formulieren.');
+    requireRule(!expired(demo.config.event.reportUntil) && !expired(demo.config.event.reviewUntil),
+      'Die Frist ist abgelaufen. Das Mitglied kann nicht erneut anmelden.', 409);
+    registration.question = question.trim();
+    for (const start of registration.entries) delete start.team;
     registration.status = 'draft';
     return;
   }
@@ -236,7 +266,7 @@ function snapshot(demo, user, root) {
     const registration = demo.registrations[number];
     if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
     if (internal) return [[number, registration]];
-    return [[number, { status: registration.status, invoice: role === 'member' ? registration.invoice : undefined,
+    return [[number, { status: registration.status, question: registration.question, invoice: role === 'member' ? registration.invoice : undefined,
       entries: registration.entries.map(({ series, absent, present, checked, targets, ...entry }) => entry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
@@ -248,12 +278,14 @@ function snapshot(demo, user, root) {
   const scored = released.filter((r) => r.series?.length).length;
   const absent = released.filter((r) => r.absent).length;
   return {
+    clubTasks: role === 'club' ? clubTasks(demo, user, root) : undefined,
     progress: released.length ? { scored, absent, open: released.length - scored - absent } : null,
     mailLogin: !!root.mailLogin,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
     events: root.events.map((day) => ({ ...day.config.event, id: day.id, archived: !!day.archived, series: day.series,
       closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
         Object.values(day.registrations).some((reg) => reg.status === 'released'),
+      question: role === 'member' && !!day.registrations[user.number]?.question,
       publication: day.publication, status: role === 'member' && day.registrations[user.number]?.entries.length
         ? day.registrations[user.number].status : undefined })),
     bookedElsewhere: role === 'member' && demo.series ? root.events.flatMap((day) => {
@@ -362,6 +394,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         }
         demo.members = root.members;
         root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, action: req.path,
+          confirmed: req.path === '/confirm-ready' ? req.body.items.map((item) => item.number) : undefined,
           subject: typeof req.body?.number === 'string' ? req.body.number.slice(0, 20) : undefined,
           slot: validId(req.body?.slotId) ? req.body.slotId : undefined });
         root.audit = root.audit.slice(-2000);
@@ -473,6 +506,18 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     day.registrations[body.number] = reg;
   }));
   app.post('/review', mutate('club', reviewRegistration));
+  app.post('/confirm-ready', mutate('club', (day, user, { items }, root) => {
+    requireRule(Array.isArray(items) && items.length && items.length <= day.members.length, 'Keine Anmeldungen ausgewählt.');
+    const { issues } = clubTasks(day, user, root);
+    for (const item of items) {
+      const { number, entries } = item ?? {};
+      const reg = day.registrations[number];
+      requireRule(day.members.some((m) => m.number === number && m.club === user.club), 'Fremder Verein.', 403);
+      requireRule(reg?.status === 'submitted' && !issues[number] && isDeepStrictEqual(entries, reg.entries),
+        'Die Anmeldungen haben sich geändert. Bitte die Liste erneut prüfen.', 409);
+      reviewRegistration(day, user, { number, confirm: true });
+    }
+  }));
   app.post('/suggest', mutate('club', (day, user) => {
     const groups = new Map();
     for (const row of starts(day, ['submitted', 'confirmed'])) {

@@ -162,7 +162,7 @@ function MemberHome({ demo, selectDay, all }) {
             <div className="eyebrow">{formatDate(day.date)} {day.archived && '· Archiv'}</div>
             <h3>{day.title}</h3>
             <div>{day.place}</div>
-            <p>{day.closed && (!day.status || day.status === 'draft') ? 'Anmeldung geschlossen.' :
+            <p>{day.question ? 'Dein Verein hat eine Rückfrage. Öffne deine Anmeldung.' : day.closed && (!day.status || day.status === 'draft') ? 'Anmeldung geschlossen.' :
               memberMessages[day.status] ?? (day.reportUntil ? `Anmelden bis ${formatDate(day.reportUntil)}` : 'Anmeldung geöffnet.')}</p>
           </div>
           <div className="day-actions">
@@ -249,6 +249,8 @@ function Registration({ demo, member, registration, change, command }) {
   return (
     <>
       <PageHeading section={formatDate(config.event.date)} title={config.event.title} description={config.event.place} />
+      {registration.question && <div className="notice"><strong>Rückfrage deines Vereins</strong>
+        <p>{registration.question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>}
       {draft && !closed && <p className="step-count">Schritt {step} von 4</p>}
       {!draft && <p className="notice" role="status">{memberMessages[registration.status]}</p>}
       {draft && closed && <p className="notice spaced">Neue Meldungen sind für diesen Tag geschlossen.</p>}
@@ -349,14 +351,87 @@ function Registration({ demo, member, registration, change, command }) {
   );
 }
 
-function Review({ demo, review, release, navigate, command }) {
+function ClubReview({ demo, review, command }) {
+  const { questions, issues } = demo.clubTasks ?? { questions: {}, issues: {} };
+  const [view, setView] = useState(demo.closed ? 'confirmed' : 'pending');
+  const [notice, setNotice] = useState('');
+  const [asking, setAsking] = useState(null);
+  const people = demo.members.map((m) => ({ ...m, reg: demo.registrations[m.number] }));
+  const pending = people.filter((m) => m.reg?.status === 'submitted');
+  const ready = pending.filter((m) => !issues[m.number]);
+  const tabs = {
+    pending: ['Neue Anmeldungen', pending],
+    teams: ['Mannschaften', people.filter((m) => m.reg?.entries.some((e) => e.teamRequested || e.team))],
+    questions: ['Rückfragen', people.filter((m) => questions[m.number])],
+    confirmed: ['Bestätigt', people.filter((m) => ['confirmed', 'released'].includes(m.reg?.status))],
+  };
+  const canEdit = !demo.archived && !demo.closed;
+  async function confirmReady() {
+    const items = ready.map(({ number, reg }) => ({ number, entries: reg.entries }));
+    if (!window.confirm(`Diese Anmeldungen verbindlich bestätigen?\n${ready.map((m) => m.name).join(', ')}`)) return;
+    if (await command('/confirm-ready', { items })) setNotice(`Bestätigte Anmeldungen: ${items.length}.`);
+  }
+  return <>
+    <PageHeading section="MEINE KAMERADSCHAFT" title={demo.session.club} description={`${demo.config.event.title} · ${formatDate(demo.config.event.date)}`} />
+    <div className="club-tasks spaced">
+      {Object.entries(tabs).map(([id, [label, rows]]) => <button key={id} aria-pressed={view === id}
+        onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{rows.length}</strong>{label}</button>)}
+    </div>
+    <section className="panel spaced">
+      <h2>{tabs[view][0]}</h2>
+      {view === 'pending' && canEdit && demo.clubTasks && ready.length > 0 && <>
+        <p>Nur Anmeldungen ohne offene Prüfpunkte werden gemeinsam bestätigt.</p>
+        <button className="button" onClick={confirmReady}>Alle geprüften Anmeldungen bestätigen ({ready.length})</button>
+      </>}
+      {view === 'teams' && <p>Hier siehst du alle Personen mit Mannschaftswunsch oder Zuordnung. Eine Mannschaft braucht drei Personen derselben Klasse und Disziplin.</p>}
+      {view === 'teams' && canEdit && pending.length > 0 && <button className="button" onClick={async () => {
+        if (await command('/suggest')) setNotice('Vorschläge eingetragen. Prüfe die Zuordnungen vor dem Bestätigen.');
+      }}>Dreiermannschaften vorschlagen</button>}
+      {view === 'questions' && <p>Hier stehen die Rückfragen, auf die noch eine erneute Anmeldung aussteht.</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {!tabs[view][1].length && <p>Keine Einträge für diesen Wettkampftag.</p>}
+      {tabs[view][1].map(({ number, name, reg }) => view === 'questions'
+        ? <div className="office-row" key={number}><strong>{name}</strong><p>{questions[number]}</p></div>
+        : <details className="office-row" key={number}>
+          <summary>{name} · {reg.entries.length} {reg.entries.length === 1 ? 'Start' : 'Starts'}
+            <small>{reg.entries.some((e) => e.teamRequested || e.team) ? 'Mannschaft' : 'Einzel'} · {issues[number] || (reg.status === 'submitted' ? 'In Ordnung' : statusLabels[reg.status])}</small>
+          </summary>
+          <EntryTable entries={reg.entries} config={demo.config} updateTeam={canEdit && reg.status === 'submitted'
+            ? (slotId, team) => review({ number, slotId, team }) : undefined} />
+          {canEdit && <div className="panel-actions">
+            {reg.status === 'submitted' ? <button className="button" onClick={async () => {
+              if (issues[number] && !window.confirm(`${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
+              if (await review({ number, confirm: true })) setNotice(`${name}: Anmeldung bestätigt.`);
+            }}>Anmeldung bestätigen</button> : <button className="text-button" onClick={() => review({ number, reopen: true })}>Mannschaft erneut prüfen</button>}
+            {!demo.expired && <button className="text-button" onClick={() => setAsking(asking === number ? null : number)}>Rückfrage stellen</button>}
+          </div>}
+          {asking === number && canEdit && !demo.expired && <form onSubmit={async (event) => {
+            event.preventDefault();
+            const question = new FormData(event.currentTarget).get('question');
+            if (await review({ number, sendBack: true, question })) {
+              setAsking(null);
+              setNotice(`${name}: Zur Korrektur zurückgegeben.`);
+            }
+          }}>
+            <label>Was soll {name} überprüfen?<textarea name="question" required maxLength={250} /></label>
+            <p>Der Stand und die Waffe werden frei. Das Mitglied muss sich erneut anmelden.</p>
+            <button className="button">Zur Korrektur zurückgeben</button>
+          </form>}
+        </details>)}
+    </section>
+    {canEdit && <ProxyForm demo={demo} command={command} />}
+    {demo.closed && <div className="import-form"><a href={download(demo, 'cards')}>Startkarten gesammelt (PDF)</a>
+      <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a></div>}
+  </>;
+}
+
+function Review({ demo, release, navigate, command }) {
   const submittedMembers = demo.members.filter(({ number }) =>
     (demo.registrations[number]?.status ?? 'draft') !== 'draft'
   );
   const [selected, setSelected] = useState(null);
   const target = submittedMembers.find(({ number }) => number === selected) ?? submittedMembers[0];
   const registration = demo.registrations[target?.number] ?? emptyRegistration;
-  const isState = demo.session.role === 'state';
   const pending = demo.pending;
   const details = {
     draft: 'Es sind noch keine Meldungen eingegangen.',
@@ -366,27 +441,21 @@ function Review({ demo, review, release, navigate, command }) {
   };
   return (
     <>
-      <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description={isState ? 'Meldungen aller Vereine und gemeinsamer Startplan.' : `Meldungen für ${demo.session.club}.`}><Status registration={registration} /></PageHeading>
+      <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description="Meldungen aller Vereine und gemeinsamer Startplan."><Status registration={registration} /></PageHeading>
       <ProxyForm demo={demo} command={command} />
       <div className="import-form spaced">
         {demo.closed && <a href={download(demo, 'cards')}>Startkarten gesammelt (PDF)</a>}
-        {!isState && demo.closed && <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a>}
-        {!isState && !demo.closed && <button className="text-button" onClick={() => command('/suggest')}>Dreierteams aus Wünschen vorschlagen</button>}
       </div>
       <section className="panel">
-        <div className="section-heading"><h2>{isState ? 'Landesschießwart' : 'Vereinsschießwart'}</h2><UsersRound size={23} /></div>
+        <div className="section-heading"><h2>Landesschießwart</h2><UsersRound size={23} /></div>
         <p>{details[registration.status]}</p>
         {target && <label>Meldung <select value={target.number} onChange={(event) => setSelected(event.target.value)}>
           {submittedMembers.map(({ number, name, club }) => <option key={number} value={number}>{name} · {club}</option>)}
         </select></label>}
-        {!!registration.entries.length && <EntryTable entries={registration.entries} config={demo.config}
-          updateTeam={!isState && registration.status === 'submitted' ? (slotId, team) => review({ number: target.number, slotId, team }) : undefined} />}
-        {isState && pending > 0 && <p>Vor der Freigabe müssen noch {pending} Meldung(en) geprüft werden.</p>}
+        {!!registration.entries.length && <EntryTable entries={registration.entries} config={demo.config} />}
+        {pending > 0 && <p>Vor der Freigabe müssen noch {pending} Meldung(en) geprüft werden.</p>}
         <div className="panel-actions">
-          {!isState && registration.status === 'confirmed' && <button className="text-button" onClick={() => review({ number: target.number, reopen: true })}>Mannschaft erneut prüfen</button>}
-          {!isState && ['submitted', 'confirmed'].includes(registration.status) && <button className="text-button" onClick={() => review({ number: target.number, sendBack: true })}>Zur Korrektur zurückgeben</button>}
-          {!isState && registration.status === 'submitted' && <button className="button" onClick={() => review({ number: target.number, confirm: true })}>Meldung bestätigen <Check size={17} /></button>}
-          {isState && !demo.closed && submittedMembers.length > 0 && <button className="button" disabled={pending > 0} onClick={async () => {
+          {!demo.closed && submittedMembers.length > 0 && <button className="button" disabled={pending > 0} onClick={async () => {
             if (await release()) navigate('schedule');
           }}>Startplan freigeben <Check size={17} /></button>}
           {registration.status === 'released' && <button className="button" onClick={() => navigate('schedule')}>Zum Startplan <ArrowRight size={17} /></button>}
@@ -633,7 +702,9 @@ function App() {
           {!member && currentPage === 'overview' && <Overview demo={demo} registration={registration} navigate={navigate} />}
           {currentPage === 'registration' && (member ? <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', next, 'PUT')} /> :
             <Login onLogin={login} mailLogin={demo.mailLogin} siegen={demo.config.event.title === 'Bundesmeisterschaft Siegen 2026'} />)}
-          {currentPage === 'review' && <Review demo={demo} command={command} review={(next) => command('/review', next)} release={() => command('/release')} navigate={navigate} />}
+          {currentPage === 'review' && (session.role === 'club'
+            ? <ClubReview demo={demo} command={command} review={(next) => command('/review', next)} />
+            : <Review demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
           {currentPage === 'schedule' && <Schedule demo={demo} member={member} registration={registration} />}
           {currentPage === 'configuration' && <Configuration demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
