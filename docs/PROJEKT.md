@@ -40,6 +40,15 @@ Unter „Meine Aufgaben → Mannschaften ändern“ kann der Landesschießwart e
 - A-Nummern: Auffüllung aus Alters- und Seniorenklassen in „Schützen“ (außer KK) oder aus Klasse II bis IV in Klasse I. Stammklasse, Anschlag und Vorrang sind manuell zu prüfen. Die ursprüngliche Einzelklasse bleibt erhalten.
 - Weitere Auffüllungen, Sonder-Doppelstarts bei KK und der Nachweis des Dreistellungskampfs sind offen. Keine automatische Ausnahme von der Ein-Start-Regel.
 
+## Phase 5 – Startkarten und Wettkampftag
+
+Nach der Freigabe erhält jeder Einzelstart eine eigene A5-Karte mit maschinenlesbarer und ausgeschriebener Startnummer. Der QR-Code enthält nur die Ziffern einschließlich führender Nullen. Er ist kein Zugangsschlüssel. Die vollständige Nummer öffnet im Suchfeld den passenden Start des ausgewählten Tages. Namen und Teilnummern filtern die Liste.
+
+- **Druck:** Das PDF enthält standardmäßig zwei Karten nebeneinander auf A4 quer, bei ungerader Anzahl bleibt die letzte rechte Hälfte frei. A5 hoch ist separat wählbar. Nachdruck übernimmt die aktuelle Zuordnung, Zeit, Stand und bereits dokumentierte Kontrollen bzw. Scheibennummern. Die Startnummer bleibt gleich. Mitglieder drucken eigene Karten, Vereine die ihrer Kameradschaft, Landesschießwart und Verwaltung alle freigegebenen Starts des Tages.
+- **Papierablauf:** Anwesenheit und Kontrolle ankreuzen, Startkarte am Stand abgeben, Scheibennummern von/bis und weitere Nummern ergänzen, Standaufsicht unterschreibt. Karte und Scheiben gemeinsam ins Auswertungsbüro bringen. Die Karte enthält die zum gespeicherten Programm passende Anzahl Serienfelder sowie Gesamt und Prüfvermerk. Am Stand ist kein PC erforderlich.
+- **Optionale digitale Begleitung:** Die Waffenkontrolle meldet Anwesenheit, geprüfte Waffe oder Nichtantritt je Start. Die Standaufsicht erfasst die Scheibennummern und kann die Übergabe bestätigen. Fehlt die digitale Kontrolle, muss sie dafür den Vermerk auf der Papierkarte prüfen. Das Auswertungsbüro übernimmt die Papierkontrolle bei der Ergebniseingabe. Eine Übergabe sperrt weitere Änderungen an den Stationen; Korrekturen erfolgen über die Auswertung. Gleichzeitige Eingaben prüfen die Revision des Starts. Übergabe, Kontrollen und Korrekturen stehen im Änderungsprotokoll.
+- **Prüfstand:** QR-Codes aus gerenderten A4- und A5-PDFs dekodiert, Serienraster bis 20 Felder geprüft. Praxisprobe mit Drucker und Handscanner steht aus.
+
 ## Ziel und Vorbilder
 
 Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Startgeld und Auswertung für Wettkämpfe an unterschiedlichen Orten.
@@ -61,7 +70,7 @@ Die visuelle Gestaltung ist an den [Kyffhäuserbund](https://www.kyffhaeuserbund
 - Jede Disziplin definiert ihre eigenen Wertungsklassen. Ein Mitglied sieht bei der Meldung nur seine zugeordnete Klasse. Die Vorlagen beruhen auf der KB-Schießsportordnung vom 28.02.2023, Kapitel IX, S. 42a/42b, und der BM-Ausschreibung vom 01.04.2026, §§ 6–9. Die Zuordnung prüft disziplinspezifisch Altersbereich, Wertungsgruppe und gegebenenfalls ein vollendetes Mindestalter am Wettkampftag. Klassen teilen sich die Belegung desselben Durchgangs.
 - Mehrere Disziplinen können gleichzeitig denselben Standbereich nutzen. Belegt ist die Kombination aus Bereich und Nummer vom Start bis unmittelbar vor Ende. Das gilt auch bei versetzten Zeiten und unterschiedlichen Laufzeiten. Beispiel Siegen laut Meldebogen 12.09.2026: GK-L2 und GK-L3 über 100 m, GK-L4 über 50 m. Ob die 100-m-Disziplinen dieselben Bahnen nutzen, legt der Veranstalter fest.
 - Der Vereinsschießwart prüft Meldungen und bildet Mannschaften. Der Landesschießwart gibt den Gesamtstartplan frei. Dann stehen Startkarten bereit und die persönliche PDF-Rechnung wird je Mitglied erzeugt. Eine reine Zeitverschiebung ändert den Rechnungsbetrag nicht.
-- Startkarten enthalten Name, Kameradschaft, Start- und Kontrollzeit, Disziplin, Stand und ein Freifeld für Scheibennummern. Einzel- und Sammeldruck sind vorgesehen.
+- Startkarten enthalten Name, Kameradschaft, Start- und Kontrollzeit, Disziplin, Klasse, Mannschaft, Stand, Kontroll- und Serienfelder sowie Platz für Scheibennummern. Einzel- und Sammeldruck siehe Phase 5.
 - Die persönliche Rechnung wird per Überweisung bezahlt, Zahlungseingänge werden zunächst manuell abgeglichen. Die lokale Rechnung ist getrennt von der offiziellen Bundesrechnung an den Landesschießwart.
 - Admins erfassen die Ergebnisse je Start. Einzel- und Mannschaftswertungen entstehen nach Disziplin und Wertungsklasse. Ungeklärte Gleichstände werden zur Prüfung markiert. Geplant sind interne Live-Wertung, vorläufige Veröffentlichung und endgültige Freigabe.
 - Die Anmeldung im Portal ist die Grundlage für Startlisten und Auswertung. Die offizielle BM-Meldung läuft durch den Landesschießwart im Klub-Programm, dessen Importformat noch unbekannt ist.

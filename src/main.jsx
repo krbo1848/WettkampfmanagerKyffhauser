@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import QRCode from 'qrcode';
 import {
   ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
   Flag, LayoutDashboard, ListChecks, Printer, Settings, Trophy,
@@ -11,7 +12,7 @@ import {
 import Configuration from './Configuration';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
-import { Calendar, Operations, ProxyForm, Results, championshipGroups, download } from './Operations';
+import { Calendar, CardPrint, Operations, ProxyForm, Results, championshipGroups, download } from './Operations';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
 
@@ -540,6 +541,10 @@ function ClubReview({ demo, review, command, selectDay }) {
           </summary>
           <EntryTable entries={reg.entries} config={demo.config} updateTeam={canEdit && reg.status === 'submitted'
             ? (slotId, team) => review({ number, slotId, team }) : undefined} />
+          {reg.status === 'released' && reg.entries.map((entry) => <div key={entry.startNumber}>
+            <strong>{resolveEntry(entry, demo.config).discipline.name}</strong>
+            <CardPrint demo={demo} start={entry.startNumber} />
+          </div>)}
           {canEdit && <div className="panel-actions">
             {reg.status === 'submitted' ? <button className="button" onClick={async () => {
               if (issues[number] && !window.confirm(`${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
@@ -562,7 +567,7 @@ function ClubReview({ demo, review, command, selectDay }) {
         </details>)}
     </section>
     {canEdit && <ProxyForm demo={demo} command={command} />}
-    {demo.closed && <div className="import-form"><a href={download(demo, 'cards')}>Startkarten gesammelt (PDF)</a>
+    {people.some((m) => m.reg?.status === 'released') && <div className="import-form"><CardPrint demo={demo} />
       <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a></div>}
   </>;
 }
@@ -652,7 +657,7 @@ function Review({ demo, release, navigate, command }) {
           {ready && <button className="button" onClick={async () => {
             if (window.confirm(`${count} Starts am ${formatDate(demo.config.event.date)} freigeben? Die Anmeldung endet. Startkarten und Rechnungen werden erstellt.`)) await release();
           }}>Startplan freigeben</button>}
-          {progress && <><a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>
+          {progress && <><CardPrint demo={demo} />
             <button className="button" onClick={() => navigate('results')}>Zur Ergebnisliste</button></>}
         </div>
       </section>
@@ -674,9 +679,21 @@ function Review({ demo, release, navigate, command }) {
   );
 }
 
-function StartCards({ entries, member, config }) {
+function StartCode({ number }) {
+  const { modules } = QRCode.create(number, { errorCorrectionLevel: 'H' });
+  const size = modules.size + 8;
+  return <svg className="start-code" role="img" aria-label={`QR-Code für Start ${number}`}
+    viewBox={`-4 -4 ${size} ${size}`} shapeRendering="crispEdges">
+    <rect x="-4" y="-4" width={size} height={size} fill="white" />
+    {Array.from(modules.data, (on, i) => on ? <rect key={i} x={i % modules.size} y={Math.floor(i / modules.size)} width="1" height="1" /> : null)}
+  </svg>;
+}
+
+function StartCards({ entries, member, demo }) {
+  const { config } = demo;
   return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber, program }) => (
     <article key={slot.id} className="start-card">
+      <StartCode number={startNumber} />
       <div className="eyebrow">Startkarte · Nr. {startNumber}</div>
       <h3>{discipline.name}</h3>
       <p>{config.event.title} · {formatDate(config.event.date)}</p>
@@ -687,7 +704,7 @@ function StartCards({ entries, member, config }) {
       <p>{category} · {discipline.range}{team && ` · Mannschaft ${team}`}</p>
       <p>{programLabel(program)}</p>
       <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' (Vortag)'}</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div><div><dt>Gebuchter Stand</dt><dd>Stand {lane}</dd></div></dl>
-      <p className="write-in">Scheibennummern: __________________________________</p>
+      <CardPrint demo={demo} start={startNumber} />
     </article>
   ));
 }
@@ -717,13 +734,16 @@ function Schedule({ demo, member, registration, invoice }) {
               <button className="text-button" aria-pressed={document === 'cards'} onClick={() => setDocument('cards')}>Startkarten</button>
               <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>
             </div>
-            <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>
+            {document === 'cards' ? <CardPrint demo={demo} primary /> :
+              <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>}
           </div>
           <div className="import-form print-controls">
             <a href={download(demo, document)}>{document === 'cards' ? 'Startkarten' : 'Rechnung'} als PDF herunterladen</a>
             {registration.invoice.cancelled && <a href={download(demo, 'credit', { number: member.number })}>Stornorechnung</a>}
           </div>
-          {document === 'cards' ? <div className="cards"><StartCards entries={entries} member={member} config={config} /></div> :
+          {document === 'cards' ? <>
+            <p className="print-controls">Auf A4 passen zwei Karten nebeneinander. Einseitig drucken und an der gestrichelten Linie trennen. Bitte bringe die Karten zur Waffenkontrolle mit.</p>
+            <div className="cards"><StartCards entries={entries} member={member} demo={demo} /></div></> :
             <Invoice config={config} member={member} invoice={registration.invoice} entries={entries} />}
         </section>
       )}
@@ -770,6 +790,7 @@ function Login({ onLogin, siegen, mailLogin }) {
         <p>Mitglieder: <strong>1001</strong> (01.01.1980) und <strong>1002</strong> (01.01.1970).</p>
         {siegen && <p>Siegen-Test: <strong>1003</strong> (01.01.1994) mit vorbereitetem Entwurf oder <strong>1004</strong> (01.01.1990) für eine neue Meldung. Gemeinsame Waffe: VEREIN-1.</p>}
         <p>Organisation: <strong>9001</strong> und <strong>9004</strong> (Vereine), <strong>9002</strong> (Landesschießwart), <strong>9003</strong> (Verwaltung) – jeweils 01.01.1980.</p>
+        <p>Wettkampftag: <strong>9005</strong> (Waffenkontrolle), <strong>9006</strong> (Standaufsicht), <strong>9007</strong> (Auswertung) – jeweils 01.01.1980.</p>
         </details>}
       </section>
     </>

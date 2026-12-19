@@ -47,10 +47,10 @@ function split({ members, events, audit, championships, ...meta }) {
         const { number, ...data } = invoice;
         rows.invoices.push({ event, member, number, data });
       }
-      entries.forEach(({ startNumber: number, slotId: slot, lane, checked, present, targets, series, revision, absent, ...data }, pos) => {
+      entries.forEach(({ startNumber: number, slotId: slot, lane, checked, present, targets, handedOver, series, revision, absent, ...data }, pos) => {
         rows.starts.push({ number, event, member, slot, lane, pos, data });
         if ([checked, present, targets].some((v) => v !== undefined))
-          rows.controls.push({ start_number: number, data: { checked, present, targets } });
+          rows.controls.push({ start_number: number, data: { checked, present, targets, handedOver } });
         if (series || revision || absent !== undefined) {
           rows.results.push({ start_number: number, revision: revision ?? 0, data: { absent, hasSeries: !!series } });
           series?.forEach((score, pos) => rows.score_series.push({ start_number: number, pos, tenths: Math.round(score * 10) }));

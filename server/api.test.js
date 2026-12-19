@@ -178,6 +178,72 @@ test('special lineups enforce district classes, preserve individual classes and 
   assert.equal(results.find((g) => g.category === 'Schützen').scores[0].name, 'A1');
 });
 
+test('print only released cards in the permitted scope, two per A4 or single A5, including reprints', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const member = client(), club = client(), other = client(), range = client();
+  await Promise.all([login(member, '1003', '1994-01-01'), login(club, '9001'), login(other, '9004'), login(range, '9006')]);
+  const cards = '/download/cards?event=lm-siegen';
+  const day = (await club('/state?event=lm-siegen')).data;
+  const own = day.registrations['1003'].entries[0].startNumber;
+  const foreign = day.registrations['1004'].entries[0].startNumber;
+  assert.equal((await member('/download/cards')).status, 404);
+  assert.equal((await member(`${cards}&start=${foreign}`)).status, 404);
+  assert.equal((await other(cards)).status, 404);
+  assert.equal((await range(cards)).status, 403);
+  const pages = async (account, query) => {
+    const file = await account(cards + query);
+    assert.equal(file.status, 200);
+    return [...file.data.toString('latin1').matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)]
+      .map(([, w, h]) => [Math.round(Number(w)), Math.round(Number(h))]);
+  };
+  assert.deepEqual(await pages(club, ''), [[842,595], [842,595]]);
+  assert.deepEqual(await pages(club, '&paper=A5'), [[420,595], [420,595], [420,595]]);
+  assert.deepEqual(await pages(member, `&start=${own}&print=1`), [[842,595]]);
+  assert.deepEqual(await pages(club, `&start=${own}&paper=A5`), [[420,595]]);
+});
+
+test('check-in, no-show correction, range handover and scoring share one revision per start', async (t) => {
+  const { client, login } = await setup(t);
+  const member = client(), club = client(), state = client(), control = client(), range = client(), scorer = client();
+  await Promise.all([login(member, '1001'), login(club, '9001'), login(state, '9002'), login(control, '9005'),
+    login(range, '9006'), login(scorer, '9007')]);
+  const id = { number: '1001', slotId: 'lg-0900' };
+  const save = (user, revision, changes) => user('/control', 'POST', { ...id, revision, ...changes });
+  const checked = { present: true, checked: true };
+  const absent = { present: false, checked: false, absent: true };
+  const targets = '1001–1005, 1010';
+  const entries = [{ slotId: id.slotId, lane: 1, teamRequested: false }, { slotId: 'lp-1100', lane: 3, teamRequested: false }];
+  assert.equal((await member('/registration', 'PUT', { entries, status: 'submitted' })).status, 200);
+  assert.equal((await club('/review', 'POST', { number: '1001', confirm: true })).status, 200);
+  assert.equal((await save(control, 0, checked)).status, 409);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  assert.equal((await save(member, 0, checked)).status, 403);
+  assert.equal((await save(control, 0, { ...checked, absent: true })).status, 400);
+  assert.equal((await save(control, 0, absent)).status, 200);
+  assert.equal((await save(range, 1, { targets })).status, 409);
+  assert.equal((await save(control, 1, checked)).status, 200);
+  assert.equal((await save(range, 1, { targets })).status, 409);
+  assert.equal((await save(range, 2, { targets })).status, 200);
+  assert.equal((await save(control, 3, absent)).status, 409);
+  assert.equal((await save(range, 3, { targets, handover: true })).status, 200);
+  assert.equal((await save(range, 4, { targets: '999' })).status, 409);
+  assert.equal((await save(control, 4, absent)).status, 409);
+  const [first, second] = (await scorer('/state')).data.registrations['1001'].entries;
+  assert.equal(first.targets, targets);
+  assert.ok(Date.parse(first.handedOver));
+  assert.equal(first.checked, true);
+  assert.equal(second.present, undefined);
+  assert.equal((await save(range, 0, { slotId: second.slotId, targets, handover: true })).status, 400);
+  assert.equal((await save(range, 0, { slotId: second.slotId, targets, handover: true, paperChecked: true })).status, 200);
+  const score = { ...id, ...checked, absent: false, targets, series: [89,90,91] };
+  assert.equal((await scorer('/result', 'POST', { ...score, revision: 3 })).status, 409);
+  assert.equal((await scorer('/result', 'POST', { ...score, revision: 4 })).status, 200);
+  const after = (await range('/state')).data.registrations['1001'].entries[0];
+  assert.equal(after.evaluated, true);
+  assert.equal(after.series, undefined);
+  assert.equal((await member('/state')).data.registrations['1001'].entries[0].handedOver, undefined);
+});
+
 test('BM programmes distinguish targets, scoring blocks, age and manual classes', () => {
   const get = (id) => kyffhaeuserTemplates.find((d) => d.id === id);
   for (const id of ['lg', 'lp', 'lga']) {

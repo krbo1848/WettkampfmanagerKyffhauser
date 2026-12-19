@@ -24,6 +24,8 @@ Eine neue Compose-Installation verwendet PostgreSQL 17 und die Beispielsaison. D
 
 Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die sechs Termine enthalten Testbelegungen und beispielhafte Zuordnungen von Disziplinen zu Zeitrastern. Historische Meldeschlüsse werden nicht automatisch aktiviert. Hinweise zu Betrieb, Sicherung und offenen Punkten: [Betrieb](docs/BETRIEB.md) und [Projekt](docs/PROJEKT.md).
 
+**Startkarten ausprobieren:** Mit `9002` anmelden, „04.07.2026 · Landesmeisterschaft Siegen“ wählen und „Startkarten drucken (A4)“ öffnen. Einseitig auf A4 im Querformat drucken und an der gestrichelten Linie trennen. „Einzelblatt A5“ erzeugt je Start eine eigene A5-Seite. Die drei Beispielstarts sind bereits ausgewertet. Für einen vollständigen Durchlauf einen neuen Start anmelden, bestätigen und freigeben. Danach denselben Wettkampftag als `9005` (Waffenkontrolle), `9006` (Standaufsicht) und `9007` (Auswertung) aufrufen und nach der Startnummer suchen.
+
 ## Persönliche Testmeldung Siegen
 
 Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.

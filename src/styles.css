@@ -133,6 +133,9 @@ th { background: #f3f7f5; color: #37564d; }
 .start-card h3, .invoice h2 { margin: 6px 0; }
 .start-card dl { display: flex; flex-wrap: wrap; gap: 12px; }
 .start-card dd { margin: 0; font-weight: 700; }
+.start-code { float: right; width: 116px; max-width: 42%; }
+.start-card .import-form { clear: both; padding-top: 12px; }
+a.button { color: white; text-decoration: none; }
 .write-in { overflow-wrap: anywhere; }
 .invoice { padding: clamp(12px, 3vw, 35px); }
 .invoice-header, .invoice-details { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 22px; }

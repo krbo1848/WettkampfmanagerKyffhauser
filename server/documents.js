@@ -1,16 +1,21 @@
 import PDFDocument from 'pdfkit';
-import { formatDate, formatFee, formatTime, totalFee } from '../src/demo.js';
-import { formatRings, programLabel } from '../src/scoring.js';
+import { formatDate, formatFee, totalFee } from '../src/demo.js';
+import { formatRings } from '../src/scoring.js';
 import { starts, standings } from './results.js';
+import { startCards } from './startcards.js';
 
 export function pdf(res, day, user, kind, query) {
   const { event, issuer } = day.config;
-  const rows = starts(day).filter(({ member, slot }) =>
+  const rows = starts(day).filter(({ member, slot, startNumber }) =>
     (user.role !== 'member' || member.number === user.number) && (user.role !== 'club' || user.club === member.club) &&
-    (!query.number || member.number === query.number) && (!query.slot || kind !== 'cards' || slot.id === query.slot));
+    (!query.number || member.number === query.number) && (!query.slot || kind !== 'cards' || slot.id === query.slot) &&
+    (kind !== 'cards' || query.start === undefined || startNumber === query.start));
   if (!rows.length) return res.sendStatus(404);
   const doc = new PDFDocument({ size: 'A4', margin: 48, autoFirstPage: false });
-  res.attachment(`${kind}-${event.date}.pdf`);
+  if (kind === 'cards') {
+    const name = rows.length === 1 ? `Startkarte-${rows[0].startNumber}` : `Startkarten-${event.date}`;
+    res.type('pdf').set('Content-Disposition', `${query.print === '1' ? 'inline' : 'attachment'}; filename="${name}.pdf"`);
+  } else res.attachment(`${kind}-${event.date}.pdf`);
   doc.pipe(res);
   function page(title) {
     doc.addPage().font('Helvetica-Bold').fillColor('#15574b').fontSize(23).text(title);
@@ -18,14 +23,7 @@ export function pdf(res, day, user, kind, query) {
       .fontSize(11).text(event.place).moveDown();
   }
   if (kind === 'cards') {
-    for (const { member, slot, discipline, lane, category, team, targets, startNumber, program } of rows) {
-      page(`Startkarte · Nr. ${startNumber}`);
-      doc.fontSize(17).text(member.name).fontSize(13).text(`${member.club} · Nr. ${member.number}`).moveDown()
-        .text(`${discipline.name} · ${category} ${team ?? ''}`).text(`${discipline.range} · Stand ${lane}`)
-        .text(programLabel(program))
-        .text(`Kontrolle ${formatTime(slot.minutes - 30)} Uhr · Start ${formatTime(slot.minutes)} Uhr`).moveDown(2)
-        .text(`Scheibennummern: ${targets || '__________________________________'}`);
-    }
+    startCards(doc, rows, event, query.paper === 'A5');
   } else if (kind === 'clubs') {
     const clubs = new Map();
     for (const { member, registration } of rows) {

@@ -18,6 +18,9 @@ const staff = [
   { number: '9002', birthDate: '1980-01-01', name: 'Landesschießwart', role: 'state' },
   { number: '9003', birthDate: '1980-01-01', name: 'Verwaltung', role: 'admin' },
   { number: '9004', birthDate: '1980-01-01', name: 'Vereinsschießwart Beispielverein', role: 'club', club: 'Beispiel-Schützenverein' },
+  { number: '9005', birthDate: '1980-01-01', name: 'Waffenkontrolle', role: 'control' },
+  { number: '9006', birthDate: '1980-01-01', name: 'Standaufsicht', role: 'range' },
+  { number: '9007', birthDate: '1980-01-01', name: 'Auswertung', role: 'scorer' },
 ];
 const cookieName = 'kyff_demo_session';
 const sessionMs = 8 * 60 * 60 * 1000;
@@ -390,7 +393,7 @@ function teamProblems(day, root) {
 
 function editableStart(r) {
   return ['confirmed', 'released'].includes(r.registration.status) && !r.day.archived &&
-    r.day.publication !== 'final' && !r.series?.length && !r.scoringStarted && !r.absent;
+    r.day.publication !== 'final' && !r.series?.length && !r.scoringStarted && !r.absent && !r.handedOver;
 }
 
 function lineupOptions(day, root) {
@@ -484,7 +487,7 @@ function memberPlan(day, user, root) {
     eventId: day.id, configVersion: day.configVersion ?? 0, eligibleClasses,
     config: { event, blocks, slots: slots.map(({ occupied, ...s }) => s), disciplines: disciplines.map(({ classes, ...d }) => d) },
     registrations: { [user.number]: { status: reg.status, version: reg.version ?? 0, question: reg.question,
-      entries: reg.entries.map(({ series, scoringStarted, absent, present, checked, targets, ...entry }) => entry) } },
+      entries: reg.entries.map(({ series, scoringStarted, absent, present, checked, targets, handedOver, ...entry }) => entry) } },
     qualifications: Object.fromEntries(disciplines.map((d) => [d.id, qualification(day, user, d, eligibleClasses[d.id], root)])),
     weaponBookings: clubWeaponBookings(demo, user),
     external: external.filter((r) => r.member.number === user.number || (r.member.club === user.club && r.weapon) ||
@@ -522,11 +525,12 @@ function snapshot(demo, user, root) {
     if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
     if (internal) return [[number, registration]];
     if (office) return [[number, { status: registration.status, invoice: role === 'cashier' ? registration.invoice : undefined,
-      entries: registration.entries.map(({ series, scoringStarted, absent, present, checked, targets, ...entry }) => ({
-        ...entry, ...(role === 'scorer' && { series }), ...(role !== 'cashier' && { absent, present, checked, targets }),
+      entries: registration.entries.map(({ series, scoringStarted, absent, present, checked, targets, handedOver, ...entry }) => ({
+        ...entry, ...(role === 'scorer' && { series }), ...(role !== 'cashier' && { absent, present, checked, targets, handedOver,
+          evaluated: !!series?.length || !!scoringStarted }),
       })) }]];
     return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question, invoice: role === 'member' ? registration.invoice : undefined,
-      entries: registration.entries.map(({ series, scoringStarted, absent, present, checked, targets, ...entry }) => entry) }]];
+      entries: registration.entries.map(({ series, scoringStarted, absent, present, checked, targets, handedOver, ...entry }) => entry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
     [discipline.id, classFor(demo, user, discipline)])) : {};
@@ -643,7 +647,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       return null;
     }
     req.sessionToken = token;
-    const organizer = organizers.find(({ number }) => number === session.number);
+    const organizer = organizers.find(({ number }) => number === session.number && !demo.members.some((m) => m.number === number));
     if (organizer) return organizer;
     const member = demo.members.find(({ number }) => number === session.number);
     return member && member.role !== 'disabled' && member.roles.includes(session.role) ? { ...member, role: session.role } : null;
@@ -658,7 +662,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
         const previous = ['/result', '/control', '/move'].includes(req.path)
           ? demo.registrations[req.body.number]?.entries.find((e) => e.slotId === req.body.slotId) : null;
-        const before = previous && { lane: previous.lane, targets: previous.targets, series: previous.series,
+        const before = previous && { lane: previous.lane, targets: previous.targets, handedOver: previous.handedOver, series: previous.series,
           present: previous.present, checked: previous.checked, absent: previous.absent };
         if (req.path === '/reset') {
           requireRule(!mail, 'Zurücksetzen ist nur in der Demo möglich.', 403);
@@ -674,10 +678,12 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, role: user.role, action: req.path,
           championship: demo.series, before: before ?? undefined,
           days: req.path === '/selection' ? req.body.days.map((d) => d.id) : undefined,
+          paperChecked: req.path === '/control' && user.role === 'range' && entry?.handedOver &&
+            !entry.checked && req.body.paperChecked === true ? true : undefined,
           lineup: req.path === '/lineup' ? { previous: req.body.previous, selected: req.body.selected, reason: req.body.reason,
             verified: req.body.verified, ...(!req.body.previous.length && { team: req.body.team, category: req.body.category,
               district: req.body.team.startsWith('K') ? req.body.district.trim() : undefined }) } : undefined,
-          after: before && entry ? { lane: entry.lane, targets: entry.targets, series: entry.series,
+          after: before && entry ? { lane: entry.lane, targets: entry.targets, handedOver: entry.handedOver, series: entry.series,
             present: entry.present, checked: entry.checked, absent: entry.absent, slot: entry.slotId } : undefined,
           startNumber: entry?.startNumber, revision: entry?.revision,
           series: req.path === '/result' ? entry?.series : undefined,
@@ -737,7 +743,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const attempt = attempts.get(ip) ?? { count: 0, expires: now + 60_000 };
     requireRule(attempt.count < 12, 'Zu viele Anmeldeversuche. Bitte warte eine Minute.', 429);
     const { number, birthDate, code } = req.body ?? {};
-    const member = [...organizers, ...demo.members].find((entry) => entry.number === number && entry.birthDate === birthDate && entry.role !== 'disabled');
+    const account = demo.members.find((entry) => entry.number === number) ?? organizers.find((entry) => entry.number === number);
+    const member = account && account.birthDate === birthDate && account.role !== 'disabled' ? account : null;
     if (mail && !code) {
       attempts.set(ip, { ...attempt, count: attempt.count + 1 });
       if (member) void codes.issue(member);
@@ -794,7 +801,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const entry = reg?.entries.find((item) => item.slotId === body.slotId);
     const next = day.config.slots.find((item) => item.id === body.nextSlot);
     requireRule(entry && reg.status !== 'draft' && next && next.disciplineId === resolveEntry(entry, day.config).discipline.id &&
-      !entry.present && !entry.series?.length && !entry.absent && !day.publication, 'Dieser Start kann nicht verschoben werden.', 409);
+      !entry.present && !entry.targets && !entry.handedOver && !entry.series?.length && !entry.scoringStarted &&
+      !entry.absent && !day.publication, 'Dieser Start kann nicht verschoben werden.', 409);
     const member = day.members.find((item) => item.number === body.number);
     delete day.registrations[body.number];
     Object.assign(entry, { slotId: next.id, lane: body.lane });
@@ -985,14 +993,22 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.post('/control', mutate(['control', 'range'], (day, user, body) => {
     const reg = day.registrations[body.number];
     const entry = reg?.entries.find((item) => item.slotId === body.slotId);
-    requireRule(entry && reg.status === 'released' && day.publication !== 'final' && !entry.series?.length && !entry.absent &&
+    requireRule(entry && reg.status === 'released' && day.publication !== 'final' && !entry.series?.length && !entry.scoringStarted &&
       (body.revision ?? 0) === (entry.revision ?? 0), 'Dieser Start wurde bereits bearbeitet. Bitte neu prüfen.', 409);
     if (user.role === 'range') {
-      requireRule(typeof body.targets === 'string' && body.targets.length <= 120, 'Bitte Scheibennummern prüfen.');
-      entry.targets = body.targets;
+      requireRule(!entry.absent && !entry.handedOver, 'Nicht angetreten oder bereits an die Auswertung übergeben.', 409);
+      requireRule(typeof body.targets === 'string' && body.targets.length <= 120 && body.targets.trim(), 'Bitte Scheibennummern eintragen.');
+      entry.targets = body.targets.trim();
+      if (body.handover === true) {
+        requireRule(entry.checked || body.paperChecked === true, 'Bitte die Waffenkontrolle auf der Startkarte prüfen.');
+        entry.handedOver = new Date().toISOString();
+      }
     } else {
-      requireRule(typeof body.checked === 'boolean' && typeof body.present === 'boolean' && (!body.checked || body.present), 'Bitte zuerst die Anwesenheit bestätigen.');
-      Object.assign(entry, { checked: body.checked, present: body.present });
+      const { present, checked, absent = false } = body;
+      requireRule(!entry.handedOver && !(absent && entry.targets), 'Für diesen Start liegen bereits Scheiben vor.', 409);
+      requireRule([present, checked, absent].every((v) => typeof v === 'boolean') && (!checked || present) &&
+        !(absent && present), 'Bitte Anwesenheit und Waffenkontrolle prüfen.');
+      Object.assign(entry, { checked, present, absent });
     }
     entry.revision = (entry.revision ?? 0) + 1;
   }));

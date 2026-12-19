@@ -7,6 +7,15 @@ export function download(demo, kind, extra = {}) {
   return `/api/download/${kind}?${new URLSearchParams({ event: demo.eventId, ...extra })}`;
 }
 
+export function CardPrint({ demo, start, primary = false }) {
+  const query = start ? { start, print: '1' } : { print: '1' };
+  return <div className="import-form print-controls">
+    <a className={primary ? 'button' : undefined} target="_blank" rel="noopener" href={download(demo, 'cards', query)}>
+      {start ? `Nr. ${start} nachdrucken` : 'Startkarten drucken'} (A4)</a>
+    <a target="_blank" rel="noopener" href={download(demo, 'cards', { ...query, paper: 'A5' })}>Einzelblatt A5</a>
+  </div>;
+}
+
 function data(e) {
   e.preventDefault();
   return Object.fromEntries(new FormData(e.currentTarget));
@@ -23,7 +32,7 @@ export function championshipGroups(demo) {
 
 function AuditChange({ value }) {
   return <span>Stand {value.lane} · {value.present ? 'anwesend' : 'nicht anwesend'} · {value.checked ? 'kontrolliert' : 'nicht kontrolliert'}
-    {value.targets && ` · Scheiben ${value.targets}`} · {value.absent ? 'nicht angetreten' : value.series?.join(' / ') || 'noch keine Ringe'}</span>;
+    {value.targets && ` · Scheiben ${value.targets}`}{value.handedOver && ' · übergeben'} · {value.absent ? 'nicht angetreten' : value.series?.join(' / ') || 'noch keine Ringe'}</span>;
 }
 
 export function Calendar({ demo, command, selectDay }) {
@@ -111,6 +120,7 @@ export function Calendar({ demo, command, selectDay }) {
           <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
           {item.before && item.after ? <>
             <p>Vorher: <AuditChange value={item.before} /></p><p>Danach: <AuditChange value={item.after} /></p>
+            {item.paperChecked && <p>Standaufsicht hat den Kontrollvermerk auf der Papierkarte geprüft.</p>}
           </> : item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')}
         </div>)}
       </details>
@@ -223,6 +233,8 @@ function ResultForm({ row, command }) {
     }
   }}>
     <p><strong>{programLabel(p)}</strong> · {p.version}</p>
+    {row.handedOver && <p>Am Stand übergeben: {new Date(row.handedOver).toLocaleString('de-DE')} · Scheiben {row.targets}</p>}
+    {row.handedOver && !row.checked && <p className="notice">Bitte Anwesenheit und Waffenkontrolle von der Papierkarte übernehmen.</p>}
     <p>Höchstens {formatRings(maxBlock(p), p)} Ringe je Serie.</p>
     <div className="import-form">
       {[['present', 'Anwesend'], ['checked', 'Waffenkontrolle'], ['absent', 'Nicht angetreten']].map(([key, title]) =>
@@ -273,43 +285,109 @@ function LaneTable({ demo, rows }) {
   </details>;
 }
 
+function stationStatus(row) {
+  if (row.absent) return 'Nicht angetreten';
+  if (row.evaluated || row.series?.length || row.scoringStarted) return 'In Auswertung';
+  if (row.handedOver) return 'Übergeben';
+  if (row.targets) return 'Scheiben erfasst';
+  if (row.checked) return 'Waffe geprüft';
+  return row.present ? 'Anwesend' : 'Anwesenheit offen';
+}
+
+function StationForm({ row, role, command, locked }) {
+  const [edit, setEdit] = useState(null);
+  const [notice, setNotice] = useState('');
+  const current = edit ?? row;
+  const stale = edit && edit.revision !== row.revision;
+  const range = role === 'range';
+  function update(values) {
+    setNotice('');
+    setEdit({ ...current, ...values });
+  }
+  async function save(changes) {
+    if (await command('/control', { number: row.member.number, slotId: row.slot.id, revision: current.revision, ...changes })) {
+      setEdit(null);
+      setNotice(changes.handover ? 'Übergabe gespeichert.' : 'Gespeichert.');
+    }
+  }
+  const readOnly = locked || row.evaluated || row.handedOver || (range && row.absent);
+  return <>
+    <p>{row.checked ? 'Waffenkontrolle in Ordnung' : 'Keine digitale Waffenkontrolle'}
+      {row.targets && ` · Scheiben ${row.targets}`}{row.handedOver && ` · Übergabe ${new Date(row.handedOver).toLocaleString('de-DE')}`}</p>
+    {stale && <p role="alert">Dieser Start wurde inzwischen geändert. <button className="text-button" onClick={() => setEdit(null)}>Aktuellen Stand laden</button></p>}
+    {!readOnly && (range ? <form onSubmit={(e) => {
+      e.preventDefault();
+      const handover = e.nativeEvent.submitter?.value === 'handover';
+      if (handover && !window.confirm('Startkarte und Scheiben an das Auswertungsbüro übergeben?')) return;
+      save({ targets: current.targets, handover, paperChecked: !!current.paperChecked });
+    }}>
+      <div className="fields"><label>Scheibennummern<input required maxLength={120} value={current.targets ?? ''}
+        placeholder="z. B. 101–106, 109" onChange={(e) => update({ targets: e.target.value })} /></label></div>
+      {!row.checked && <label className="checkbox"><input type="checkbox" checked={!!current.paperChecked}
+        onChange={(e) => update({ paperChecked: e.target.checked })} />Waffenkontrolle auf der Papierkarte bestätigt</label>}
+      <div className="panel-actions">
+        <button className="secondary" disabled={stale}>Scheiben speichern</button>
+        <button className="button" value="handover" disabled={stale || !(row.checked || current.paperChecked)}>An Auswertung übergeben</button>
+      </div>
+    </form> : <div className="import-form">
+      <button className="secondary" disabled={row.present && !row.checked} onClick={() => save({ present: true, checked: false })}>
+        {row.checked ? 'Kontrolle zurücknehmen' : 'Anwesend'}</button>
+      <button className="button" disabled={row.checked} onClick={() => save({ present: true, checked: true })}>Anwesend und Waffe geprüft</button>
+      {!row.targets && <button className="text-button" onClick={() => {
+        if (row.absent || window.confirm(`${row.member.name} für diesen Start als nicht angetreten melden?`))
+          save({ present: false, checked: false, absent: !row.absent });
+      }}>{row.absent ? 'Nichtantritt aufheben' : 'Nicht angetreten'}</button>}
+    </div>)}
+    {notice && <p role="status">{notice}</p>}
+  </>;
+}
+
 export function Operations({ demo, command }) {
   const { role } = demo.session;
   const admin = role === 'admin';
   const [view, setView] = useState(role === 'cashier' ? 'Rechnungen' : role === 'scorer' ? 'Kontrolle & Ringe' : 'Standplan');
   const [filter, setFilter] = useState('');
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const station = role === 'control' || role === 'range';
   const rows = demo.members.flatMap((member) => {
     const reg = demo.registrations[member.number];
     return (reg?.entries ?? []).map((entry) => ({ member, reg, ...resolveEntry(entry, demo.config) }));
   }).sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
   const released = rows.filter(({ reg }) => reg.status === 'released');
-  const visible = rows.filter((row) => [row.member.name, row.member.club, row.discipline.name, row.category, formatTime(row.slot.minutes), row.startNumber ?? '']
-    .some((value) => value.toLowerCase().includes(filter.toLowerCase())));
+  const open = (r) => !r.absent && !r.evaluated && !r.handedOver && (role === 'range' || !r.checked);
+  const search = filter.trim().toLowerCase();
+  const exact = /^\d{6,}$/.test(search);
+  const visible = rows.filter((row) => exact ? row.startNumber === search :
+    (!station || !onlyOpen || open(row)) && [row.member.name, row.member.club, row.discipline.name, row.category, formatTime(row.slot.minutes), row.startNumber ?? '']
+      .some((value) => value.toLowerCase().includes(search)));
   return <>
     <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
     {admin && <nav className="config-nav spaced">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
       <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
     {view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
       <div className="import-form">
-        {(admin || role === 'state') && !!released.length && <a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>}
+        {(admin || role === 'state') && !!released.length && <CardPrint demo={demo} />}
         {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
       </div>
-      {!rows.length && <p>Noch keine eingereichten Meldungen.</p>}
-      {view === 'Standplan' && <LaneTable demo={demo} rows={rows} />}
-      {view !== 'Rechnungen' && <div className="fields"><label>Startnummer oder Name<input type="search" placeholder="z. B. 000123" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>}
-      {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.member.number + r.slot.id}>
+      {!rows.length && <p>{station || role === 'scorer' ? 'Für diesen Tag sind keine Starts freigegeben.' : 'Noch keine eingereichten Meldungen.'}</p>}
+      {view === 'Standplan' && !station && <LaneTable demo={demo} rows={rows} />}
+      {view === 'Standplan' && !!released.length && <>
+        <h2>Wettkampftag · {formatDate(demo.config.event.date)}</h2>
+        <p>Starts: {released.length} · Anwesend: {released.filter((r) => r.present).length} · Waffe geprüft: {released.filter((r) => r.checked).length}
+          {' '}· Nicht angetreten: {released.filter((r) => r.absent).length} · Übergeben: {released.filter((r) => r.handedOver).length}</p>
+        {station && <label className="checkbox"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} />
+          Nur offene {role === 'control' ? 'Kontrollen' : 'Übergaben'} ({released.filter(open).length})</label>}
+      </>}
+      {view !== 'Rechnungen' && <>
+        <div className="fields"><label>Startnummer oder Name<input type="search" placeholder="z. B. 000123" value={filter}
+          onFocus={(e) => e.target.select()} onChange={(e) => setFilter(e.target.value)} /></label></div>
+        {search && !visible.length && <p role="status">Kein passender Start. Bitte Wettkampftag und Startnummer prüfen.</p>}
+      </>}
+      {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.startNumber} open={exact}>
         <summary><strong>{formatTime(r.slot.minutes)} · {r.discipline.range} · Stand {r.lane}</strong> — {r.member.name} · {r.discipline.name}
-          <small>Nr. {r.startNumber} · {r.member.club} · {r.category} · {r.team} {r.weapon} · {statusLabels[r.reg.status]}</small></summary>
-        {(admin || role === 'state') && r.reg.status === 'released' && <a href={download(demo, 'cards', { number: r.member.number, slot: r.slot.id })}>Startkarte</a>}
-        {['range', 'control'].includes(role) && !demo.archived && demo.publication !== 'final' && <form key={r.revision} onSubmit={(e) => {
-          const v = data(e);
-          command('/control', { number: r.member.number, slotId: r.slot.id, revision: r.revision, targets: v.targets, present: !!v.present, checked: !!v.checked });
-        }}>
-          {role === 'range' ? <label>Scheibennummern <input name="targets" defaultValue={r.targets} maxLength="120" /></label> :
-            <><label className="checkbox"><input type="checkbox" name="present" defaultChecked={r.present} />Anwesend</label>
-              <label className="checkbox"><input type="checkbox" name="checked" defaultChecked={r.checked} />Waffe geprüft</label></>}
-          <button className="button">Speichern</button>
-        </form>}
+          <small>Nr. {r.startNumber} · {r.member.club} · {r.category}{r.team && ` · ${r.team}`}{r.weapon && ` · ${r.weapon}`} · {r.reg.status === 'released' ? stationStatus(r) : statusLabels[r.reg.status]}</small></summary>
+        {(admin || role === 'state') && r.reg.status === 'released' && <CardPrint demo={demo} start={r.startNumber} />}
+        {station && <StationForm row={r} role={role} command={command} locked={demo.archived || demo.publication === 'final'} />}
         {role === 'state' && !demo.archived && demo.publication === 'internal' && <form onSubmit={(e) => {
           const v = data(e);
           command('/move', { number: r.member.number, slotId: r.slot.id, nextSlot: v.nextSlot, lane: Number(v.lane) });
@@ -323,9 +401,9 @@ export function Operations({ demo, command }) {
       </details>)}
       {view === 'Kontrolle & Ringe' && <>
         <p>Nur freigegebene Starts. Serien in Schussreihenfolge eintragen. Eine leere Eingabe speichert nur die Kontrolle.</p>
-        {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.member.number + r.slot.id} className="office-row">
+        {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.startNumber} className="office-row" open={exact}>
           <summary>Nr. {r.startNumber} · {formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
-            complete(r) ? `${formatRings(sum(r.series), r.program)} Ringe` : r.series?.length ? `${r.series.length} von ${r.program.blocks} Serien` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
+            complete(r) ? `${formatRings(sum(r.series), r.program)} Ringe` : r.series?.length ? `${r.series.length} von ${r.program.blocks} Serien` : stationStatus(r)}</summary>
           {demo.publication !== 'final' && !demo.archived ? <ResultForm row={r} command={command} /> : <p>Wertung abgeschlossen.</p>}
         </details>)}
       </>}
