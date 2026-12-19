@@ -11,6 +11,7 @@ import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, toda
 import { board, starts, teamLeader, teams } from './results.js';
 import { archive, resultPdf, templateFor } from './awards.js';
 import { balance, matchInvoice } from '../src/billing.js';
+import { inspectRules, ruleProfile } from '../src/rulebook.js';
 import { checkDevice, deviceTypes } from '../src/device.js';
 import { closingReview, isFederal, plusFortnight, resultDays, resultView } from './publication.js';
 import { complete, decisions, duplicateTargets, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
@@ -157,6 +158,25 @@ function validateConfig(config) {
   }
 }
 
+function reviewedRules(championship, config, review, user) {
+  const report = inspectRules(ruleProfile(championship), config);
+  requireRule(review?.confirmed === true && isText(review.authority),
+    'Bitte die Regelübersicht prüfen und die verantwortliche Stelle angeben.');
+  requireRule(!report.deadlines.length || isText(review.deadlineDecision),
+    'Bitte die Entscheidung zu den Fristen dokumentieren.');
+  for (const row of report.disciplines) {
+    const decision = review.decisions?.[row.id];
+    row.blocked = decision?.blocked === true;
+    if (row.blocked) continue;
+    requireRule(!row.issues.length || isText(decision?.reason),
+      `${config.disciplines.find((d) => d.id === row.id).name}: Entscheidung mit Fundstelle angeben oder Disziplin zurückstellen.`);
+    if (isText(decision?.reason)) row.reason = decision.reason.trim();
+  }
+  requireRule(report.disciplines.some((d) => !d.blocked), 'Mindestens eine Disziplin muss freigegeben sein.');
+  return { ...report, authority: review.authority.trim(), actor: user.number, at: new Date().toISOString(),
+    ...(report.deadlines.length && { deadlineDecision: review.deadlineDecision.trim() }) };
+}
+
 function addMembers(demo, additions, organizers, mail) {
   requireRule(Array.isArray(additions) && additions.length > 0 && additions.length <= 1000, 'Bitte bis zu 1.000 Mitglieder pro Datei importieren.');
   const numbers = new Set([...demo.members, ...organizers].map(({ number }) => number));
@@ -223,8 +243,13 @@ function qualification(demo, member, discipline, category, root) {
   const teamOnly = !individual && teamScore !== null && teamScore >= teamMinimum;
   const proof = compatible && exception.approved ? 'Sonderzulassung' : manual != null ? 'Externer Nachweis' :
     score != null ? 'Endgültiges Ergebnis' : minimum ? 'Nachweis fehlt' : 'Kein Einzellimit';
+  const review = demo.ruleReview?.disciplines.find((d) => d.id === discipline.id);
+  const condition = review?.conditions.find((c) => c.name === category);
   return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum, score: manual ?? score,
-    proof, teamScore, teamOnly, passed: individual || teamOnly };
+    proof, teamScore, teamOnly, passed: !review?.blocked && (individual || teamOnly),
+    ...(review && { blocked: review.blocked, reference: review.reference, condition,
+      age: Number(demo.config.event.date.slice(0, 4)) - Number(member.birthDate.slice(0, 4)),
+      min: rule?.min, max: rule?.max, manual: rule?.manual, minAgeOnDate: rule?.minAgeOnDate }) };
 }
 
 function saveRegistration(demo, member, payload, root, late = false) {
@@ -251,6 +276,7 @@ function saveRegistration(demo, member, payload, root, late = false) {
     const category = classFor(demo, member, discipline);
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
     const check = qualification(demo, member, discipline, category, root);
+    requireRule(!check.blocked, `${discipline.name}: Die Wettkampfleitung prüft noch die Regeln.`, 409);
     requireRule(removingOnly || check.passed, `${discipline.name}: Qualifikation fehlt (${check.minimum} Ringe).`, 409);
     requireRule(removingOnly || !check.teamOnly || entry.teamRequested, 'Nur mit der qualifizierten Mannschaft möglich.', 409);
     const code = entry.weapon ?? '';
@@ -353,6 +379,9 @@ function clubTasks(day, reviewer, root) {
     const issue = group[0].district ? '' : teamIssue(group, root);
     if (issue) for (const r of group) if (r.day.id === day.id) issues[r.member.number] = issue;
   }
+  for (const r of rows) {
+    if (r.day.id === day.id && r.registration.ruleCheck) issues[r.member.number] = 'Regelnachtrag einzeln prüfen';
+  }
   const summary = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.archived).map((d) => {
     const registrations = root.members.filter((m) => m.club === reviewer.club)
       .map((m) => d.registrations[m.number]).filter(Boolean);
@@ -375,7 +404,7 @@ function checkUnlocked(day, reg, root) {
   requireRule(!locked, 'Ein Mannschaftsstart wurde bereits freigegeben. Bitte den Landesschießwart kontaktieren.', 409);
 }
 
-function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sendBack, reopen, question } = {}, root) {
+function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sendBack, reopen, question, ruleCheck } = {}, root) {
   const member = demo.members.find((entry) => entry.number === number);
   requireRule(member && member.club === reviewer.club, 'Diese Meldung gehört nicht zu deinem Verein.', 403);
   const registration = demo.registrations[number];
@@ -398,6 +427,9 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
   }
   requireRule(registration?.status === 'submitted', 'Die Meldung ist nicht mehr in Prüfung.', 409);
   if (confirm === true) {
+    requireRule(!registration.ruleCheck || registration.ruleCheck === ruleCheck,
+      'Bitte zuerst den aktuellen Regelnachtrag lesen und einzeln bestätigen.', 409);
+    delete registration.ruleCheck;
     registration.status = 'confirmed';
     return;
   }
@@ -520,6 +552,7 @@ function personalDay(day, number) {
   if (!reg?.entries.length) return {};
   const starts = reg.entries.map((entry) => resolveEntry(entry, day.config));
   return {
+    hasRuleNote: day.ruleNotes?.some((note) => starts.some((s) => note.id === s.discipline.id)),
     question: !!reg.question, status: reg.status, count: starts.length,
     firstStart: Math.min(...starts.map((s) => s.slot.minutes)),
     amount: starts.reduce((total, s) => total + s.discipline.fee, 0),
@@ -535,6 +568,8 @@ function lanePlan(day) {
   return lanePlans.get(day.registrations);
 }
 
+const publicRuleNotes = (day) => day.ruleNotes?.map(({ actor, affected, ...note }) => note);
+
 function memberPlan(day, user, root) {
   const demo = { ...day, members: root.members };
   const reg = day.registrations[user.number] ?? emptyRegistration;
@@ -543,7 +578,7 @@ function memberPlan(day, user, root) {
   const external = root.events.filter((d) => d.id !== day.id && !d.unpublished && d.config.event.date === event.date)
     .flatMap((d) => starts({ ...d, members: root.members }, ['submitted', 'confirmed', 'released']));
   return {
-    eventId: day.id, configVersion: day.configVersion ?? 0, eligibleClasses,
+    eventId: day.id, configVersion: day.configVersion ?? 0, eligibleClasses, ruleNotes: publicRuleNotes(day),
     config: { event, blocks, slots: slots.map(({ occupied, ...s }) => s), disciplines: disciplines.map(({ classes, ...d }) => d) },
     registrations: { [user.number]: { status: reg.status, version: reg.version ?? 0, question: reg.question,
       entries: reg.entries.map(publicEntry) } },
@@ -591,7 +626,7 @@ function snapshot(demo, user, root) {
           targets: entry.targets, handedOver: entry.handedOver, evaluated: !!entry.series?.length || !!entry.scoringStarted }),
       })) }]];
     const invoice = registration.invoice;
-    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question,
+    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question, ruleCheck: registration.ruleCheck,
       invoice: role === 'member' && invoice ? { number: invoice.number, date: invoice.date, due: invoice.due, paid: invoice.paid,
         cancelled: invoice.cancelled && { number: invoice.cancelled.number, date: invoice.cancelled.date, reason: invoice.cancelled.reason },
         ...balance(registration, demo.config) } : undefined,
@@ -640,6 +675,12 @@ function snapshot(demo, user, root) {
     audit: admin ? root.audit.slice(-50).reverse() : undefined,
     exceptions: admin ? demo.exceptions : undefined,
     ruleHistory: admin ? demo.ruleHistory : undefined,
+    ruleReview: internal ? demo.ruleReview : undefined,
+    ruleNotes: internal ? demo.ruleNotes : user ? publicRuleNotes(demo) : undefined,
+    blockedDisciplines: role === 'club' || role === 'state' ? demo.ruleReview?.disciplines.filter((d) => d.blocked).map((d) => d.id) : undefined,
+    ruleStarts: admin && demo.ruleReview ? Object.values(demo.registrations).flatMap((reg) => reg.entries.map((entry) => ({
+      id: resolveEntry(entry, demo.config).discipline.id, number: entry.startNumber, status: reg.status,
+    }))) : undefined,
     publication: demo.publication ?? 'internal',
     qualifications: role === 'member' ? Object.fromEntries(demo.config.disciplines.map((d) =>
       [d.id, qualification(demo, user, d, eligibleClasses[d.id], root)])) : {},
@@ -953,7 +994,41 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     root.sequence = nextInvoice(root) - 1;
     demo.registrations = releasePlan(demo, () => ++root.sequence).registrations;
   }));
-  app.put('/config', mutate('admin', (demo, user, { configVersion, ...config }, root) => {
+  app.post('/rule-note', mutate('admin', (day, user, { configVersion, id, text, source, affected }, root) => {
+    const discipline = day.config.disciplines.find((d) => d.id === id);
+    requireRule(discipline && day.ruleReview?.disciplines.some((d) => d.id === id && !d.blocked) &&
+      configVersion === day.configVersion && !expired(day.config.event.reviewUntil) && !day.publication &&
+      !Object.values(day.registrations).some((reg) => reg.status === 'released'),
+    'Regelstand geändert, Prüffrist abgelaufen oder Startplan bereits freigegeben.', 409);
+    requireRule(isText(text) && isText(source), 'Bitte Nachtrag und Beschluss mit Fundstelle angeben.');
+    const numbers = [];
+    for (const reg of Object.values(day.registrations)) {
+      const entry = reg.entries.find((e) => resolveEntry(e, day.config).discipline.id === id);
+      if (!entry) continue;
+      numbers.push(entry.startNumber);
+      if (reg.status === 'draft') continue;
+      checkUnlocked(day, reg, root);
+      reg.status = 'submitted';
+      reg.ruleCheck = configVersion + 1;
+      reg.version = (reg.version ?? 0) + 1;
+    }
+    requireRule(numbers.length && Array.isArray(affected) && isDeepStrictEqual(numbers.sort(), [...affected].sort()),
+      'Die betroffenen Starts haben sich geändert. Bitte nochmals prüfen.', 409);
+    day.ruleNotes = [...(day.ruleNotes ?? []), { version: ++day.configVersion, id, name: discipline.name,
+      text: text.trim(), source: source.trim(), actor: user.number, at: new Date().toISOString(), affected: numbers }];
+  }));
+  app.post('/rule-clearance', mutate('admin', (day, user, { configVersion, id, reason }) => {
+    const item = day.ruleReview?.disciplines.find((d) => d.id === id);
+    requireRule(item?.blocked && configVersion === day.configVersion && !day.publication &&
+      !Object.values(day.registrations).some((r) => r.status === 'released'),
+    'Regelstand geändert oder Startplan bereits freigegeben.', 409);
+    requireRule(isText(reason), 'Bitte Entscheidung mit Fundstelle und verantwortlicher Stelle angeben.');
+    day.ruleHistory = [...(day.ruleHistory ?? []), { version: configVersion, actor: user.number,
+      replacedAt: new Date().toISOString(), disciplines: day.config.disciplines, review: structuredClone(day.ruleReview) }];
+    Object.assign(item, { blocked: false, reason: reason.trim(), actor: user.number, at: new Date().toISOString() });
+    day.configVersion++;
+  }));
+  app.put('/config', mutate('admin', (demo, user, { configVersion, review, ...config }, root) => {
     requireRule(configVersion === undefined || configVersion === (demo.configVersion ?? 0),
       'Die Einstellungen wurden inzwischen geändert. Bitte öffne den Termin erneut.', 409);
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
@@ -975,11 +1050,19 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       `Dieser Tag gehört zur Saison ${championship.year}. Für ein anderes Jahr bitte eine neue Meisterschaft anlegen.`);
     requireRule(!root.events.some((d) => d.id !== demo.id && ['title', 'place', 'date'].every((key) =>
       d.config.event[key] === config.event[key])), 'Dieser Termin besteht bereits. Bitte Name, Ort oder Datum ändern.', 409);
-    const rules = (settings) => settings.disciplines.map(({ id, name, classes, program }) => ({ id, name, classes, program }));
-    const previousRules = rules(demo.config);
-    if (!isDeepStrictEqual(previousRules, rules(config))) {
+    if (review || demo.ruleReview || (demo.unpublished && championship.kind !== 'Sonstiger Wettkampf')) {
+      requireRule(configVersion === (demo.configVersion ?? 0), 'Bitte die aktuelle Regelübersicht öffnen.', 409);
+      const next = reviewedRules(championship, config, review, user);
+      if (demo.ruleReview) {
+        requireRule(isText(review.change), 'Bitte die Änderung am Regelstand begründen.');
+        next.change = review.change.trim();
+      }
+      if (!demo.unpublished) demo.ruleHistory = [...(demo.ruleHistory ?? []), { version: demo.configVersion ?? 0,
+        replacedAt: next.at, actor: user.number, disciplines: demo.config.disciplines, event: demo.config.event, review: demo.ruleReview }];
+      demo.ruleReview = next;
+    } else if (!isDeepStrictEqual(demo.config.disciplines, config.disciplines)) {
       demo.ruleHistory = [...(demo.ruleHistory ?? []), { version: demo.configVersion ?? 0,
-        replacedAt: new Date().toISOString(), actor: user.number, disciplines: previousRules }];
+        replacedAt: new Date().toISOString(), actor: user.number, disciplines: demo.config.disciplines }];
     }
     demo.config = config;
     demo.configVersion = (demo.configVersion ?? 0) + 1;

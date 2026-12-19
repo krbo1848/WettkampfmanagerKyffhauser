@@ -158,6 +158,7 @@ const auditLabels = {
   '/archive': 'Archivstatus geändert', '/reset': 'Demo zurückgesetzt', '/members': 'Mitglieder importiert',
   '/qualification': 'Qualifikation geändert', '/member-division': 'Wertungsgruppe geändert',
   '/suggest': 'Mannschaften vorgeschlagen', '/announcement': 'Ausschreibung gespeichert',
+  '/rule-note': 'Regelnachtrag veröffentlicht', '/rule-clearance': 'Disziplin nach Prüfung freigegeben',
 };
 
 export function Qualifications({ demo, command }) {
@@ -212,6 +213,7 @@ export function ProxyForm({ demo, command }) {
       {entries.map((key, i) => <div className="fields" key={key}>
         <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.map((slot) => {
           const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
+          if (demo.blockedDisciplines?.includes(d.id)) return <option key={slot.id} disabled>{d.name} · Regeln in Prüfung</option>;
           const free = Array.from({ length: d.capacity }, (_, j) => j + (d.firstLane ?? 1)).filter((lane) => !demo.occupiedBySlot[slot.id].includes(lane));
           return <option key={slot.id} value={slot.id} disabled={!free.length}>{d.name} · {formatTime(slot.minutes)} · frei: {free.join(', ')}</option>;
         })}</select></label>

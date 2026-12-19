@@ -45,10 +45,12 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 
 ### Phase 11 – Ausschreibungen und verbindliche Regeln
 
+**Stand 20.12.2026:** [Technische Regelprüfung und Prüffälle](PROJEKT.md#phase-11--regelprüfung). Fachliche Abnahme der Vorlagen durch die Wettkampfleitung steht aus.
+
 - [ ] Sportordnung, aktuelle Ausschreibung und Verbandsentscheidungen je Saison und Ebene hinterlegen. Je Regel Fundstelle, Geltungsbereich, Stand und verantwortliche Freigabe dokumentieren.
 - [ ] Für LM und BM 2026 je eine geprüfte Vorlage erstellen. Disziplin, Anschlag, Klasse, Geschlecht, Altersstichtag, Nachweise, Schusszahl, Zeit, Scheiben, Wertung, Gebühren und Qualifikationsweg vergleichen.
-- [ ] Abweichungen sichtbar machen. Ungeklärte Fälle nur im betroffenen Bereich sperren und mit Begründung zur Entscheidung vorlegen. Keine stillen Annahmen bei widersprüchlichen Jahrgängen oder Fristen.
-- [ ] Vor Veröffentlichung eine verständliche Übersicht der geltenden Regeln erzeugen. Spätere Änderungen mit betroffenen Starts, Benachrichtigung und erneuter Prüfung dokumentieren. Altbestände erhalten.
+- [x] Abweichungen sichtbar machen. Ungeklärte Fälle nur im betroffenen Bereich sperren und mit Begründung zur Entscheidung vorlegen. Keine stillen Annahmen bei widersprüchlichen Jahrgängen oder Fristen.
+- [x] Vor Veröffentlichung eine verständliche Übersicht der geltenden Regeln erzeugen. Spätere Änderungen mit betroffenen Starts, Benachrichtigung und erneuter Prüfung dokumentieren. Altbestände erhalten.
 
 **Abnahme:** Die Wettkampfleitung kann für einen konkreten Teilnehmer erklären, warum er starten darf, welches Programm gilt und wo die Regel steht. Eine neue Saison verändert kein Vorjahresergebnis.
 

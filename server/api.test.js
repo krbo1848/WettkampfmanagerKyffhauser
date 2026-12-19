@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { createApi, createPostgresApi } from './api.js';
 import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
+import { inspectRules, ruleProfile } from '../src/rulebook.js';
 import { standplans } from '../src/standplans.js';
 import { loadSeason } from './season.js';
 import { withLimits } from '../src/limits.js';
@@ -180,6 +181,90 @@ test('one submission across venues: stale data, duplicate starts and a lost lane
   assert.ok(result.every((d) => !d.registrations['1006']));
 });
 
+function reviewed({ config, configVersion }) {
+  return { ...config, configVersion, review: { confirmed: true, authority: 'Testleitung',
+    deadlineDecision: 'Testtermin gemäß Testausschreibung', decisions: Object.fromEntries(
+      config.disciplines.map((d) => [d.id, { reason: 'Testausschreibung Abschnitt 1' }])) } };
+}
+
+test('LM and BM references separate scoring, limits, target counts and dates', () => {
+  const lm = ruleProfile({ kind: 'Landesmeisterschaft', year: 2026 });
+  const bm = ruleProfile({ kind: 'Bundesmeisterschaft', year: 2026 });
+  const template = (p, id) => p.templates.find((d) => d.id === id);
+  assert.equal(template(lm, 'lga').program.mode, 'whole');
+  assert.equal(template(bm, 'lga').program.mode, 'tenth');
+  assert.equal(template(bm, 'lga').classes.find((c) => c.name === 'Damen').minimum, 285.1);
+  assert.equal(template(lm, 'lga').classes.find((c) => c.name === 'Damen').minimum, undefined);
+  assert.equal(template(lm, 'uhr'), undefined);
+  for (const [profile, minutes, targets] of [[lm, 20, 2], [bm, 35, 4]]) {
+    const report = inspectRules(profile, { event: { date: '2026-09-12' }, disciplines: [template(profile, 'gk-l3-su')] });
+    const course = report.disciplines[0].conditions[0];
+    assert.equal(course.minutes, minutes);
+    assert.equal(course.targets, targets);
+    if (profile === bm) assert.match(report.deadlines[0], /15.08.2026/);
+  }
+});
+
+test('rule clearance protects publication, blocks only the disputed discipline and preserves the earlier review', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), member = client();
+  await Promise.all([login(admin, '9003'), login(member, '1001')]);
+  const { data } = await admin('/copy', 'POST', { date: '2026-06-27', place: 'Test', title: 'Regeltest', kind: 'Landesmeisterschaft' });
+  const day = `?event=${data.eventId}`;
+  const payload = reviewed(data);
+  const save = () => admin('/config' + day, 'PUT', payload);
+  delete payload.review.decisions.lg;
+  assert.equal((await save()).status, 400);
+  payload.review.decisions.lg = { blocked: true };
+  payload.review.deadlineDecision = '';
+  assert.equal((await save()).status, 400);
+  payload.review.deadlineDecision = 'Test ohne Meldeschluss';
+  assert.equal((await save()).status, 200);
+  const plan = (await member('/state' + day)).data;
+  assert.equal(plan.qualifications.lg.blocked, true);
+  assert.equal(plan.qualifications.lp.age, 46);
+  assert.equal(plan.ruleReview, undefined);
+  const register = (id) => member('/registration' + day, 'PUT', { status: 'draft', entries: [{ slotId: `${id}-0900`, lane: 1, teamRequested: false }] });
+  assert.equal((await register('lg')).status, 409);
+  assert.equal((await register('lp')).status, 200);
+  assert.equal((await save()).status, 409);
+  const body = { id: 'lg', configVersion: 1, reason: 'Testleitung, Beschluss 2' };
+  assert.equal((await member('/rule-clearance' + day, 'POST', body)).status, 403);
+  const result = await admin('/rule-clearance' + day, 'POST', body);
+  assert.equal(result.status, 200);
+  assert.equal(result.data.ruleHistory[0].review.disciplines[0].blocked, true);
+  assert.equal((await admin('/rule-clearance' + day, 'POST', body)).status, 409);
+  assert.equal((await register('lg')).status, 200);
+});
+
+test('a rule supplement checks the actual starts and requires fresh individual club review without losing reservations', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), member = client(), club = client(), state = client();
+  await Promise.all([login(admin, '9003'), login(member, '1001'), login(club, '9001'), login(state, '9002')]);
+  const { data } = await admin('/copy', 'POST', { date: '2026-06-27', place: 'Test', title: 'Nachtrag', kind: 'Landesmeisterschaft' });
+  const day = `?event=${data.eventId}`;
+  assert.equal((await admin('/config' + day, 'PUT', reviewed(data))).status, 200);
+  const submitted = await member('/registration' + day, 'PUT', { status: 'submitted', entries: [{ slotId: 'lg-0900', lane: 1, teamRequested: false }] });
+  const entries = submitted.data.registrations['1001'].entries;
+  const confirm = (ruleCheck) => club('/review' + day, 'POST', { number: '1001', confirm: true, ruleCheck });
+  assert.equal((await confirm()).status, 200);
+  const note = { id: 'lg', text: 'Zusätzlicher Nachweis', source: 'Testbeschluss 3', configVersion: 1, affected: [] };
+  assert.equal((await admin('/rule-note' + day, 'POST', note)).status, 409);
+  assert.equal((await member('/state' + day)).data.registrations['1001'].status, 'confirmed');
+  note.affected = [entries[0].startNumber];
+  assert.equal((await admin('/rule-note' + day, 'POST', note)).status, 200);
+  const snapshot = (await member('/state' + day)).data;
+  assert.equal(snapshot.ruleNotes[0].affected, undefined);
+  assert.deepEqual(snapshot.registrations['1001'].entries, entries);
+  assert.equal(snapshot.registrations['1001'].status, 'submitted');
+  assert.equal((await state('/release' + day, 'POST', {})).status, 409);
+  assert.equal((await confirm()).status, 409);
+  assert.equal((await club('/confirm-ready' + day, 'POST', { items: [{ number: '1001', entries }] })).status, 409);
+  assert.equal((await confirm(2)).status, 200);
+  assert.equal((await state('/release' + day, 'POST', {})).status, 200);
+  assert.equal((await admin('/rule-note' + day, 'POST', { ...note, configVersion: 2 })).status, 409);
+});
+
 test('club proposal, release, replacement and results span both championship days', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T13:00:00Z') });
   const { client, login } = await setup(t, 'season');
@@ -187,7 +272,7 @@ test('club proposal, release, replacement and results span both championship day
   await Promise.all([login(admin, '9003'), login(club, '9001'), login(state, '9002')]);
   const copy = await admin('/copy', 'POST', { date: '2026-09-13', place: 'Test', title: 'Tag 2', sameSeries: true });
   const other = `?event=${copy.data.eventId}`;
-  assert.equal((await admin('/config' + other, 'PUT', copy.data.config)).status, 200);
+  assert.equal((await admin('/config' + other, 'PUT', reviewed(copy.data))).status, 200);
   const slotId = 'gk-l3-1100';
   const add = async (number, lane, teamRequested = true) => {
     const saved = await club('/proxy' + other, 'POST', { number, entries: [{ slotId, lane, teamRequested }] });
@@ -707,7 +792,7 @@ test('championship is independent of template, private until publication, and sh
   const copy = await admin('/copy?event=lm-siegen', 'POST', second);
   assert.equal(copy.data.series, championshipId);
   for (const { data } of [first, copy]) {
-    assert.equal((await admin(`/config?event=${data.eventId}`, 'PUT', data.config)).status, 200);
+    assert.equal((await admin(`/config?event=${data.eventId}`, 'PUT', reviewed(data))).status, 200);
   }
   const visible = (await alex('/state')).data;
   assert.deepEqual(visible.championships.find((c) => c.id === championshipId),

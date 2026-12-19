@@ -54,6 +54,7 @@ export function mailCodes(mail) {
 export async function notify(mail, day, action, actor, body) {
   if (!mail) return;
   const messages = {
+    '/rule-note': 'Die Wettkampfleitung hat einen Regelnachtrag veröffentlicht. Bitte lies ihn im Portal.',
     '/release': 'Der Startplan wurde freigegeben. Deine persönlichen Dokumente stehen im Portal bereit.',
     '/move': 'Deine Startzeit oder dein Stand wurde geändert. Bitte prüfe deinen Startplan.',
     '/publish': 'Der Veröffentlichungsstatus der Ergebnislisten hat sich geändert.',
@@ -65,7 +66,8 @@ export async function notify(mail, day, action, actor, body) {
   if (!messages[action]) return;
   for (const member of day.members) {
     if (!member.email) continue;
-    if (action === '/confirm-ready' ? !body.items.some((item) => item.number === member.number)
+    if (action === '/rule-note' ? !day.registrations[member.number]?.entries.some((e) => day.ruleNotes.at(-1).affected.includes(e.startNumber))
+      : action === '/confirm-ready' ? !body.items.some((item) => item.number === member.number)
       : ['/release', '/publish'].includes(action) ? day.registrations[member.number]?.status !== 'released'
       : member.number !== (['/registration', '/selection'].includes(action) ? actor.number : body.number)) continue;
     try {

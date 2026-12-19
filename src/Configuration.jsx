@@ -5,7 +5,8 @@ import { formatDate, formatFee, formatTime, hasLane, parseTime, rangeKey } from 
 import { standplans } from './standplans';
 import { withLimits } from './limits';
 import { maxBlock, modes, programFor, programLabel, standardProgram } from './scoring';
-import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
+import { inspectRules, ruleProfile } from './rulebook';
+import { ReviewRecord, RuleAmendment, RuleNotes, RuleReview } from './RuleReview';
 
 const memberColumns = {
   Mitgliedsnummer: 'number', Geburtsdatum: 'birthDate', Name: 'name', Verein: 'club',
@@ -268,6 +269,8 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const [configVersion] = useState(demo.configVersion);
   const changed = configVersion !== demo.configVersion;
   const locked = demo.configurationLocked;
+  const profile = ruleProfile(demo.championships.find((c) => c.id === demo.series));
+  const templates = profile.templates;
   const key = `setup:${demo.session.number}:${demo.eventId}`;
   const [saved] = useState(() => {
     const data = JSON.parse(sessionStorage.getItem(key) || 'null');
@@ -279,6 +282,8 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const step = sections.indexOf(section);
   const [values, setValues] = useState(saved?.values ?? {});
   const [preview, setPreview] = useState(null);
+  const [review, setReview] = useState(() => saved?.review ?? { decisions: Object.fromEntries(
+    (demo.ruleReview?.disciplines ?? []).map(({ id, blocked }) => [id, { blocked }])) });
   const [dirty, setDirty] = useState(!!saved);
   const [ranges, setRanges] = useState(() => saved?.ranges ?? [...new Map(config.disciplines.map(({ range, capacity, firstLane = 1 }) =>
     [rangeKey(range), { id: rangeKey(range), name: range, capacity, firstLane }])).values()]);
@@ -293,9 +298,9 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const [notice, setNotice] = useState('');
   useEffect(() => {
     if (!dirty || locked) return;
-    sessionStorage.setItem(key, JSON.stringify({ base: configVersion, values, rows, ranges, blocks,
+    sessionStorage.setItem(key, JSON.stringify({ base: configVersion, values, rows, ranges, blocks, review,
       section: step >= 0 && step < 6 ? section : 'Fristen' }));
-  }, [dirty, locked, key, values, rows, ranges, blocks, section, step, configVersion]);
+  }, [dirty, locked, key, values, rows, ranges, blocks, review, section, step, configVersion]);
 
   function go(name) {
     setSection(name);
@@ -305,7 +310,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const updateRow = (id, patch) => setRows(rows.map((row) => row.id === id ? { ...row, ...patch } : row));
   const updateRange = (id, patch) => setRanges(ranges.map((area) => area.id === id ? { ...area, ...patch } : area));
   function addRow(template = { id: crypto.randomUUID(), name: '', classes: [blankClass], program: { ...standardProgram(''), version: 'Eigene Ausschreibung' } }) {
-    setRows([...rows, { ...template, area: ranges[0].id, duration: 45, times: ['09:00'] }]);
+    setRows([...rows, { ...template, area: ranges[0].id, duration: template.duration ?? 45, times: ['09:00'] }]);
     setTemplateId('');
     setNotice('');
   }
@@ -342,6 +347,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
       const { reportUntil, reviewUntil } = next.event;
       if (reportUntil && reviewUntil && reportUntil > reviewUntil) return setNotice('Die Vereinsprüfung darf nicht vor dem Meldeschluss enden.');
       setPreview(next);
+      setReview({ ...review, confirmed: false });
       go('Übersicht');
     } catch (error) {
       setNotice(error.message);
@@ -350,8 +356,15 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
 
   async function publish() {
     if (changed) return setNotice('Eine andere Person hat die Einstellungen geändert. Bitte öffne den Wettkampf erneut und prüfe die Änderungen.');
-    if (locked || !preview || !window.confirm(`${preview.event.title} am ${formatDate(preview.event.date)} jetzt für alle sichtbar speichern?`)) return;
-    if (await saveConfig({ ...preview, configVersion })) {
+    if (locked || !preview) return;
+    if (!review.confirmed || !review.authority?.trim()) return setNotice('Bitte die verantwortliche Stelle eintragen und die Prüfung bestätigen.');
+    const report = inspectRules(profile, preview);
+    if (report.deadlines.length && !review.deadlineDecision?.trim()) return setNotice('Bitte die Entscheidung zu den Fristen eintragen.');
+    const missing = report.disciplines.find((d) => d.issues.length && !review.decisions?.[d.id]?.blocked && !review.decisions?.[d.id]?.reason?.trim());
+    if (missing) return setNotice(`${preview.disciplines.find((d) => d.id === missing.id).name}: Bitte Entscheidung eintragen oder zurückstellen.`);
+    if (demo.ruleReview && !review.change?.trim()) return setNotice('Bitte die Änderung am Regelstand begründen.');
+    if (!window.confirm(`${preview.event.title} am ${formatDate(preview.event.date)} jetzt für alle sichtbar speichern?`)) return;
+    if (await saveConfig({ ...preview, configVersion, review })) {
       setDirty(false);
       sessionStorage.removeItem(key);
       go('Fertig');
@@ -386,6 +399,22 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
           setNotice(`Zeiten übernommen. Bitte die Dauer prüfen (maximal ${gap} Minuten).`);
         }} />
       </div>
+      {step === 0 && <section className="panel spaced">
+        <h2>{profile.title}</h2>
+        <p>{profile.source ?? 'Aktuelle Ausschreibung und Regelstand bitte selbst hinterlegen.'}</p>
+        <ReviewRecord review={demo.ruleReview} />
+        <RuleNotes demo={demo} />
+        <RuleAmendment demo={demo} command={command} />
+        {demo.ruleReview?.disciplines.filter((d) => d.blocked).map((d) => <form key={d.id} onSubmit={(e) => {
+          e.preventDefault();
+          command('/rule-clearance', { configVersion: demo.configVersion, id: d.id, reason: new FormData(e.target).get('reason') });
+        }}>
+          <p className="notice">{config.disciplines.find((item) => item.id === d.id)?.name} ist zurückgestellt. {d.issues.join(' ')}</p>
+          {!demo.archived && !demo.ruleStarts?.some((s) => s.status === 'released') && <><label>Entscheidung mit Fundstelle und zuständiger Stelle<input name="reason" required maxLength={250} /></label>
+            <button className="button">Unveränderte Disziplin freigeben</button></>}
+        </form>)}
+        {changed && <p className="notice">Regelstand geändert. Zum Bearbeiten den Termin erneut im Kalender öffnen.</p>}
+      </section>}
       <form ref={form} hidden={step < 0} noValidate onSubmit={(e) => { e.preventDefault(); if (step < 6) advance(); }}
         onClick={(e) => { if (e.target.closest('fieldset button')) setDirty(true); }}
         onChange={(e) => {
@@ -458,17 +487,19 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
               <summary>Frühere Regelstände ansehen</summary>
               {demo.ruleHistory.map((item) => <details className="office-row" key={item.version}>
                 <summary>Stand {item.version} · ersetzt am {new Date(item.replacedAt).toLocaleString('de-DE')} durch {item.actor}</summary>
+                <ReviewRecord review={item.review} />
                 {item.disciplines.map((d) => <details key={d.id}>
                   <summary>{d.name} · {d.program.version} · {programLabel(d.program)}</summary>
                   {d.classes.map((c) => <p key={c.name}>{c.name} · {c.min}–{c.max ?? 'offen'} Jahre · {programLabel(programFor(d, c.name))} · Limit Einzel / Mannschaft: {c.minimum || '–'} / {c.teamMinimum || '–'}</p>)}
                 </details>)}
               </details>)}
             </details>}
+            {!!templates.length && <>
             <p>Prüfe die Liste unten. Fehlt eine Disziplin? Wähle sie aus der Vorlage aus.</p>
             <button type="button" className="text-button" onClick={() => {
               let count = 0;
               setRows(rows.map((row) => {
-                const template = kyffhaeuserTemplates.find((d) => d.id === row.id);
+                const template = templates.find((d) => d.id === row.id);
                 const missing = template?.classes.filter((rule) => rule.manual &&
                   !row.classes.some((c) => c.name.trim().toLowerCase() === rule.name.toLowerCase())) ?? [];
                 count += missing.length;
@@ -476,7 +507,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
               }));
               setNotice(count ? `${count} Sonderklassen ergänzt. Bitte die Angaben prüfen.` : 'Alle vorgesehenen Sonderklassen sind bereits vorhanden.');
             }}>Fehlende Sonderklassen Beh I und Beh II ergänzen</button>
-            <button type="button" className="text-button" onClick={() => {
+            {profile.federal && <button type="button" className="text-button" onClick={() => {
               if (!window.confirm('Ringlimits für passende Standardklassen aus der BM-Tabelle 2026 ersetzen?')) return;
               let skipped = 0;
               setRows(rows.map((row) => ({ ...row, classes: withLimits(row.id, row.classes).map((rule, i) => {
@@ -487,20 +518,30 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
                 return row.classes[i];
               }) })));
               setNotice(`BM-Limits für passende Klassen übernommen. ${skipped} wegen abweichender Schusszahl oder Ringwertung übersprungen.`);
-            }}>Qualifikationslimits BM 2026 übernehmen</button>
+            }}>Qualifikationslimits BM 2026 übernehmen</button>}
             <div className="fields">
-              <label>Kyffhäuser-Vorlage (BM 2026)
+              <label>Kyffhäuser-Vorlage ({profile.title})
                 <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
                   <option value="">Disziplin auswählen</option>
-                  {kyffhaeuserTemplates.filter(({ id }) => !rows.some((row) => row.id === id)).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                  {templates.filter(({ id }) => !rows.some((row) => row.id === id)).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
             </div>
-            <button type="button" className="button" disabled={!templateId} onClick={() => addRow(kyffhaeuserTemplates.find(({ id }) => id === templateId))}>Aus Vorlage hinzufügen</button>
+            <button type="button" className="button" disabled={!templateId} onClick={() => addRow(templates.find(({ id }) => id === templateId))}>Aus Vorlage hinzufügen</button>
+            </>}
             {rows.map((row) => (
               <fieldset key={row.id} className="discipline-settings">
                 <legend>{row.name || 'Neue Disziplin'}</legend>
                 {row.reference && <p>Vorlage: {row.reference}{row.note && ` · ${row.note}`}</p>}
+                {templates.some((t) => t.id === row.id) && <button type="button" className="text-button" onClick={() => {
+                  if (!window.confirm('Klassen, Wertung und bekannte Preise ersetzen? Startzeiten und Standbereich bleiben erhalten.')) return;
+                  const t = templates.find((item) => item.id === row.id);
+                  updateRow(row.id, { ...t, duration: t.duration ?? row.duration, fee: t.fee ?? row.fee });
+                  for (const [name, value] of [['duration', t.duration], ['fee', t.fee == null ? null : t.fee / 100]]) {
+                    if (value != null) form.current.elements.namedItem(`${row.id}.${name}`).value = value;
+                  }
+                  setValues(Object.fromEntries(new FormData(form.current)));
+                }}>{profile.title} für diese Disziplin übernehmen</button>}
                 <div className="fields">
                   <label>Disziplin<input name={`${row.id}.name`} required value={row.name} onChange={(e) => updateRow(row.id, { name: e.target.value })} /></label>
                 </div>
@@ -553,13 +594,14 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
             <p>{programLabel(d.program)} · {d.program.version}</p>
             <p>{d.range} · Stand {d.firstLane ?? 1} bis {(d.firstLane ?? 1) + d.capacity - 1} · {d.duration} Minuten</p>
             <p>Starts: {preview.slots.filter((s) => s.disciplineId === d.id).map((s) => formatTime(s.minutes)).sort().join(', ')} Uhr</p>
-            <details><summary>{d.classes.length} Klassen prüfen</summary>
-              {d.classes.map((c, i) => <p key={i}>{c.name} · {programLabel(programFor(d, c.name))} · {formatFee(c.fee ?? d.fee)}</p>)}</details>
           </div>)}
           {preview.blocks?.map((b, i) => <p key={i}>Pause: {b.range} · {b.lane ? `Stand ${b.lane}` : 'alle Stände'} · {formatTime(b.start)} bis {formatTime(b.end)} Uhr</p>)}
           <p>Waffenübergabe: {preview.event.buffer ?? 0} Minuten</p>
           <p>Rechnung: {preview.issuer.name} · Zahlungsziel: {preview.issuer.paymentDays} Tage</p>
           <p>Meldeschluss: {preview.event.reportUntil ? formatDate(preview.event.reportUntil) : 'ohne Frist'} · Vereinsprüfung: {preview.event.reviewUntil ? formatDate(preview.event.reviewUntil) : 'ohne Frist'}</p>
+          <p>Offizielle Abgabe: {preview.event.submitUntil ? formatDate(preview.event.submitUntil) : 'ohne Frist'} · Ergebnisabgabe: {preview.event.resultsUntil ? formatDate(preview.event.resultsUntil) : 'ohne Frist'}</p>
+          <RuleReview report={locked && demo.ruleReview || inspectRules(profile, preview)} config={preview}
+            previous={demo.ruleReview} locked={locked} value={review} change={setReview} />
           {!locked && <div className="config-nav">{sections.slice(0, 6).map((name) =>
             <button type="button" key={name} onClick={() => go(name)}>{name} ändern</button>)}</div>}
         </section>}

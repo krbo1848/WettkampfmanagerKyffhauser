@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ReviewRecord, RuleNotes } from './RuleReview';
 import { createRoot } from 'react-dom/client';
 import QRCode from 'qrcode';
 import {
@@ -131,6 +132,7 @@ function DayCard({ day, selectDay, results, featured }) {
       <h3>{day.title}</h3>
       <div className="day-date"><MapPin size={21} />{day.place}</div>
       <p>{message}</p>
+      {day.hasRuleNote && !results && <p className="notice">Bitte den Nachtrag in deiner Anmeldung lesen.</p>}
       {!results && day.count > 0 && <div className="day-summary">
         <strong>{day.count} {day.count === 1 ? 'Start' : 'Starts'} · {formatFee(day.amount)}</strong>
         <div><Clock3 size={19} />{day.count > 1 ? 'Erster Start' : 'Start'}: {formatTime(day.firstStart)} Uhr</div>
@@ -348,6 +350,7 @@ function Registration({ demo: portal, member, command, navigate }) {
     <>
       <div className="registration-title"><strong>{portal.championships.find((c) => c.id === portal.series)?.name ?? config.event.title}</strong>
         {(step === 3 || days.length === 1) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
+      {days.map((d) => <RuleNotes key={d.eventId} demo={d} />)}
       {days.filter((d) => reg(d).question).map((d) => <div key={d.eventId} className="notice"><strong>Rückfrage deines Vereins · {formatDate(d.config.event.date)}</strong>
         <p>{reg(d).question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>)}
       {draft && !closed && <div className="step-count" role="status">Schritt {step} von 4 · {['Disziplin', 'Teilnahme', 'Zeit und Stand', 'Prüfen'][step - 1]}
@@ -378,7 +381,8 @@ function Registration({ demo: portal, member, command, navigate }) {
                   {q.minimum > 0 && ` · Einzellimit ${formatRings(q.minimum, q.program)}`}</span>}
                 {q.teamMinimum > 0 && <span>Mannschaft: {q.teamScore == null ? 'Nachweis fehlt' : formatRings(q.teamScore, q.program)}
                   {' · '}Limit {formatRings(q.teamMinimum, q.program)}{q.teamOnly && ' · Nur mit diesem Team'}</span>}
-                {!q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
+                {q.blocked ? <span>Die Wettkampfleitung prüft noch die Regeln.</span> :
+                  !q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>;
             })}</div>
             {!!booked.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
@@ -396,8 +400,20 @@ function Registration({ demo: portal, member, command, navigate }) {
               {options(disciplineId).map((d) => <button type="button" key={d.eventId} aria-pressed={current === d}
                 disabled={!d.qualifications[disciplineId].passed} onClick={() => { setDayId(d.eventId); clearTime(); }}>
                 {longDate(d.config.event.date)} · {d.config.event.place} · {formatFee(d.qualifications[disciplineId].fee)}
-                {!d.qualifications[disciplineId].passed && ' · Nachweis fehlt'}</button>)}
+                {!d.qualifications[disciplineId].passed && (d.qualifications[disciplineId].blocked ? ' · Regeln in Prüfung' : ' · Nachweis fehlt')}</button>)}
             </fieldset>
+            {qualification.age != null && <details className="office-row">
+              <summary>Warum starte ich in dieser Klasse?</summary>
+              <p>{current.eligibleClasses[disciplineId]} · {qualification.age} Jahre im Wettkampfjahr · ab {qualification.min} Jahren
+                {qualification.max != null && ` bis ${qualification.max} Jahre`}
+                {qualification.minAgeOnDate && ` · am Starttag mindestens ${qualification.minAgeOnDate}`}
+                {qualification.manual && ' · Klasse mit Nachweis'}</p>
+              <p>{programLabel(qualification.program)} · {qualification.proof}</p>
+              <p>{qualification.program.version} · {qualification.reference}</p>
+              {qualification.condition && <p>Vorlage: {qualification.condition.position}
+                {qualification.condition.minutes && ` · ${qualification.condition.minutes} Minuten`}
+                {qualification.condition.targets && ` · ${qualification.condition.targets} Scheiben`}</p>}
+            </details>}
             {qualification.teamOnly ? <p className="notice">Du bist über die Mannschaft qualifiziert. Dein Verein muss dieselbe Dreiergruppe melden.</p> :
             <fieldset className="choices"><legend>Möchtest du in einer Mannschaft starten?</legend>
               <button type="button" aria-pressed={!teamRequested} onClick={() => setTeamRequested(false)}>Nur einzeln</button>
@@ -563,6 +579,7 @@ function ClubReview({ demo, review, command, selectDay }) {
           <summary>{name} · {reg.entries.length} {reg.entries.length === 1 ? 'Start' : 'Starts'}
             <small>{reg.entries.some((e) => e.teamRequested || e.team) ? 'Mannschaft' : 'Einzel'} · {issues[number] || (reg.status === 'submitted' ? 'In Ordnung' : statusLabels[reg.status])}</small>
           </summary>
+          <RuleNotes demo={demo} entries={reg.entries} />
           <EntryTable entries={reg.entries} config={demo.config} updateTeam={canEdit && reg.status === 'submitted'
             ? (slotId, team) => review({ number, slotId, team }) : undefined} />
           {reg.status === 'released' && reg.entries.map((entry) => <div key={entry.startNumber}>
@@ -571,8 +588,8 @@ function ClubReview({ demo, review, command, selectDay }) {
           </div>)}
           {canEdit && <div className="panel-actions">
             {reg.status === 'submitted' ? <button className="button" onClick={async () => {
-              if (issues[number] && !window.confirm(`${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
-              if (await review({ number, confirm: true })) setNotice(`${name}: Anmeldung bestätigt.`);
+              if (issues[number] && !window.confirm(reg.ruleCheck ? 'Nachtrag gelesen und Anmeldung erneut geprüft?' : `${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
+              if (await review({ number, confirm: true, ruleCheck: reg.ruleCheck })) setNotice(`${name}: Anmeldung bestätigt.`);
             }}>Anmeldung bestätigen</button> : <button className="text-button" onClick={() => review({ number, reopen: true })}>Mannschaft erneut prüfen</button>}
             {!demo.expired && <button className="text-button" onClick={() => setAsking(asking === number ? null : number)}>Rückfrage stellen</button>}
           </div>}
@@ -671,6 +688,8 @@ function Review({ demo, release, navigate, command }) {
   return (
     <>
       <PageHeading section="LANDESSCHIESSWART" title="Meine Aufgaben" description={demo.config.event.title} />
+      <ReviewRecord review={demo.ruleReview} />
+      <RuleNotes demo={demo} />
       <section className="panel spaced">
         <h2>{demo.closed ? 'Wettkampftag' : 'Startplan prüfen'}</h2>
         <p role="status">{advice}</p>
@@ -993,6 +1012,7 @@ function App() {
           <button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
         </div></header>
         <main className="content" tabIndex={-1} key={`${demo.eventId}-${session.number}-${session.role}`}>
+          {member && currentPage !== 'registration' && <RuleNotes demo={demo} entries={demo.registrations[member.number]?.entries ?? []} />}
           {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>← Zurück {canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
           {!memberHome && currentPage !== 'members' && <div className="event-switch spaced">
             {!member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
