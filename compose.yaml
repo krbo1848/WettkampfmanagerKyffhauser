@@ -1,13 +1,56 @@
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: wettkampf
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: ${KYFF_PG_PASSWORD:?Bitte KYFF_PG_PASSWORD in .env setzen}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal -d wettkampf"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+  backup:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${KYFF_PG_PASSWORD}
+    volumes:
+      - portal-backups:/backups
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        while true; do
+          file="/backups/portal-$$(date -u +%Y%m%d-%H%M%S).dump"
+          pg_dump -h db -U portal -d wettkampf -Fc -f "$$file.part"
+          pg_restore -l "$$file.part" >/dev/null
+          mv "$$file.part" "$$file"
+          find /backups -name 'portal-*.dump' -mtime +14 -delete
+          sleep 86400
+        done
+    restart: unless-stopped
   web:
     build: .
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     volumes:
       - portal-data:/app/.data
       - portal-backups:/app/.backups
     environment:
-      KYFF_BACKUP_DIR: /app/.backups
+      KYFF_STORAGE: postgres
+      PGHOST: db
+      PGUSER: portal
+      PGDATABASE: wettkampf
+      PGPASSWORD: ${KYFF_PG_PASSWORD}
       KYFF_SCENARIO: ${KYFF_SCENARIO:-season}
       KYFF_AUTH: ${KYFF_AUTH:-demo}
       KYFF_ADMIN_NUMBER: ${KYFF_ADMIN_NUMBER:-}
@@ -17,5 +60,6 @@ services:
       KYFF_SMTP_URL: ${KYFF_SMTP_URL:-}
     restart: unless-stopped
 volumes:
+  postgres-data:
   portal-data:
   portal-backups:

@@ -17,8 +17,8 @@ export function pdf(res, day, user, kind, query) {
       .fontSize(11).text(event.place).moveDown();
   }
   if (kind === 'cards') {
-    for (const { member, slot, discipline, lane, category, team, targets } of rows) {
-      page('Startkarte');
+    for (const { member, slot, discipline, lane, category, team, targets, startNumber } of rows) {
+      page(`Startkarte · Nr. ${startNumber}`);
       doc.fontSize(17).text(member.name).fontSize(13).text(`${member.club} · Nr. ${member.number}`).moveDown()
         .text(`${discipline.name} · ${category} ${team ?? ''}`).text(`${discipline.range} · Stand ${lane}`)
         .text(`Kontrolle ${formatTime(slot.minutes - 30)} Uhr · Start ${formatTime(slot.minutes)} Uhr`).moveDown(2)

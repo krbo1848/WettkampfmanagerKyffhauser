@@ -8,6 +8,12 @@
 - Verwaltung: im Kalender einen Termin als Vorlage auswählen und eine Kopie anlegen. Die Kopie ist bis zur Veröffentlichung nur für die Verwaltung sichtbar. In sieben Schritten Wettkampf, Disziplinen, Stände, Zeiten, Startgelder und Fristen prüfen und in der Übersicht veröffentlichen. Änderungen vor dem Speichern bleiben im geöffneten Tab erhalten. Vorhandene Anmeldungen sperren die Einrichtung.
 - Praxistest: ohne Anleitung anmelden, eine Startzeit vorschlagen lassen, zur Startseite zurückgehen, die Auswahl fortsetzen und abschicken. Anschließend prüfen, ob der Teilnehmer den Status versteht und seine Anmeldung wiederfindet.
 
+## Phase 2 – Datenbank und Meisterschaftsstruktur
+
+PostgreSQL speichert Stammdaten, Rollen, Meisterschaften, Orte, Wettkampftage, Disziplinen, Klassen, Durchgänge, Anmeldungen, Einzelstarts, Kontrollen, Ergebnisse, Serien, Rechnungen, Qualifikationen, PDF-Ausschreibungen und das Protokoll in getrennten Tabellen. Die Anwendung liest die Saison für die bisherigen Regeln zusammenhängend und schreibt nur geänderte Datensätze. Gleichzeitige Ergebniseingaben sperren den konkreten Start; Buchungen und Freigaben sind davon getrennt exklusiv abgesichert. Vor der Generalprobe die Leseleistung mit realistischen Datenmengen prüfen.
+
+Startnummern werden serverseitig vergeben und bleiben bei einer Verschiebung gleich. Die Karten zeigen die Nummer im Browser und im PDF. Die Verwaltung kann mehrere Aufgaben je Mitglied freigeben. Die aktive Aufgabe bestimmt die sichtbaren Daten und erlaubten Aktionen. Die Datenübernahme, Versionsprüfungen und Rollenwechsel wurden lokal mit PostgreSQL 17 geprüft. Compose und Wiederherstellung aus dem Container-Backup sind noch zu testen. Mannschaftszuordnungen, Scheibennummern und Zahlungsstatus bleiben vorerst Bestandteile der Start-, Kontroll- und Rechnungsdaten; eigenständige Fachmodelle folgen in den jeweiligen Ausbaustufen.
+
 ## Ziel und Vorbilder
 
 Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Startgeld und Auswertung für Wettkämpfe an unterschiedlichen Orten.

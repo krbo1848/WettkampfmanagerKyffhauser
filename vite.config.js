@@ -4,12 +4,12 @@ export default defineConfig({
   plugins: [{
     name: 'wettkampf-api',
     async configureServer(server) {
-      const { createApi } = await import('./server/api.js');
-      server.middlewares.use('/api', createApi());
+      const { configuredApi } = await import('./server/api.js');
+      server.middlewares.use('/api', await configuredApi());
     },
     async configurePreviewServer(server) {
-      const { createApi } = await import('./server/api.js');
-      server.middlewares.use('/api', createApi());
+      const { configuredApi } = await import('./server/api.js');
+      server.middlewares.use('/api', await configuredApi());
     },
   }],
 });

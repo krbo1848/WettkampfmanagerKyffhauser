@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Papa from 'papaparse';
+import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, hasLane, parseTime, rangeKey } from './demo';
 import { standplans } from './standplans';
 import { withLimits } from './limits';
@@ -81,21 +82,27 @@ function Members({ demo, save, changeDivision, command }) {
               <option value="m">Männlich</option>
               <option value="d">Divers</option>
             </select></td>
-            <td><form className="import-form" onSubmit={(e) => {
+            <td>{member.number === demo.session.number ? 'Eigenes Konto' : <details>
+              <summary>{(member.roles ?? [member.access ?? 'member']).map((r) => roleNames[r] ?? 'Gesperrt').join(', ')}</summary>
+              <form key={JSON.stringify([member.email, member.roles])} onSubmit={async (e) => {
               e.preventDefault();
-              const v = Object.fromEntries(new FormData(e.currentTarget));
+              const form = new FormData(e.currentTarget);
+              const roles = form.get('status') === 'active' ? form.getAll('roles') : [form.get('status')];
+              if (!roles.length) return setNotice('Bitte mindestens eine Aufgabe auswählen.');
+              const v = { role: roles[0], roles, email: form.get('email') };
               if (v.role !== 'delete' || window.confirm(`${member.name} aus allen Wettkampftagen löschen?`)) {
-                command('/access', { ...v, number: member.number });
+                if (await command('/access', { ...v, number: member.number })) setNotice(`${member.name}: Zugang aktualisiert.`);
               }
             }}>
               <input aria-label={`E-Mail ${member.name}`} type="email" name="email" defaultValue={member.email} placeholder="E-Mail" />
-              <select name="role" aria-label={`Rolle ${member.name}`} defaultValue={member.access ?? 'member'}>
-                <option value="member">Mitglied</option><option value="club">Vereinsschießwart</option>
-                <option value="state">Landesschießwart</option><option value="admin">Verwaltung</option>
+              {Object.entries(roleNames).map(([id, name]) => <label className="checkbox" key={id}>
+                <input type="checkbox" name="roles" value={id} defaultChecked={(member.roles ?? [member.access ?? 'member']).includes(id)} />{name}</label>)}
+              <select name="status" aria-label={`Zugang ${member.name}`} defaultValue={member.access === 'disabled' ? 'disabled' : 'active'}>
+                <option value="active">Aktiv</option>
                 <option value="disabled">Gesperrt</option><option value="delete">Löschen</option>
               </select>
-              <button className="text-button">Speichern</button>
-            </form></td>
+              <button className="button">Speichern</button>
+            </form></details>}</td>
           </tr>
         ))}</tbody>
       </table></div>
@@ -235,12 +242,13 @@ function ClassEditor({ rules, change }) {
 
 export default function Configuration({ demo, saveConfig, saveMembers, changeDivision, command, navigate, membersOnly }) {
   const [config] = useState(demo.config);
-  const changed = JSON.stringify(config) !== JSON.stringify(demo.config);
+  const [configVersion] = useState(demo.configVersion);
+  const changed = configVersion !== demo.configVersion;
   const locked = demo.configurationLocked;
   const key = `setup:${demo.session.number}:${demo.eventId}`;
   const [saved] = useState(() => {
     const data = JSON.parse(sessionStorage.getItem(key) || 'null');
-    return !locked && data?.base === JSON.stringify(config) ? data : null;
+    return !locked && data?.base === configVersion ? data : null;
   });
   const form = useRef(null);
   const heading = useRef(null);
@@ -262,9 +270,9 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   const [notice, setNotice] = useState('');
   useEffect(() => {
     if (!dirty || locked) return;
-    sessionStorage.setItem(key, JSON.stringify({ base: JSON.stringify(config), values, rows, ranges, blocks,
+    sessionStorage.setItem(key, JSON.stringify({ base: configVersion, values, rows, ranges, blocks,
       section: step >= 0 && step < 6 ? section : 'Fristen' }));
-  }, [dirty, locked, key, values, rows, ranges, blocks, section, step, config]);
+  }, [dirty, locked, key, values, rows, ranges, blocks, section, step, configVersion]);
 
   function go(name) {
     setSection(name);
@@ -320,7 +328,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
   async function publish() {
     if (changed) return setNotice('Eine andere Person hat die Einstellungen geändert. Bitte öffne den Wettkampf erneut und prüfe die Änderungen.');
     if (locked || !preview || !window.confirm(`${preview.event.title} am ${formatDate(preview.event.date)} jetzt für alle sichtbar speichern?`)) return;
-    if (await saveConfig(preview)) {
+    if (await saveConfig({ ...preview, configVersion })) {
       setDirty(false);
       sessionStorage.removeItem(key);
       go('Fertig');

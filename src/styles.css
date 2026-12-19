@@ -218,6 +218,8 @@ th { background: #f3f7f5; color: #37564d; }
   .app main:focus, h1[tabindex]:focus { outline: none; }
   .content .error { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); width: min(94%, 640px); box-shadow: 0 5px 25px #123f3522; }
   .error button { margin-left: 16px; }
+  .busy { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: var(--forest); color: white; padding: 10px 20px; border-radius: 12px; z-index: 4; }
+  .account, .account label { min-width: 0; max-width: 100%; }
   :root { font-size: 112.5%; line-height: 1.5; }
   .app { overflow-wrap: anywhere; }
   .sidebar nav button, .button, .text-button, table { font-size: 1rem; }

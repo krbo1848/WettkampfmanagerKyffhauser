@@ -1,14 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { sqliteStore } from './storage.js';
+import { postgresStore } from './postgres.js';
 import express from 'express';
 import {
   eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, resolveEntry, submissionError, weaponKey,
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
-import { conflictsElsewhere, expired, loadSeason, newSeason, today } from './season.js';
+import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, today } from './season.js';
 import { standings, starts, sum, teams } from './results.js';
 import { pdf } from './documents.js';
 import { configuredMail, mailCodes, notify, validEmail } from './mail.js';
@@ -127,7 +126,7 @@ function addMembers(demo, additions, organizers, mail) {
     requireRule((!mail && !member.email) || validEmail(member.email), 'Gültige E-Mail-Adresse erforderlich.');
     numbers.add(member.number);
     demo.members.push({ ...Object.fromEntries(['number', 'birthDate', ...keys].map((key) => [key, member[key].trim()])),
-      division: member.division || '', email: member.email || '' });
+      division: member.division || '', email: member.email || '', roles: ['member'] });
   }
 }
 
@@ -161,6 +160,8 @@ function qualification(demo, member, discipline, category, root) {
 
 function saveRegistration(demo, member, payload, root, late = false) {
   const previous = demo.registrations[member.number] ?? emptyRegistration;
+  requireRule(payload?.version === undefined || payload.version === (previous.version ?? 0),
+    'Die Anmeldung wurde an einem anderen Gerät geändert. Bitte prüfe deine Auswahl erneut.', 409);
   requireRule(previous.status === 'draft', 'Diese Meldung wurde bereits eingereicht.', 409);
   requireRule(['draft', 'submitted'].includes(payload?.status) && Array.isArray(payload.entries) &&
     payload.entries.length <= demo.config.disciplines.length, 'Ungültige Meldung.');
@@ -183,7 +184,9 @@ function saveRegistration(demo, member, payload, root, late = false) {
     const code = entry.weapon ?? '';
     requireRule(typeof code === 'string' && /^[a-zA-Z0-9-]{0,24}$/.test(code.trim()),
       'Für die Waffenkennung bitte maximal 24 Buchstaben, Ziffern oder Bindestriche verwenden.');
-    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category, fee: check.fee, weapon: weaponKey(code) };
+    const prior = previous.entries.find((item) => resolveEntry(item, demo.config).discipline.id === discipline.id);
+    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category, fee: check.fee, weapon: weaponKey(code),
+      startNumber: prior?.startNumber };
   });
   if (!removingOnly && (entries.length || payload.status === 'submitted')) {
     const problem = submissionError(entries, { ...demo, weaponBookings: clubWeaponBookings(demo, member) });
@@ -191,7 +194,7 @@ function saveRegistration(demo, member, payload, root, late = false) {
     const external = conflictsElsewhere(root?.events ?? [], demo, member, entries);
     requireRule(!external, external, 409);
   }
-  demo.registrations[member.number] = { status: payload.status, entries,
+  demo.registrations[member.number] = { status: payload.status, entries, version: (previous.version ?? 0) + 1,
     question: payload.status === 'draft' ? previous.question : undefined };
 }
 
@@ -266,7 +269,9 @@ function snapshot(demo, user, root) {
   const admin = role === 'admin';
   if (demo.unpublished && !admin) demo = { ...root.events[0], members: root.members };
   const internal = admin || role === 'state';
+  const office = ['scorer', 'control', 'range', 'cashier'].includes(role);
   const members = demo.members.filter((member) => role === 'admin' ||
+    (office && demo.registrations[member.number]?.status === 'released') ||
     (role === 'club' && member.club === user.club) ||
     role === 'state' ||
     (role === 'member' && member.number === user.number));
@@ -281,7 +286,11 @@ function snapshot(demo, user, root) {
     const registration = demo.registrations[number];
     if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
     if (internal) return [[number, registration]];
-    return [[number, { status: registration.status, question: registration.question, invoice: role === 'member' ? registration.invoice : undefined,
+    if (office) return [[number, { status: registration.status, invoice: role === 'cashier' ? registration.invoice : undefined,
+      entries: registration.entries.map(({ series, absent, present, checked, targets, ...entry }) => ({
+        ...entry, ...(role === 'scorer' && { series }), ...(role !== 'cashier' && { absent, present, checked, targets }),
+      })) }]];
+    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question, invoice: role === 'member' ? registration.invoice : undefined,
       entries: registration.entries.map(({ series, absent, present, checked, targets, ...entry }) => entry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
@@ -319,12 +328,12 @@ function snapshot(demo, user, root) {
     combined: related.length > 1 ? standings(demo, related) : null,
     qualifications: role === 'member' ? Object.fromEntries(demo.config.disciplines.map((d) =>
       [d.id, qualification(demo, user, d, eligibleClasses[d.id], root)])) : {},
-    config, registrations, eligibleClasses,
+    config, configVersion: demo.configVersion ?? 0, registrations, eligibleClasses,
     weaponBookings: role === 'member' ? clubWeaponBookings(demo, user) : [],
-    session: user ? { number: user.number, role, name: user.name, club: user.club } : null,
-    members: members.map(({ number, name, club, street, postalCode, city, division, email, role: access }) => {
+    session: user ? { number: user.number, role, roles: user.roles ?? [role], name: user.name, club: user.club } : null,
+    members: members.map(({ number, name, club, street, postalCode, city, division, email, role: access, roles }) => {
       if (role === 'member') return { number, name, club, street, postalCode, city, year: user.birthDate.slice(0, 4) };
-      return admin ? { number, name, club, division, street, postalCode, city, email, access } : { number, name, club };
+      return admin ? { number, name, club, division, street, postalCode, city, email, access, roles } : { number, name, club };
     }),
     configurationLocked: !!demo.archived || allRegistrations.some(({ entries }) => entries.length > 0),
     closed: !!demo.archived || allRegistrations.some(({ status }) => status === 'released'),
@@ -347,13 +356,8 @@ function seedDemo(scenario) {
   return demo;
 }
 
-export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite', scenario = process.env.KYFF_SCENARIO, mail = configuredMail()) {
-  if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
-  const database = new DatabaseSync(databasePath, { timeout: 5000 });
-  database.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS portal (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL)');
-  const organizers = mail ? [mail.admin] : staff;
-  const codes = mailCodes(mail);
-  const seed = () => {
+function seedFor(scenario, mail) {
+  return () => {
     if (!mail) return newSeason(seedDemo(scenario), scenario === 'season');
     const empty = newSeason(structuredClone(initialDemo), false);
     empty.mailLogin = true;
@@ -361,13 +365,24 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     for (const slot of empty.events[0].config.slots) slot.occupied = [];
     return empty;
   };
-  database.prepare('INSERT OR IGNORE INTO portal (id, data) VALUES (1, ?)').run(JSON.stringify(seed()));
-  database.exec('CREATE TABLE IF NOT EXISTS announcements (event TEXT PRIMARY KEY, pdf BLOB NOT NULL)');
-  const read = database.prepare('SELECT data FROM portal WHERE id = 1');
-  if (!!JSON.parse(read.get().data).mailLogin !== !!mail) throw new Error('Für Demo und Mailbetrieb getrennte Datenbanken verwenden.');
-  const write = database.prepare('UPDATE portal SET data = ? WHERE id = 1');
-  function load(req) {
-    const root = loadSeason(JSON.parse(read.get().data));
+}
+
+export async function createPostgresApi(options, path, scenario = process.env.KYFF_SCENARIO, mail = configuredMail()) {
+  const store = await postgresStore(options, seedFor(scenario, mail), path);
+  return createApi(store, scenario, mail);
+}
+
+export function configuredApi() {
+  return process.env.KYFF_STORAGE === 'postgres' ? createPostgresApi({}, process.env.KYFF_DATABASE) : createApi();
+}
+
+export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite', scenario = process.env.KYFF_SCENARIO, mail = configuredMail()) {
+  const organizers = mail ? [mail.admin] : staff;
+  const codes = mailCodes(mail);
+  const seed = seedFor(scenario, mail);
+  const store = typeof databasePath === 'string' ? sqliteStore(databasePath, seed) : databasePath;
+  function load(req, data) {
+    const root = loadSeason(data);
     const demo = root.events.find(({ id }) => id === (req.query.event || 'main'));
     requireRule(demo, 'Wettkampftag nicht gefunden.', 404);
     demo.members = root.members;
@@ -375,6 +390,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     return { root, demo };
   }
   const app = express();
+  app.locals.close = store.close;
   app.disable('x-powered-by');
   const sessions = new Map();
   const attempts = new Map();
@@ -391,46 +407,46 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const organizer = organizers.find(({ number }) => number === session.number);
     if (organizer) return organizer;
     const member = demo.members.find(({ number }) => number === session.number);
-    return member && member.role !== 'disabled' ? { role: 'member', ...member } : null;
+    return member && member.role !== 'disabled' && member.roles.includes(session.role) ? { ...member, role: session.role } : null;
   }
 
   function mutate(role, operation) {
-    return (req, res) => {
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        let { root, demo } = load(req);
+    return async (req, res) => {
+      const saved = await store.update(req, (data) => {
+        let { root, demo } = load(req, data);
         const user = userFor(req, demo);
         requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
         requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
         if (req.path === '/reset') {
           requireRule(!mail, 'Zurücksetzen ist nur in der Demo möglich.', 403);
-          root = seed();
-          database.exec('DELETE FROM announcements');
+          root = prepareSeason(seed());
           demo = root.events[0];
         } else {
           const next = operation(demo, user, req.body, root);
           if (next) demo = next;
         }
+        prepareSeason(root);
         demo.members = root.members;
-        root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, action: req.path,
+        const entry = demo.registrations[req.body?.number]?.entries?.find((e) => e.slotId === (req.body.nextSlot ?? req.body.slotId));
+        root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, role: user.role, action: req.path,
+          startNumber: entry?.startNumber, revision: entry?.revision,
+          series: req.path === '/result' ? entry?.series : undefined,
+          roles: req.path === '/access' ? req.body.roles ?? [req.body.role] : undefined,
           confirmed: req.path === '/confirm-ready' ? req.body.items.map((item) => item.number) : undefined,
           subject: typeof req.body?.number === 'string' ? req.body.number.slice(0, 20) : undefined,
           slot: validId(req.body?.slotId) ? req.body.slotId : undefined });
         root.audit = root.audit.slice(-2000);
         const result = snapshot(demo, user, root);
         for (const day of root.events) delete day.members;
-        write.run(JSON.stringify(root));
-        database.exec('COMMIT');
-        if (req.path === '/reset') for (const token of sessions.keys()) if (token !== req.sessionToken) sessions.delete(token);
-        if (req.path === '/access') {
-          for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
-        }
-        void notify(mail, { ...demo, members: root.members }, req.path, user, req.body ?? {});
-        res.json(result);
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
+        return { result, root, demo, user, pdf: req.path === '/announcement' ? Buffer.from(req.body.pdf, 'base64') : undefined };
+      });
+      const { result, root, demo, user } = saved;
+      if (req.path === '/reset') for (const token of sessions.keys()) if (token !== req.sessionToken) sessions.delete(token);
+      if (req.path === '/access') {
+        for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
       }
+      void notify(mail, { ...demo, members: root.members }, req.path, user, req.body ?? {});
+      res.json(result);
     };
   }
 
@@ -444,16 +460,16 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     next();
   });
 
-  app.get('/state', (req, res) => {
-    const { demo, root } = load(req);
+  app.get('/state', async (req, res) => {
+    const { demo, root } = load(req, await store.read());
     res.json(snapshot(demo, userFor(req, demo), root));
   });
   app.get('/download/:kind', async (req, res) => {
-    const { demo } = load(req);
+    const { demo } = load(req, await store.read());
     const user = userFor(req, demo);
     const { kind } = req.params;
-    const roles = { cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin'],
-      invoice: ['member', 'admin'], credit: ['member', 'admin'], awards: ['state', 'admin'] };
+    const roles = { cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin', 'cashier'],
+      invoice: ['member', 'admin', 'cashier'], credit: ['member', 'admin', 'cashier'], awards: ['state', 'admin'] };
     requireRule(Object.hasOwn(roles, kind) && roles[kind].includes(user?.role), 'Kein Zugriff.', 403);
     if (kind === 'awards') requireRule(demo.publication === 'final' && standings(demo).length, 'Endgültige Ergebnisse fehlen.');
     if (kind === 'credit') requireRule((user.role !== 'member' || user.number === req.query.number) &&
@@ -461,7 +477,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     pdf(res, demo, user, kind, req.query);
   });
 
-  app.post('/login', (req, res) => {
+  app.post('/login', async (req, res) => {
+    const { demo, root } = load(req, await store.read());
     const now = Date.now();
     for (const [key, attempt] of attempts) if (attempt.expires <= now) attempts.delete(key);
     for (const [key, session] of sessions) if (session.expires <= now) sessions.delete(key);
@@ -469,7 +486,6 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const attempt = attempts.get(ip) ?? { count: 0, expires: now + 60_000 };
     requireRule(attempt.count < 12, 'Zu viele Anmeldeversuche. Bitte warte eine Minute.', 429);
     const { number, birthDate, code } = req.body ?? {};
-    const { demo, root } = load(req);
     const member = [...organizers, ...demo.members].find((entry) => entry.number === number && entry.birthDate === birthDate && entry.role !== 'disabled');
     if (mail && !code) {
       attempts.set(ip, { ...attempt, count: attempt.count + 1 });
@@ -483,14 +499,23 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     userFor(req, demo);
     sessions.delete(req.sessionToken);
     const token = randomUUID();
-    sessions.set(token, { number: member.number, expires: now + sessionMs });
+    const role = member.roles?.[0] ?? member.role ?? 'member';
+    sessions.set(token, { number: member.number, role, expires: now + sessionMs });
     res.cookie(cookieName, token, { httpOnly: true, sameSite: 'strict', path: '/', maxAge: sessionMs,
       secure: !!mail || process.env.KYFF_SECURE_COOKIE === '1' });
-    res.json(snapshot(demo, { role: 'member', ...member }, root));
+    res.json(snapshot(demo, { ...member, role }, root));
   });
 
-  app.post('/logout', (req, res) => {
-    const { demo, root } = load(req);
+  app.post('/role', async (req, res) => {
+    const { demo, root } = load(req, await store.read());
+    const user = userFor(req, demo);
+    const role = req.body?.role;
+    requireRule(user?.roles?.includes(role), 'Diese Aufgabe ist nicht freigeschaltet.', 403);
+    sessions.get(req.sessionToken).role = role;
+    res.json(snapshot(demo, { ...user, role }, root));
+  });
+  app.post('/logout', async (req, res) => {
+    const { demo, root } = load(req, await store.read());
     userFor(req, demo);
     sessions.delete(req.sessionToken);
     res.clearCookie(cookieName, { path: '/' });
@@ -567,12 +592,15 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       .map((item) => Number(item.invoice?.number.split('-').at(-1)) || 0)));
     demo.registrations = releasePlan(demo, () => ++root.sequence).registrations;
   }));
-  app.put('/config', mutate('admin', (demo, user, config, root) => {
+  app.put('/config', mutate('admin', (demo, user, { configVersion, ...config }, root) => {
+    requireRule(configVersion === undefined || configVersion === (demo.configVersion ?? 0),
+      'Die Einstellungen wurden inzwischen geändert. Bitte öffne den Termin erneut.', 409);
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
     validateConfig(config);
     requireRule(!root.events.some((d) => d.id !== demo.id && ['title', 'place', 'date'].every((key) =>
       d.config.event[key] === config.event[key])), 'Dieser Termin besteht bereits. Bitte Name, Ort oder Datum ändern.', 409);
     demo.config = config;
+    demo.configVersion = (demo.configVersion ?? 0) + 1;
     delete demo.unpublished;
     for (const list of Object.values(demo.exceptions ?? {})) {
       for (const [id, exception] of Object.entries(list)) {
@@ -582,9 +610,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     }
   }));
   app.post('/members', mutate('admin', (demo, user, members) => addMembers(demo, members, organizers, mail)));
-  app.post('/access', mutate('admin', (demo, user, { number, role, email }, root) => {
+  app.post('/access', mutate('admin', (demo, user, { number, role, email, roles = [role] }, root) => {
     const member = demo.members.find((m) => m.number === number);
-    requireRule(member && number !== user.number && ['member', 'club', 'state', 'admin', 'disabled', 'delete'].includes(role), 'Ungültiges Benutzerkonto.');
+    requireRule(member && number !== user.number && typeof role === 'string', 'Ungültiges Benutzerkonto.');
     if (role === 'delete') {
       requireRule(!root.events.some((d) => d.registrations[number]?.entries.length), 'Konto mit Starts kann nur gesperrt werden.');
       for (const day of root.events) {
@@ -595,7 +623,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       return;
     }
     requireRule((!mail && !email) || validEmail(email), 'Gültige E-Mail-Adresse erforderlich.');
-    Object.assign(member, { role, email });
+    requireRule(Array.isArray(roles) && roles[0] === role && new Set(roles).size === roles.length &&
+      (role === 'disabled' ? roles.length === 1 : roles.every((r) => ['member', 'club', 'state', 'admin', 'scorer', 'control', 'range', 'cashier'].includes(r))), 'Bitte gültige Aufgaben wählen.');
+    Object.assign(member, { role, roles, email });
   }));
   app.patch('/member-division', mutate('admin', (demo, user, { number, division } = {}, root) => {
     const member = demo.members.find((entry) => entry.number === number);
@@ -627,14 +657,13 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(typeof pdf === 'string', 'Bitte PDF auswählen.');
     const data = Buffer.from(pdf, 'base64');
     requireRule(data.length <= 5 * 1024 * 1024 && data.subarray(0, 5).toString() === '%PDF-', 'Nur PDF bis 5 MB.');
-    database.prepare('INSERT OR REPLACE INTO announcements VALUES (?, ?)').run(day.id, data);
     day.announcement = true;
   }));
-  app.get('/announcement', (req, res) => {
-    const { demo } = load(req);
-    const row = database.prepare('SELECT pdf FROM announcements WHERE event=?').get(demo.id);
-    requireRule(row, 'Keine Ausschreibung.', 404);
-    res.attachment('Ausschreibung.pdf').send(Buffer.from(row.pdf));
+  app.get('/announcement', async (req, res) => {
+    const { demo } = load(req, await store.read());
+    const file = await store.pdf(demo.id);
+    requireRule(file, 'Keine Ausschreibung.', 404);
+    res.attachment('Ausschreibung.pdf').send(Buffer.from(file));
   });
   app.post('/qualification', mutate('admin', (day, user, body, root) => {
     if (body.source !== undefined) {
@@ -654,7 +683,21 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     day.exceptions[number] ??= {};
     day.exceptions[number][disciplineId] = { score, approved: approved === true, category, reason };
   }));
-  app.post('/result', mutate('admin', (day, user, body) => {
+  app.post('/control', mutate(['control', 'range'], (day, user, body) => {
+    const reg = day.registrations[body.number];
+    const entry = reg?.entries.find((item) => item.slotId === body.slotId);
+    requireRule(entry && reg.status === 'released' && day.publication !== 'final' && !entry.series?.length && !entry.absent &&
+      (body.revision ?? 0) === (entry.revision ?? 0), 'Dieser Start wurde bereits bearbeitet. Bitte neu prüfen.', 409);
+    if (user.role === 'range') {
+      requireRule(typeof body.targets === 'string' && body.targets.length <= 120, 'Bitte Scheibennummern prüfen.');
+      entry.targets = body.targets;
+    } else {
+      requireRule(typeof body.checked === 'boolean' && typeof body.present === 'boolean' && (!body.checked || body.present), 'Bitte zuerst die Anwesenheit bestätigen.');
+      Object.assign(entry, { checked: body.checked, present: body.present });
+    }
+    entry.revision = (entry.revision ?? 0) + 1;
+  }));
+  app.post('/result', mutate(['admin', 'scorer'], (day, user, body) => {
     const reg = day.registrations[body.number];
     const entry = reg?.entries.find((item) => item.slotId === body.slotId);
     requireRule(entry && reg.status === 'released' && day.publication !== 'final', 'Der Start ist nicht freigegeben oder die Wertung ist abgeschlossen.', 409);
@@ -675,7 +718,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     }
     day.publication = stage === 'internal' ? null : stage;
   }));
-  app.post('/payment', mutate('admin', (day, user, { number, status, reason }) => {
+  app.post('/payment', mutate(['admin', 'cashier'], (day, user, { number, status, reason }) => {
     const invoice = day.registrations[number]?.invoice;
     requireRule(invoice && !invoice.cancelled && ['paid', 'open', 'cancelled'].includes(status), 'Keine offene oder bezahlte Rechnung.');
     if (status === 'cancelled') {
@@ -683,7 +726,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       invoice.cancelled = { reason, date: today(), number: `ST-${invoice.number}` };
     } else invoice.paid = status === 'paid' ? today() : null;
   }));
-  app.post('/club-payment', mutate('admin', (day, user, { club, amount }) => {
+  app.post('/club-payment', mutate(['admin', 'cashier'], (day, user, { club, amount }) => {
     const pending = day.members.filter((member) => member.club === club).map((m) => day.registrations[m.number])
       .filter((reg) => reg?.invoice && !reg.invoice.cancelled && !reg.invoice.paid);
     const total = pending.reduce((value, reg) => value + reg.entries.reduce((part, entry) =>

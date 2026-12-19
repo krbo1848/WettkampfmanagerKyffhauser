@@ -13,7 +13,7 @@ $env:KYFF_BACKUP_DIR=".data/sicherungen"
 npm start
 ```
 
-In einer neuen Compose-Installation ist die Saison die Vorgabe. Ein bestehender Datenbestand bleibt erhalten und wird bei der nächsten Änderung ins Mehrterminformat überführt. **Demo zurücksetzen** betrifft alle Termine, Mitglieder und PDF-Ausschreibungen dieser Datenbank.
+Eine neue Compose-Installation verwendet PostgreSQL 17 und die Beispielsaison. Die einmalige Übernahme einer bestehenden SQLite-Datenbank ist in [Betrieb](docs/BETRIEB.md) beschrieben. **Demo zurücksetzen** betrifft alle Termine, Mitglieder und PDF-Ausschreibungen dieser Datenbank.
 
 | Wo testen? | Beispiel |
 |---|---|
@@ -37,13 +37,13 @@ Interne Projektvorschau für die Organisation von Schießsportwettkämpfen des K
 
 ## Mit Docker testen
 
-Voraussetzung: Docker mit Compose.
+Voraussetzung: Docker mit Compose. Vor dem ersten Start `KYFF_PG_PASSWORD` in `.env` auf ein eigenes langes, zufälliges Passwort setzen.
 
 ```sh
 docker compose up --build -d
 ```
 
-Danach [localhost:8080](http://localhost:8080) öffnen. Bei einem belegten Port `WEB_PORT` in der Umgebung oder in einer lokalen `.env` ändern. `docker compose down` stoppt die Vorschau. Das Compose-Volume `portal-data` enthält die SQLite-Datei. Compose bindet die App nur lokal; die Demo ist für interne Tests mit Beispieldaten gedacht.
+Danach [localhost:8080](http://localhost:8080) öffnen. Bei einem belegten Port `WEB_PORT` in der Umgebung oder in einer lokalen `.env` ändern. `docker compose down` stoppt die Vorschau. Der Datenbestand liegt im Volume `postgres-data`, Sicherungen in `portal-backups`. Das frühere Volume `portal-data` bleibt als mögliche Importquelle erhalten. Compose bindet die App nur lokal.
 
 ## Ohne Docker entwickeln
 
@@ -73,7 +73,7 @@ Vite zeigt die Adresse der Entwicklungsvorschau an. `npm start` liefert den Buil
 3. Die Meldungen mit dem jeweiligen Vereinszugang prüfen und bestätigen. Mit `9002` den gemeinsamen Startplan freigeben.
 4. Im eigenen Startplan die Startkarten mit Verein, Klasse und Standnummer oder die Musterrechnung öffnen und als PDF speichern.
 
-Unter **Konfiguration → Stände** jeden Bereich einmal mit Standzahl anlegen. Unter **Disziplinen** den Bereich zuordnen, Dauer und Startgeld eintragen. Unter **Startzeiten** Durchgänge anlegen oder die Zeiten einer anderen Disziplin kopieren. Anschließend **Alle Einstellungen speichern**. In vorhandenen Datenbanken bleiben bisher getrennte Bereiche erhalten. Zum Zusammenlegen beide Disziplinen demselben Bereich zuordnen und den leeren Bereich entfernen.
+Unter **Wettkampf einrichten → Stände** jeden Bereich einmal mit Standzahl anlegen und die Disziplinen zuordnen. Unter **Startzeiten** die Dauer und Durchgänge angeben, danach die Startgelder und Fristen prüfen. Änderungen in der Übersicht speichern. Zum Zusammenlegen beide Disziplinen demselben Bereich zuordnen und den leeren Bereich entfernen.
 
 **Standpläne 2026** zeigt die neun Zeitraster der LM und BM in Gütersloh sowie der BM in Siegen mit den Kameradschaften aus den PDFs. Nur die Startzeiten können in eine Disziplin kopiert werden. Umbauhinweise sind keine buchbaren Startzeiten und erzeugen keine automatische Sperre. Für Siegen zwei Bereiche anlegen: 100 m mit erster Nummer 1 und Anzahl 3, 50 m mit erster Nummer 4 und Anzahl 1. Den 40-Minuten-Takt bei der Eingabe der Dauer beachten.
 

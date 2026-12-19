@@ -1,12 +1,13 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
-import { createApi } from './api.js';
+import { configuredApi } from './api.js';
 import { saveBackup } from './backup.js';
 
 const app = express();
 app.disable('x-powered-by');
-app.use('/api', createApi());
-if (process.env.KYFF_BACKUP_DIR) {
+const postgres = process.env.KYFF_STORAGE === 'postgres';
+app.use('/api', await configuredApi());
+if (!postgres && process.env.KYFF_BACKUP_DIR) {
   const run = () => saveBackup(process.env.KYFF_DATABASE ?? '.data/portal.sqlite', process.env.KYFF_BACKUP_DIR)
     .catch((error) => console.error('Sicherung fehlgeschlagen:', error.message));
   run();

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
 
 export function download(demo, kind, extra = {}) {
@@ -19,10 +20,9 @@ export function Calendar({ demo, command, selectDay }) {
     {admin && <p className="spaced">Wähle oben den Wettkampftag, den du als Vorlage verwenden möchtest.</p>}
     {!admin && <section className="calendar-grid spaced">
       {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => (
-        <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id, admin ? day.unpublished ? 'configuration' : 'calendar' : 'overview')}>
+        <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id)}>
           <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
           <h2>{day.title}</h2><p>{day.place}</p>
-          {admin && <strong>{day.unpublished ? 'Entwurf fortsetzen →' : day.id === demo.eventId ? '✓ Als Vorlage ausgewählt' : 'Als Vorlage wählen'}</strong>}
           {day.reportUntil && <small>Meldeschluss {formatDate(day.reportUntil)}</small>}
           {day.status && <span className="status">{statusLabels[day.status]}</span>}
         </button>
@@ -69,7 +69,8 @@ export function Calendar({ demo, command, selectDay }) {
         }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
       </details>
       <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
-        {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} · {item.action} {item.subject} {item.slot} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
+        {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {item.action} {item.subject}
+          {item.startNumber && ` · Start ${item.startNumber}`} {item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
       </details>
     </>}
   </>;
@@ -213,33 +214,43 @@ function LaneTable({ demo, rows }) {
 }
 
 export function Operations({ demo, command }) {
-  const admin = demo.session.role === 'admin';
-  const [view, setView] = useState('Standplan');
+  const { role } = demo.session;
+  const admin = role === 'admin';
+  const [view, setView] = useState(role === 'cashier' ? 'Rechnungen' : role === 'scorer' ? 'Kontrolle & Ringe' : 'Standplan');
   const [filter, setFilter] = useState('');
   const rows = demo.members.flatMap((member) => {
     const reg = demo.registrations[member.number];
     return (reg?.entries ?? []).map((entry) => ({ member, reg, ...resolveEntry(entry, demo.config) }));
   }).sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
   const released = rows.filter(({ reg }) => reg.status === 'released');
-  const visible = rows.filter((row) => [row.member.name, row.member.club, row.discipline.name, row.category, formatTime(row.slot.minutes)]
+  const visible = rows.filter((row) => [row.member.name, row.member.club, row.discipline.name, row.category, formatTime(row.slot.minutes), row.startNumber ?? '']
     .some((value) => value.toLowerCase().includes(filter.toLowerCase())));
   return <>
-    <div className="page-heading"><h1>Wettkampfbüro</h1></div>
-    <nav className="config-nav spaced">{['Standplan', ...(admin ? ['Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'] : [])].map((name) =>
-      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>
+    <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
+    {admin && <nav className="config-nav spaced">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
+      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
     {view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
       <div className="import-form">
-        {!!released.length && <a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>}
+        {(admin || role === 'state') && !!released.length && <a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>}
         {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
       </div>
       {!rows.length && <p>Noch keine eingereichten Meldungen.</p>}
       {view === 'Standplan' && <LaneTable demo={demo} rows={rows} />}
-      {view !== 'Rechnungen' && <div className="fields"><label>Suchen<input type="search" placeholder="Name, Verein, Uhrzeit oder Disziplin" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>}
+      {view !== 'Rechnungen' && <div className="fields"><label>Startnummer oder Name<input type="search" placeholder="z. B. 000123" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>}
       {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.member.number + r.slot.id}>
         <summary><strong>{formatTime(r.slot.minutes)} · {r.discipline.range} · Stand {r.lane}</strong> — {r.member.name} · {r.discipline.name}
-          <small>{r.member.club} · {r.category} · {r.team} {r.weapon} · {statusLabels[r.reg.status]}</small></summary>
-        {r.reg.status === 'released' && <a href={download(demo, 'cards', { number: r.member.number, slot: r.slot.id })}>Startkarte</a>}
-        {!admin && demo.publication === 'internal' && <form onSubmit={(e) => {
+          <small>Nr. {r.startNumber} · {r.member.club} · {r.category} · {r.team} {r.weapon} · {statusLabels[r.reg.status]}</small></summary>
+        {(admin || role === 'state') && r.reg.status === 'released' && <a href={download(demo, 'cards', { number: r.member.number, slot: r.slot.id })}>Startkarte</a>}
+        {['range', 'control'].includes(role) && !demo.archived && demo.publication !== 'final' && <form key={r.revision} onSubmit={(e) => {
+          const v = data(e);
+          command('/control', { number: r.member.number, slotId: r.slot.id, revision: r.revision, targets: v.targets, present: !!v.present, checked: !!v.checked });
+        }}>
+          {role === 'range' ? <label>Scheibennummern <input name="targets" defaultValue={r.targets} maxLength="120" /></label> :
+            <><label className="checkbox"><input type="checkbox" name="present" defaultChecked={r.present} />Anwesend</label>
+              <label className="checkbox"><input type="checkbox" name="checked" defaultChecked={r.checked} />Waffe geprüft</label></>}
+          <button className="button">Speichern</button>
+        </form>}
+        {role === 'state' && !demo.archived && demo.publication === 'internal' && <form onSubmit={(e) => {
           const v = data(e);
           command('/move', { number: r.member.number, slotId: r.slot.id, nextSlot: v.nextSlot, lane: Number(v.lane) });
         }}>
@@ -253,7 +264,7 @@ export function Operations({ demo, command }) {
       {view === 'Kontrolle & Ringe' && <>
         <p>Nur freigegebene Starts. Serien in Schussreihenfolge eintragen. Eine leere Eingabe speichert nur die Kontrolle.</p>
         {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.member.number + r.slot.id} className="office-row">
-          <summary>{formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
+          <summary>Nr. {r.startNumber} · {formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
             r.series?.length ? `${r.series.reduce((a, b) => a + b, 0).toLocaleString('de-DE')} Ringe` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
           {demo.publication !== 'final' && !demo.archived ? <ResultForm row={r} command={command} /> : <p>Wertung abgeschlossen.</p>}
         </details>)}

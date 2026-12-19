@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
-import { createApi } from './api.js';
+import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+import { createApi, createPostgresApi } from './api.js';
 import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
@@ -11,7 +13,22 @@ import { withLimits } from '../src/limits.js';
 
 async function setup(t, scenario = 'standard', mail = null) {
   const app = express();
-  app.use('/api', createApi(':memory:', scenario, mail));
+  let api;
+  if (process.env.KYFF_TEST_PG === '1') {
+    const schema = `test_${randomUUID().replaceAll('-', '')}`;
+    const pool = new pg.Pool();
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    t.after(async () => {
+      await api?.locals.close();
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+      await pool.end();
+    });
+    api = await createPostgresApi({ options: `-c search_path=${schema}` }, null, scenario, mail);
+  } else {
+    api = createApi(':memory:', scenario, mail);
+    t.after(() => api.locals.close());
+  }
+  app.use('/api', api);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
@@ -35,6 +52,45 @@ async function setup(t, scenario = 'standard', mail = null) {
   const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
   return { client, login };
 }
+
+test('stale configuration and member drafts cannot overwrite newer edits', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), alex = client();
+  const { config } = (await login(admin, '9003')).data;
+  await login(alex, '1001');
+  const payload = { ...config, configVersion: 0 };
+  assert.equal((await admin('/config', 'PUT', payload)).status, 200);
+  assert.equal((await admin('/config', 'PUT', payload)).status, 409);
+  const draft = { version: 0, status: 'draft', entries: [{ slotId: 'lg-0900', lane: 1, teamRequested: false }] };
+  assert.equal((await alex('/registration', 'PUT', draft)).status, 200);
+  assert.equal((await alex('/registration', 'PUT', { ...draft, entries: [] })).status, 409);
+  assert.equal((await alex('/state')).data.registrations['1001'].entries.length, 1);
+});
+
+test('role changes are scoped to granted tasks, concurrent scoring keeps both starts and rejects stale revisions', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), person = client(), other = client();
+  await login(admin, '9003');
+  const roles = ['member', 'club', 'scorer'];
+  assert.equal((await admin('/access', 'POST', { number: '1001', role: 'member', roles, email: '' })).status, 200);
+  assert.deepEqual((await login(person, '1001')).data.session.roles, roles);
+  await login(other, '9003');
+  const day = '?event=lm-siegen';
+  assert.equal((await person('/role', 'POST', { role: 'admin' })).status, 403);
+  assert.equal((await person('/role', 'POST', { role: 'club' })).data.session.role, 'club');
+  const scored = (await person('/role' + day, 'POST', { role: 'scorer' })).data;
+  assert.equal(scored.registrations['1003'].invoice, undefined);
+  assert.equal((await person('/payment' + day, 'POST', {})).status, 403);
+  const update = (user, number, value) => user('/result' + day, 'POST', { number, slotId: 'gk-l2-0900',
+    targets: '1–3', present: true, checked: true, absent: false, series: [value] });
+  const writes = await Promise.all([update(person, '1003', 91), update(admin, '1004', 92), update(other, '1003', 93)]);
+  assert.deepEqual(writes.map((w) => w.status).sort(), [200, 200, 409]);
+  const final = (await admin('/state' + day)).data;
+  assert.equal(final.registrations['1004'].entries[0].series[0], 92);
+  assert.equal(final.audit.filter((item) => item.action === '/result' && item.startNumber).length, 2);
+  assert.equal((await person('/role', 'POST', { role: 'member' })).data.members.length, 1);
+  assert.equal((await update(person, '1004', 99)).status, 403);
+});
 
 test('club tasks: questions are private, resubmission clears them and a stale batch rolls back', async (t) => {
   const { client, login } = await setup(t, 'season');
@@ -113,6 +169,10 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
   assert.equal((await state('/release' + day, 'POST', {})).status, 200);
   assert.equal((await state('/move' + day, 'POST', { number: '1001', slotId: 'gk-l2-0900', nextSlot: 'gk-l2-0940', lane: 2 })).status, 409);
   assert.equal((await state('/move' + day, 'POST', { number: '1001', slotId: 'gk-l2-0900', nextSlot: 'gk-l2-0900', lane: 2 })).status, 200);
+  const moved = (await state('/state' + day)).data.registrations;
+  assert.match(reg.data.registrations['1001'].entries[0].startNumber, /^\d{6}$/);
+  assert.equal(moved['1001'].entries[0].startNumber, reg.data.registrations['1001'].entries[0].startNumber);
+  assert.equal(new Set(Object.values(moved).flatMap((r) => r.entries.map((e) => e.startNumber))).size, 4);
   assert.equal((await kim('/download/invoice' + day + '&number=1001')).status, 404);
   for (const kind of ['invoice', 'cards']) {
     const pdf = await alex('/download/' + kind + day);

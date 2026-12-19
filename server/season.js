@@ -59,8 +59,23 @@ export function newSeason(seed, full) {
   return { members, events, audit: [], sequence: full ? 3 : 0 };
 }
 
-export function loadSeason(data) {
+export function prepareSeason(data) {
   const root = data.events ? data : newSeason(data, false);
+  for (const member of root.members) member.roles ??= [member.role ?? 'member'];
+  root.startSequence ??= 0;
+  for (const day of root.events) {
+    day.series ??= day.id;
+    for (const reg of Object.values(day.registrations)) {
+      for (const entry of reg.entries) {
+        entry.startNumber ??= String(++root.startSequence).padStart(6, '0');
+      }
+    }
+  }
+  return root;
+}
+
+export function loadSeason(data) {
+  const root = prepareSeason(data);
   for (const day of root.events) {
     if (!expired(day.config.event.reviewUntil)) continue;
     for (const registration of Object.values(day.registrations)) {

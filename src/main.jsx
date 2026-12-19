@@ -9,6 +9,7 @@ import {
   occupiedLanes, rangeKey, resolveEntry, statusLabels, submissionError, timeConflict, totalFee, weaponKey,
 } from './demo';
 import Configuration from './Configuration';
+import { roleNames } from './roles';
 import Invoice from './Invoice';
 import { Calendar, Operations, ProxyForm, Results, download } from './Operations';
 import './styles.css';
@@ -459,9 +460,9 @@ function Review({ demo, release, navigate, command }) {
 }
 
 function StartCards({ entries, member, config }) {
-  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team }, index) => (
+  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber }) => (
     <article key={slot.id} className="start-card">
-      <div className="eyebrow">DEMO · STARTKARTE {String(index + 1).padStart(2, '0')}</div>
+      <div className="eyebrow">Startkarte · Nr. {startNumber}</div>
       <h3>{discipline.name}</h3>
       <p>{config.event.title} · {formatDate(config.event.date)}</p>
       <dl>
@@ -569,6 +570,7 @@ function App() {
   const [page, setPage] = useState('overview');
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
+  const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const refreshVersion = useRef(0);
   const selected = useRef(sessionStorage.getItem('eventId') || 'main');
@@ -607,6 +609,7 @@ function App() {
   async function command(path, body = {}, method = 'POST') {
     if (writing.current) return null;
     writing.current = true;
+    setBusy(true);
     refreshVersion.current += 1;
     setError('');
     try {
@@ -626,6 +629,7 @@ function App() {
       return null;
     } finally {
       writing.current = false;
+      setBusy(false);
     }
   }
 
@@ -639,6 +643,7 @@ function App() {
   async function selectDay(id, next = 'overview') {
     if (writing.current) return;
     writing.current = true;
+    setBusy(true);
     refreshVersion.current += 1;
     setError('');
     try {
@@ -651,6 +656,7 @@ function App() {
       setError(problem.message);
     } finally {
       writing.current = false;
+      setBusy(false);
     }
   }
 
@@ -667,14 +673,15 @@ function App() {
   const registration = demo.registrations[member?.number] ?? emptyRegistration;
   const canReview = session?.role === 'club' || session?.role === 'state';
   const canConfigure = session?.role === 'admin';
+  const officeOnly = ['scorer', 'cashier', 'control', 'range'].includes(session.role);
   const visibleNavigation = member ? [
     { id: 'overview', label: 'Startseite', icon: LayoutDashboard },
     { id: 'calendar', label: 'Wettkämpfe', icon: CalendarDays },
     { id: 'published', label: 'Ergebnisse', icon: Trophy },
-  ] : navigation.filter(({ id }) => (!canReview || id !== 'overview') &&
+  ] : navigation.filter(({ id }) => officeOnly ? ['office', 'results'].includes(id) : (!canReview || id !== 'overview') &&
     (id !== 'review' || canReview) && (id !== 'configuration' || canConfigure) &&
     (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'schedule' || session.role === 'club'));
-  const home = canReview ? 'review' : 'overview';
+  const home = officeOnly ? 'office' : canReview ? 'review' : 'overview';
   const currentPage = (member && ['schedule', 'registration', 'results'].includes(page)) || (canConfigure && page === 'members') ||
     visibleNavigation.some(({ id }) => id === page) ? page : home;
   const memberHome = member && ['overview', 'calendar', 'published'].includes(currentPage);
@@ -701,25 +708,30 @@ function App() {
       <div className="workspace">
         <header className="topbar"><span>Wettkampfportal</span><div className="account">
           {!demo.mailLogin && <span className="demo-badge"><span /> Demomodus</span>}
-          <span>{session.name}</span><button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
+          <span>{session.name}</span>
+          {session.roles?.length > 1 && <label>Meine Aufgabe <select disabled={busy} value={session.role} onChange={async (e) => {
+            if (await command('/role', { role: e.target.value })) navigate('overview');
+          }}>{session.roles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}</select></label>}
+          <button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
         </div></header>
-        <main className="content" tabIndex={-1} key={`${demo.eventId}-${session?.number ?? ''}`}>
+        <main className="content" tabIndex={-1} key={`${demo.eventId}-${session.number}-${session.role}`}>
           {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>← Zurück {canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
           {!memberHome && currentPage !== 'members' && <div className="event-switch spaced">
-            {!member && <label>Wettkampftag<select value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+            {!member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
               {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
             </select></label>}
             {demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
             {demo.config.event.reportUntil && <small>Meldeschluss {formatDate(demo.config.event.reportUntil)}</small>}
           </div>}
           {connection}
+          {busy && <p className="busy" role="status">Bitte warten …</p>}
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
           {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} />}
           {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
           {currentPage === 'office' && <Operations demo={demo} command={command} />}
           {currentPage === 'results' && <Results demo={demo} command={command} />}
           {canConfigure && currentPage === 'overview' && <AdminHome demo={demo} navigate={navigate} />}
-          {currentPage === 'registration' && <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', next, 'PUT')} />}
+          {currentPage === 'registration' && <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', { version: 0, ...next }, 'PUT')} />}
           {currentPage === 'review' && (session.role === 'club'
             ? <ClubReview demo={demo} command={command} review={(next) => command('/review', next)} />
             : <Review demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
