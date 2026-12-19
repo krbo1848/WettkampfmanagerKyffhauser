@@ -28,6 +28,8 @@ Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die
 
 **Auswertung ausprobieren:** `9007` / `01.01.1980` → Landesmeisterschaft Siegen, 04.07.2026. Arbeitsplatz z. B. „PC 1“ nennen. Startnummer von der Karte scannen oder eintippen und Enter drücken. Alternativ einen Namen eingeben und den passenden Start anklicken. Zum Test der Sperre dieselbe Karte in einem zweiten Browserfenster mit eigener Anmeldung aufrufen. Bei den bereits gewerteten Beispielen „Abbrechen“ wählen, um die Ergebnisse zu behalten. [Ablauf, Sonderfälle und Reservierung](docs/PROJEKT.md#phase-6--zentrales-auswertungsbüro).
 
+**Live-Ergebnisse ausprobieren:** Als Lea (`1003` / `01.01.1994`) „Ergebnisse“ → „Landesmeisterschaft Siegen 2026“ → „Live-Ergebnisse ansehen“ wählen. „Meine Ergebnisse“ zeigt den eigenen Einzelstart und die Mannschaft. Eine Zeile antippen für Serien oder die drei Einzelergebnisse. Als Kim (`1002` / `01.01.1970`) sind dieselben veröffentlichten Ranglisten aus einem anderen Verein sichtbar. `9002` findet unter „Ergebnisse“ die Abschlussprüfung und die Fristen. Die endgültige Freigabe betrifft die gesamte Meisterschaft. [Ablauf und Regeln](docs/PROJEKT.md#phase-7--live-ergebnisse-und-ranglisten).
+
 ## Persönliche Testmeldung Siegen
 
 Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.

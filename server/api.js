@@ -8,8 +8,9 @@ import {
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
 import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, today } from './season.js';
-import { standings, starts, teamLeader, teams } from './results.js';
-import { complete, decisions, duplicateTargets, finished, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
+import { board, standings, starts, teamLeader, teams } from './results.js';
+import { closingReview, isFederal, plusFortnight, resultDays, resultView } from './publication.js';
+import { complete, decisions, duplicateTargets, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
 import { pdf } from './documents.js';
 import { configuredMail, mailCodes, notify, validEmail } from './mail.js';
 
@@ -188,6 +189,8 @@ function qualification(demo, member, discipline, category, root) {
 }
 
 function saveRegistration(demo, member, payload, root, late = false) {
+  requireRule(!root?.events.some((d) => d.series === demo.series && d.publication === 'final'),
+    'Die Meisterschaft ist bereits abgeschlossen.', 409);
   const previous = demo.registrations[member.number] ?? emptyRegistration;
   requireRule(payload?.version === undefined || payload.version === (previous.version ?? 0),
     'Die Anmeldung wurde an einem anderen Gerät geändert. Bitte prüfe deine Auswahl erneut.', 409);
@@ -505,7 +508,7 @@ function memberPlan(day, user, root) {
       ...(rangeKey(event.place) === rangeKey(r.day.config.event.place) && { range: r.discipline.range, lane: r.lane }),
     })),
     occupiedBySlot: Object.fromEntries(slots.map((s) => [s.id, [...occupiedLanes(s, demo)]])),
-    closed: !!day.archived || expired(event.reportUntil) || expired(event.reviewUntil) ||
+    closed: !!day.archived || root.events.some((d) => d.series === day.series && d.publication === 'final') || expired(event.reportUntil) || expired(event.reviewUntil) ||
       Object.values(day.registrations).some((r) => r.status === 'released'),
   };
 }
@@ -543,11 +546,7 @@ function snapshot(demo, user, root) {
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
     [discipline.id, classFor(demo, user, discipline)])) : {};
   const allRegistrations = Object.values(demo.registrations);
-  const related = root.events.filter((day) => !day.unpublished && day.series && day.series === demo.series &&
-    (internal || (role && day.publication)));
-  const released = internal || (role && demo.publication) ? starts(demo) : [];
-  const scored = released.filter(complete).length;
-  const absent = released.filter((r) => r.absent).length;
+  const finalSeries = new Set(root.events.filter((d) => d.publication === 'final').map((d) => d.series));
   const visibleDays = root.events.filter((day) => admin || !day.unpublished);
   return {
     plan: role === 'member' ? visibleDays.filter((day) => day.series === demo.series && !day.archived)
@@ -557,15 +556,14 @@ function snapshot(demo, user, root) {
     teamProblems: role === 'state' ? teamProblems(demo, root) : undefined,
     lineups: role === 'state' ? lineupOptions(demo, root) : undefined,
     clubTasks: role === 'club' ? clubTasks(demo, user, root) : undefined,
-    progress: released.length ? { scored, absent, open: released.filter((r) => !finished(r)).length,
-      excluded: released.filter((r) => ['stopped', 'disqualified'].includes(r.decision)).length } : null,
+    ...resultView(demo, user, root, internal),
     recentScores: admin || role === 'scorer' ? [...new Set(root.audit.filter((a) => a.event === demo.id &&
       a.action === '/result' && a.actor === user.number).reverse().map((a) => a.startNumber))].slice(0, 5) : undefined,
     mailLogin: !!root.mailLogin,
     eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
     events: visibleDays.map((day) => ({
       ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
-      closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
+      closed: day.archived || finalSeries.has(day.series) || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
         Object.values(day.registrations).some((reg) => reg.status === 'released'),
       publication: day.publication, ...(role === 'member' && personalDay(day, user.number)) })),
     bookedElsewhere: role === 'member' && demo.series ? root.events.flatMap((day) => {
@@ -578,8 +576,6 @@ function snapshot(demo, user, root) {
     exceptions: admin ? demo.exceptions : undefined,
     ruleHistory: admin ? demo.ruleHistory : undefined,
     publication: demo.publication ?? 'internal',
-    standings: internal || (role && ['preliminary', 'final'].includes(demo.publication)) ? standings(demo) : [],
-    combined: related.length > 1 ? standings(demo, related) : null,
     qualifications: role === 'member' ? Object.fromEntries(demo.config.disciplines.map((d) =>
       [d.id, qualification(demo, user, d, eligibleClasses[d.id], root)])) : {},
     config, configVersion: demo.configVersion ?? 0, registrations, eligibleClasses,
@@ -695,7 +691,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
           lineup: req.path === '/lineup' ? { previous: req.body.previous, selected: req.body.selected, reason: req.body.reason,
             verified: req.body.verified, ...(!req.body.previous.length && { team: req.body.team, category: req.body.category,
               district: req.body.team.startsWith('K') ? req.body.district.trim() : undefined }) } : undefined,
-          reason: req.path === '/result' && isText(req.body.reason) ? req.body.reason.trim() : undefined,
+          reason: ['/result', '/publish', '/result-period'].includes(req.path) && isText(req.body.reason) ? req.body.reason.trim() : undefined,
+          publication: req.publicationChange,
           targetsVerified: req.path === '/result' && req.body.targetsVerified === true ? true : undefined,
           after: before && entry ? { lane: entry.lane, targets: entry.targets, handedOver: entry.handedOver, series: entry.series,
             shots: entry.shots, decision: entry.decision, note: entry.note,
@@ -716,8 +713,11 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       if (req.path === '/access') {
         for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
       }
-      const event = req.path === '/selection' ? { title: root.championships.find((c) => c.id === demo.series).name } : demo.config.event;
-      void notify(mail, { ...demo, config: { ...demo.config, event }, members: root.members }, req.path, user, req.body ?? {});
+      const joint = req.publicationChange?.events?.length > 1;
+      const event = req.path === '/selection' || joint ? { title: root.championships.find((c) => c.id === demo.series).name } : demo.config.event;
+      const registrations = joint ? Object.fromEntries(resultDays(demo, root).flatMap((d) =>
+        Object.entries(d.registrations).filter(([, r]) => r.status === 'released'))) : demo.registrations;
+      void notify(mail, { ...demo, registrations, config: { ...demo.config, event }, members: root.members }, req.path, user, req.body ?? {});
       res.json(result);
     };
   }
@@ -795,7 +795,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     res.json(snapshot(demo, null, root));
   });
 
-  app.put('/registration', mutate('member', saveRegistration));
+  app.put('/registration', mutate('member', (day, user, body, root) => saveRegistration(day, user, body, root)));
   app.put('/selection', mutate('member', saveSelection));
   app.post('/withdraw', mutate('member', (day, user, body, root) => {
     const reg = day.registrations[user.number];
@@ -1085,15 +1085,48 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     Object.assign(entry, { present, checked, absent, targets: targets.trim(), series, shots,
       decision: decision || undefined, note: decision ? body.note.trim() : undefined, revision: (entry.revision ?? 0) + 1 });
   }));
-  app.post('/publish', mutate('state', (day, user, { stage, reviewed }) => {
-    const rows = starts(day);
-    requireRule(rows.length && ((!day.publication && stage === 'preliminary') ||
-      (day.publication === 'preliminary' && ['internal', 'final'].includes(stage))), 'Diese Freigabe ist nicht möglich.', 409);
-    if (stage === 'final') {
-      requireRule(rows.every((r) => finished(r) && !reserved(r)), 'Noch offene Ergebnisse, Rückfragen oder laufende Bearbeitungen.', 409);
-      requireRule(reviewed === true || !standings(day).some((g) => g.scores.some((r) => r.review)), 'Gleichstände vor der endgültigen Freigabe prüfen.', 409);
+  app.post('/result-period', mutate('state', (day, user, body, root, req) => {
+    const days = resultDays(day, root);
+    requireRule(days.length && days.every((d) => !d.archived && d.publication !== 'final'),
+      'Die Meisterschaft ist abgeschlossen oder archiviert.', 409);
+    const last = days.at(-1).config.event.date;
+    const { official = '', objection = '', correction = '' } = body;
+    const federal = isFederal(day, root);
+    requireRule([official, objection, correction].every((v) => v === '' || (isDate(v) && v >= last)) &&
+      (!official || (federal && official <= today())), 'Fristen ab dem letzten Wettkampftag eintragen. Das offizielle Veröffentlichungsdatum darf nicht in der Zukunft liegen.');
+    const before = root.resultPeriods?.[day.series];
+    requireRule(body.revision === (before?.revision ?? 0), 'Die Fristen wurden inzwischen geändert. Bitte nochmals prüfen.', 409);
+    const period = { revision: body.revision + 1, official, objection, correction: federal ? (official ? plusFortnight(official) : '') : correction };
+    requireRule(!before || isText(body.reason), 'Bitte die Änderung der Fristen begründen.');
+    root.resultPeriods ??= {};
+    root.resultPeriods[day.series] = period;
+    req.publicationChange = { period, before };
+  }));
+  app.post('/publish', mutate('state', (day, user, body, root, req) => {
+    const { stage, reviewed, reason, version } = body;
+    const days = resultDays(day, root);
+    requireRule(days.includes(day), 'Es gibt noch keine freigegebenen Starts.', 409);
+    const from = day.publication ?? 'internal';
+    const reopen = from === 'final' && stage === 'preliminary';
+    const whole = stage === 'final' || reopen;
+    requireRule(reopen || (from === 'internal' && stage === 'preliminary') ||
+      (from === 'preliminary' && ['internal', 'final'].includes(stage)), 'Diese Freigabe ist nicht möglich.', 409);
+    if (whole) {
+      const check = closingReview(day, root, days, board(day, days));
+      requireRule(!check.archived && version === check.version, 'Archiv oder geänderte Wertung. Bitte die Abschlussprüfung erneut öffnen.', 409);
+      if (reopen) {
+        requireRule(isText(reason), 'Bitte die Wiedereröffnung begründen.');
+      } else {
+        requireRule(check.ready, 'Noch offene Starts, Fristen, Mannschaften, Rückfragen oder Bearbeitungen. Bitte die Abschlussprüfung beachten.', 409);
+        requireRule(!check.ties.length || (reviewed === true && isText(reason)), 'Gleichstände prüfen und geteilte Plätze begründen.', 409);
+      }
     }
-    day.publication = stage === 'internal' ? null : stage;
+    const affected = whole ? days : [day];
+    req.publicationChange = { from, stage, events: affected.map((d) => d.id), reviewed: reviewed === true, version: whole ? version : undefined };
+    for (const d of affected) {
+      d.publication = stage === 'internal' ? null : stage;
+      d.publicationRevision = (d.publicationRevision ?? 0) + 1;
+    }
   }));
   app.post('/payment', mutate(['admin', 'cashier'], (day, user, { number, status, reason }) => {
     const invoice = day.registrations[number]?.invoice;

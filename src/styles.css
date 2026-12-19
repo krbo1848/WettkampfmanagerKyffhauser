@@ -85,6 +85,30 @@ select, textarea, input:not([type="checkbox"]) { max-width: 100%; min-width: 0; 
 .config-nav, .time-list, .time-list > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .config-nav button { border: 1px solid var(--line); background: white; color: #15574b; border-radius: 9px; font-weight: 650; padding: 9px 13px; }
 .config-nav button[aria-current] { background: #15574b; color: white; }
+.leaderboard .config-nav button[aria-pressed=true] { background: var(--forest); color: white; }
+.leaderboard h1, .ranking h2 { margin-top: 8px; }
+.ranking { overflow-wrap: anywhere; }
+.ranking details { border-top: 1px solid var(--line); }
+.ranking .own-score { background: var(--mint); border-radius: 8px; }
+.rank-row { display: grid; align-items: center; grid-template-columns: 4em 1fr 1fr 1.15fr 6em; gap: 5px 12px; padding: 14px 10px; }
+.rank-series { font-variant-numeric: tabular-nums; }
+.rank-row > strong:last-of-type, .rank-head span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.rank-head { color: var(--muted); font-weight: 650; }
+.rank-status { grid-column: 2 / -1; color: #825115; }
+.rank-breakdown { padding: 8px 12px 16px; }
+.rank-breakdown > span { display: inline-block; margin: 4px 12px; }
+.closing-list { list-style: none; padding: 0; line-height: 1.8; }
+@media screen and (max-width: 1060px) {
+  .rank-row { grid-template-columns: 4em 1fr 1fr 6em; }
+  .rank-series { display: none; }
+}
+@media screen and (max-width: 720px) {
+  .rank-row { grid-template-columns: 2.6em 1fr 4.7em; gap: 4px; padding-inline: 3px; }
+  .rank-row > span:nth-child(3) { grid-row: 2; grid-column: 2 / -1; color: var(--muted); }
+  .rank-head > span:nth-child(3) { display: none; }
+  .rank-row > strong:last-of-type { grid-row: 1; grid-column: 3; }
+  .leaderboard .config-nav button { flex: 1 1 12em; }
+}
 .time-list, .class-editor { margin: 12px 0; }
 .time-list > div, .class-editor summary { background: var(--mint); border-radius: 8px; padding: 7px 10px; }
 .time-list .text-button { padding: 5px; text-decoration: none; }
@@ -317,6 +341,9 @@ a.button { color: white; text-decoration: none; }
   .demo-badge { display: none; }
 }
 @media print {
+  .ranking details { break-inside: avoid; }
+  .ranking details::details-content { content-visibility: visible; }
+  .ranking .rank-breakdown { display: block; }
   body { background: #fff; color: #000; }
   .app { display: block; }
   .sidebar, .topbar, .content > :not(.print-panel), .print-controls { display: none; }

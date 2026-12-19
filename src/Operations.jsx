@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { decisions, formatRings, modes, programLabel } from './scoring';
+import { decisions, modes, programLabel } from './scoring';
 import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
@@ -121,6 +121,14 @@ export function Calendar({ demo, command, selectDay }) {
         {demo.audit.map((item, i) => <div key={i} className="office-row">
           <strong>{auditLabels[item.action] ?? item.action} {item.subject}{item.startNumber && ` · Start ${item.startNumber}`}</strong>
           <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
+          {item.publication && <>
+            {item.publication.stage && <p>{item.publication.stage === 'final' ? 'Endgültig freigegeben' :
+              item.publication.stage === 'internal' ? 'Ausgeblendet' : item.publication.from === 'final' ? 'Wiedereröffnet' : 'Live veröffentlicht'}
+              {' · '}{item.publication.events.length} Wettkampftag(e)</p>}
+            {[item.publication.before, item.publication.period].map((period, i) => period && <p key={i}>{i ? 'Fristen' : 'Vorher'}:
+              {' '}Offiziell {period.official || '–'} · Korrekturen {period.correction || '–'} · Einsprüche {period.objection || '–'}</p>)}
+            {item.reason && <p>Begründung: {item.reason}</p>}
+          </>}
           {item.before && item.after ? <>
             <p>Vorher: <AuditChange value={item.before} /></p><p>Danach: <AuditChange value={item.after} /></p>
             {item.paperChecked && <p>Standaufsicht hat den Kontrollvermerk auf der Papierkarte geprüft.</p>}
@@ -134,6 +142,7 @@ export function Calendar({ demo, command, selectDay }) {
 }
 
 const auditLabels = {
+  '/result-period': 'Ergebnisfristen festgelegt',
   '/copy': 'Termin angelegt', '/config': 'Wettkampf eingerichtet', '/result': 'Ergebnis gespeichert',
   '/control': 'Kontrolle gespeichert', '/move': 'Start verschoben', '/access': 'Zugang geändert',
   '/registration': 'Anmeldung gespeichert', '/review': 'Vereinsprüfung', '/release': 'Startplan freigegeben',
@@ -403,43 +412,4 @@ function Payments({ demo, command }) {
       </div>;
     })}
   </>;
-}
-
-export function Results({ demo, command }) {
-  const [combined, setCombined] = useState(false);
-  const { publication } = demo;
-  const standings = combined && demo.combined ? demo.combined : demo.standings;
-  const state = demo.session.role === 'state';
-  const ties = standings.some((group) => group.scores.some((score) => score.review));
-  const labels = { internal: state || demo.session.role === 'admin' ? 'Interne Wertung' : 'Noch keine Ergebnisse veröffentlicht', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
-  return <section className="panel print-panel">
-    <div className="eyebrow">{demo.config.event.title} · {formatDate(demo.config.event.date)}</div>
-    <h1>{combined ? demo.championships?.find((c) => c.id === demo.series)?.name ?? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
-    {!combined && demo.progress && <p>{demo.progress.scored} Ergebnisse · {demo.progress.absent} nicht angetreten · {demo.progress.excluded} abgebrochen oder disqualifiziert · {demo.progress.open} Starts offen</p>}
-    {(publication === 'preliminary' || combined) && <p className="notice">Unter Vorbehalt · Ergebnisse und Platzierungen können sich noch ändern.</p>}
-    <div className="import-form print-controls">
-      {demo.combined && <button className="text-button" onClick={() => setCombined(!combined)}>{combined ? 'Zur Tageswertung' : 'Meisterschaft zusammenfassen'}</button>}
-      {!combined && <>
-      {state && publication === 'internal' && <button className="button" disabled={!demo.progress} onClick={() => command('/publish', { stage: 'preliminary' })}>Live-Ergebnisse für alle angemeldeten Benutzer öffnen</button>}
-      {state && publication === 'preliminary' && <>
-        <button className="text-button" onClick={() => command('/publish', { stage: 'internal' })}>Live-Ergebnisse ausblenden</button>
-        <button className="button" disabled={!!demo.progress?.open} onClick={() => {
-          if (window.confirm(ties ? 'Gleichstände geprüft und geteilte Plätze bestätigt? Endgültig abschließen?' : 'Wertung endgültig abschließen?')) command('/publish', { stage: 'final', reviewed: ties });
-        }}>Endgültig freigeben</button>
-      </>}
-      {publication === 'final' && standings.length > 0 && ['admin', 'state'].includes(demo.session.role) && <a href={download(demo, 'awards')}>Urkunden (PDF)</a>}
-      </>}
-      {!!standings.length && <button className="text-button" onClick={() => window.print()}>Ergebnislisten drucken</button>}
-    </div>
-    {!standings.length && <p>Es liegen noch keine sichtbaren Ergebnisse vor.</p>}
-    {standings.map((group, i) => <div key={i} className="office-row">
-      <h2>{group.name} · {group.category} · {group.kind}</h2>
-      <p>{programLabel(group.program)} · {group.program.version}</p>
-      <div className="table-scroll entry-table"><table>
-        <thead><tr><th>Platz</th><th>Name</th><th>Verein</th><th>Serien / Einzelringe</th><th>Summe</th></tr></thead>
-        <tbody>{group.scores.map((s, j) => <tr key={j}><td data-label="Platz">{s.rank} {s.review && (publication === 'final' ? 'geteilt' : '· prüfen')}</td><td>{s.name}</td>
-          <td>{s.club}</td><td data-label="Ringe">{s.series.map((n) => formatRings(n, group.program)).join(' · ')}{s.spread != null && ` (Δ ${formatRings(s.spread, group.program)})`}</td><td data-label="Summe"><strong>{formatRings(s.total, group.program)}</strong></td></tr>)}</tbody>
-      </table></div>
-    </div>)}
-  </section>;
 }

@@ -12,7 +12,8 @@ import {
 import Configuration from './Configuration';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
-import { Calendar, CardPrint, Operations, ProxyForm, Results, championshipGroups, download } from './Operations';
+import { Calendar, CardPrint, Operations, ProxyForm, championshipGroups, download } from './Operations';
+import { Results } from './Leaderboard';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
 
