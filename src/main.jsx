@@ -10,13 +10,17 @@ import {
 } from './demo';
 import Configuration from './Configuration';
 import Invoice from './Invoice';
+import { Calendar, Operations, ProxyForm, Results, download } from './Operations';
 import './styles.css';
 
 const navigation = [
   { id: 'overview', label: 'Übersicht', icon: LayoutDashboard },
+  { id: 'calendar', label: 'Kalender', icon: CalendarDays },
   { id: 'registration', label: 'Meldung', icon: ClipboardList },
   { id: 'review', label: 'Prüfung & Freigabe', icon: ListChecks },
   { id: 'schedule', label: 'Startplan', icon: CalendarDays },
+  { id: 'office', label: 'Wettkampfbüro', icon: ClipboardList },
+  { id: 'results', label: 'Ergebnisse', icon: Trophy },
   { id: 'configuration', label: 'Konfiguration', icon: Settings },
 ];
 
@@ -117,7 +121,7 @@ function EntryTable({ entries, config, draft, remove, updateTeam }) {
                 {updateTeam ? (
                   <select aria-label={`Mannschaft für ${discipline.name}`} value={team ?? ''} onChange={(event) => updateTeam(slot.id, event.target.value)}>
                     <option value="">{teamRequested ? 'Gewünscht · offen' : 'Kein Wunsch'}</option>
-                    <option value="M1">M1</option><option value="M2">M2</option>
+                    {Array.from({ length: 20 }, (_, i) => <option key={i}>{`M${i + 1}`}</option>)}
                   </select>
                 ) : (team || (teamRequested ? 'Gewünscht' : '–'))}
               </td>
@@ -131,7 +135,7 @@ function EntryTable({ entries, config, draft, remove, updateTeam }) {
   );
 }
 
-function Registration({ demo, member, registration, change }) {
+function Registration({ demo, member, registration, change, command }) {
   const { config } = demo;
   const { disciplines, slots } = config;
   const [selectedId, setDisciplineId] = useState('');
@@ -144,12 +148,13 @@ function Registration({ demo, member, registration, change }) {
   const codes = [...new Set([...demo.weaponBookings, ...registration.entries].map((entry) => entry.weapon).filter(Boolean))];
   const [notice, setNotice] = useState('');
   const draft = registration.status === 'draft';
-  const closed = demo.closed;
+  const closed = demo.closed || demo.expired;
   const discipline = disciplines.find(({ id }) => id === selectedId) ??
     disciplines.find(({ id }) => demo.eligibleClasses[id]) ?? disciplines[0];
   const disciplineId = discipline.id;
   const sharedWith = disciplines.filter((other) => other.id !== disciplineId && rangeKey(other.range) === rangeKey(discipline.range));
   const category = demo.eligibleClasses[disciplineId];
+  const qualification = demo.qualifications[disciplineId];
   const slot = slots.find(({ id }) => id === slotId);
   const occupied = slot ? occupiedLanes(slot, demo, member.number) : new Set();
   const conflict = slot && timeConflict(slot, registration.entries, demo, weapon);
@@ -179,7 +184,10 @@ function Registration({ demo, member, registration, change }) {
     <>
       <PageHeading section="MITGLIED" title="Meine Meldung" description={`${member.name} · Nr. ${member.number} · Jahrgang ${member.year} · ${member.club}`}><Status registration={registration} /></PageHeading>
       <p className="spaced"><strong>{config.event.title} · {formatDate(config.event.date)}</strong><br />{config.event.place}</p>
-      {draft && closed && <p className="notice spaced">Der Startplan ist freigegeben. Neue Meldungen sind geschlossen.</p>}
+      {draft && closed && <p className="notice spaced">Neue Meldungen sind für diesen Tag geschlossen.</p>}
+      {!draft && !closed && <button className="text-button spaced" onClick={() => {
+        if (window.confirm('Zurück zum Entwurf? Stand und gemeinsame Waffe werden freigegeben.')) command('/withdraw');
+      }}>Zur Änderung zurückziehen</button>}
       {draft && !closed && (
         <section className="panel spaced">
           <h2>Start hinzufügen</h2>
@@ -195,7 +203,7 @@ function Registration({ demo, member, registration, change }) {
               </select></label>
               {weaponChoice === '+' && <label>Gemeinsame Kennung<input required pattern="[a-zA-Z0-9\-]{1,24}" maxLength="24"
                 placeholder="z. B. VEREIN-1" value={newCode} onChange={(e) => { setNewCode(e.target.value); clearTime(); }} /></label>}
-              <label>Startzeit<select required disabled={!category || (weaponChoice === '+' && !weapon)} value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
+              <label>Startzeit<select required disabled={!category || !qualification.passed || (weaponChoice === '+' && !weapon)} value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
                 <option value="">Zeit auswählen</option>
                 {slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes).map((time) => {
                   const free = discipline.capacity - occupiedLanes(time, demo, member.number).size;
@@ -207,7 +215,8 @@ function Registration({ demo, member, registration, change }) {
             {weaponChoice && <p className="form-detail">Alle im Verein, die dieselbe Waffe teilen, wählen dieselbe Kennung. Mit dem Einreichen ist sie für die Dauer des Starts reserviert.</p>}
             {conflict && <p className="notice" role="alert">{conflict}. Bitte wähle eine andere Zeit.</p>}
             <p className="class-tag">{category ? `Deine Wertungsklasse: ${category}` : 'Für dich ist in dieser Disziplin keine Klasse hinterlegt. Bitte beim Verein nachfragen.'}</p>
-            <p className="form-detail">{discipline.range} · {discipline.duration} Minuten · {formatFee(discipline.fee)} Startgeld</p>
+            {!!qualification.minimum && <p>Qualifikation: {qualification.score ?? 'kein Ergebnis'} / {qualification.minimum} Ringe · {qualification.passed ? 'zugelassen' : 'Nachweis erforderlich'}</p>}
+            <p className="form-detail">{discipline.range} · {discipline.duration} Minuten · {formatFee(qualification.fee)} Startgeld</p>
             {sharedWith.length > 0 && <p className="form-detail">Gemeinsame Stände mit {sharedWith.map(({ name }) => name).join(', ')}.</p>}
             {slot && !conflict && <fieldset className="lane-picker">
               <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
@@ -242,7 +251,7 @@ function Registration({ demo, member, registration, change }) {
   );
 }
 
-function Review({ demo, review, release, navigate }) {
+function Review({ demo, review, release, navigate, command }) {
   const submittedMembers = demo.members.filter(({ number }) =>
     (demo.registrations[number]?.status ?? 'draft') !== 'draft'
   );
@@ -260,6 +269,13 @@ function Review({ demo, review, release, navigate }) {
   return (
     <>
       <PageHeading section="ORGANISATION" title="Prüfung & Freigabe" description={isState ? 'Meldungen aller Vereine und gemeinsamer Startplan.' : `Meldungen für ${demo.session.club}.`}><Status registration={registration} /></PageHeading>
+      <ProxyForm demo={demo} command={command} />
+      <div className="import-form spaced">
+        <a href={download(demo, 'excel')}>Geprüfte Meldungen als Excel</a>
+        {demo.closed && <a href={download(demo, 'cards')}>Startkarten gesammelt (PDF)</a>}
+        {!isState && demo.closed && <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a>}
+        {!isState && !demo.closed && <button className="text-button" onClick={() => command('/suggest')}>Dreierteams aus Wünschen vorschlagen</button>}
+      </div>
       <section className="panel">
         <div className="section-heading"><h2>{isState ? 'Landesschießwart' : 'Vereinsschießwart'}</h2><UsersRound size={23} /></div>
         <p>{details[registration.status]}</p>
@@ -270,6 +286,8 @@ function Review({ demo, review, release, navigate }) {
           updateTeam={!isState && registration.status === 'submitted' ? (slotId, team) => review({ number: target.number, slotId, team }) : undefined} />}
         {isState && pending > 0 && <p>Vor der Freigabe müssen noch {pending} Meldung(en) geprüft werden.</p>}
         <div className="panel-actions">
+          {!isState && registration.status === 'confirmed' && <button className="text-button" onClick={() => review({ number: target.number, reopen: true })}>Mannschaft erneut prüfen</button>}
+          {!isState && ['submitted', 'confirmed'].includes(registration.status) && <button className="text-button" onClick={() => review({ number: target.number, sendBack: true })}>Zur Korrektur zurückgeben</button>}
           {!isState && registration.status === 'submitted' && <button className="button" onClick={() => review({ number: target.number, confirm: true })}>Meldung bestätigen <Check size={17} /></button>}
           {isState && !demo.closed && submittedMembers.length > 0 && <button className="button" disabled={pending > 0} onClick={async () => {
             if (await release()) navigate('schedule');
@@ -329,6 +347,11 @@ function Schedule({ demo, member, registration }) {
             </div>
             <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>
           </div>
+          <div className="import-form print-controls">
+            <a href={download(demo, 'cards')}>Startkarten als PDF</a>
+            <a href={download(demo, 'invoice')}>Rechnung als PDF</a>
+            {registration.invoice.cancelled && <a href={download(demo, 'credit', { number: member.number })}>Stornorechnung</a>}
+          </div>
           {document === 'cards' ? <div className="cards"><StartCards entries={entries} member={member} config={config} /></div> :
             <Invoice config={config} member={member} invoice={registration.invoice} entries={entries} />}
         </section>
@@ -337,25 +360,32 @@ function Schedule({ demo, member, registration }) {
   );
 }
 
-function Login({ onLogin, siegen }) {
+function Login({ onLogin, siegen, mailLogin }) {
+  const [challenge, setChallenge] = useState(false);
   return (
     <>
-      <PageHeading section="PORTAL" title="Anmelden" description="Für die Vorschau stehen Testkonten für Mitglieder und Organisation bereit." />
+      <PageHeading section="PORTAL" title="Anmelden" description={mailLogin ? 'Du erhältst einen einmaligen Code an deine hinterlegte E-Mail-Adresse.' : 'Für die Vorschau stehen Testkonten für Mitglieder und Organisation bereit.'} />
       <section className="panel">
         <form onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
-          onLogin({ number: data.get('number').trim(), birthDate: data.get('birthDate') });
+          onLogin({ number: data.get('number').trim(), birthDate: data.get('birthDate'), code: data.get('code') }).then((result) => {
+            if (result?.challenge) setChallenge(true);
+          });
         }}>
           <div className="fields">
             <label>Mitgliedsnummer<input name="number" autoComplete="username" required /></label>
             <label>Geburtsdatum<input name="birthDate" type="date" autoComplete="bday" required /></label>
+            {challenge && <label>Einmalcode (5 Minuten gültig)<input name="code" required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" /></label>}
           </div>
-          <button className="button">Anmelden <ArrowRight size={17} /></button>
+          <button className="button">{mailLogin && !challenge ? 'Code anfordern' : 'Anmelden'} <ArrowRight size={17} /></button>
+          {challenge && <button type="button" className="text-button" onClick={() => setChallenge(false)}>Zurück</button>}
         </form>
+        {!mailLogin && <>
         <p>Mitglieder: <strong>1001</strong> (01.01.1980) und <strong>1002</strong> (01.01.1970).</p>
         {siegen && <p>Siegen-Test: <strong>1003</strong> (01.01.1994) mit vorbereitetem Entwurf oder <strong>1004</strong> (01.01.1990) für eine neue Meldung. Gemeinsame Waffe: VEREIN-1.</p>}
         <p>Organisation: <strong>9001</strong> und <strong>9004</strong> (Vereine), <strong>9002</strong> (Landesschießwart), <strong>9003</strong> (Verwaltung) – jeweils 01.01.1980.</p>
+        </>}
       </section>
     </>
   );
@@ -367,15 +397,23 @@ function App() {
   const [error, setError] = useState('');
   const writing = useRef(false);
   const refreshVersion = useRef(0);
+  const selected = useRef(sessionStorage.getItem('eventId') || 'main');
 
   async function refresh() {
     if (writing.current) return;
     const version = ++refreshVersion.current;
     try {
-      const state = await request('/state');
+      const state = await request('/state', undefined, selected.current);
       if (version === refreshVersion.current) setDemo(state);
     } catch {
-      if (version === refreshVersion.current) setError('Das Wettkampfportal konnte den Server nicht erreichen.');
+      if (version === refreshVersion.current) {
+        if (selected.current !== 'main') {
+          selected.current = 'main';
+          sessionStorage.removeItem('eventId');
+          return refresh();
+        }
+        setError('Das Wettkampfportal konnte den Server nicht erreichen.');
+      }
     }
   }
 
@@ -394,12 +432,15 @@ function App() {
     refreshVersion.current += 1;
     setError('');
     try {
-      const state = await request(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+      const state = await request(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, demo.eventId);
+      if (state.challenge) return state;
+      selected.current = state.eventId;
+      sessionStorage.setItem('eventId', state.eventId);
       setDemo(state);
       return state;
     } catch (problem) {
       try {
-        setDemo(await request('/state'));
+        setDemo(await request('/state', undefined, demo.eventId));
       } catch {
         // Keep the last known display while the server is unreachable.
       }
@@ -415,6 +456,15 @@ function App() {
     window.scrollTo(0, 0);
   }
 
+  async function selectDay(id, next = 'overview') {
+    if (writing.current) return;
+    selected.current = id;
+    sessionStorage.setItem('eventId', id);
+    setError('');
+    await refresh();
+    navigate(next);
+  }
+
   if (!demo) return <main className="content"><p role="status">{error || 'Wettkampfportal wird geladen …'}</p></main>;
   const session = demo.session;
   const member = session?.role === 'member' ? demo.members[0] : null;
@@ -423,12 +473,13 @@ function App() {
   const canConfigure = session?.role === 'admin';
   const visibleNavigation = navigation.filter(({ id }) =>
     (id !== 'review' || canReview) && (id !== 'configuration' || canConfigure) &&
+    (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'results' || session) &&
     (id !== 'registration' || !session || member));
   const currentPage = visibleNavigation.some(({ id }) => id === page) ? page : 'overview';
 
   async function login(credentials) {
     const state = await command('/login', credentials);
-    if (!state) return;
+    if (!state || state.challenge) return state;
     const role = state.session.role;
     navigate(role === 'member' ? 'registration' : role === 'admin' ? 'configuration' : 'review');
   }
@@ -447,23 +498,33 @@ function App() {
       </aside>
       <div className="workspace">
         <header className="topbar"><span>Wettkampfverwaltung</span><div className="account">
-          <span className="demo-badge"><span /> Demomodus</span>
+          {!demo.mailLogin && <span className="demo-badge"><span /> Demomodus</span>}
           {session ? <><span>{session.name}</span><button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button></> :
             <button className="text-button" onClick={() => navigate('registration')}>Zum Login</button>}
         </div></header>
-        <main className="content">
+        <main className="content" key={`${demo.eventId}-${session?.number ?? ''}`}>
+          <div className="event-switch spaced">
+            <label>Wettkampftag<select value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+              {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => <option value={day.id} key={day.id}>{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
+            </select></label>
+            {demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
+            {demo.config.event.reportUntil && <small>Meldeschluss {formatDate(demo.config.event.reportUntil)}</small>}
+          </div>
           {error && <p className="error" role="alert">{error}</p>}
+          {currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
+          {currentPage === 'office' && <Operations demo={demo} command={command} />}
+          {currentPage === 'results' && <Results demo={demo} command={command} />}
           {currentPage === 'overview' && <Overview demo={demo} registration={registration} navigate={navigate} />}
-          {currentPage === 'registration' && (member ? <Registration demo={demo} member={member} registration={registration} change={(next) => command('/registration', next, 'PUT')} /> :
-            <Login onLogin={login} siegen={demo.config.event.title === 'Bundesmeisterschaft Siegen 2026'} />)}
-          {currentPage === 'review' && <Review demo={demo} review={(next) => command('/review', next)} release={() => command('/release')} navigate={navigate} />}
+          {currentPage === 'registration' && (member ? <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', next, 'PUT')} /> :
+            <Login onLogin={login} mailLogin={demo.mailLogin} siegen={demo.config.event.title === 'Bundesmeisterschaft Siegen 2026'} />)}
+          {currentPage === 'review' && <Review demo={demo} command={command} review={(next) => command('/review', next)} release={() => command('/release')} navigate={navigate} />}
           {currentPage === 'schedule' && <Schedule demo={demo} member={member} registration={registration} />}
-          {currentPage === 'configuration' && <Configuration demo={demo} saveConfig={(next) => command('/config', next, 'PUT')}
+          {currentPage === 'configuration' && <Configuration demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}
-          <footer className="page-footer"><span>Beispieldaten · gemeinsam auf dem Server gespeichert</span>{canConfigure &&
+          <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>{canConfigure && !demo.mailLogin &&
             <button className="text-button" onClick={async () => {
-              if (window.confirm('Konfiguration, Mitglieder und Meldungen dieser Demo zurücksetzen?') && await command('/reset')) navigate('overview');
+              if (window.confirm('Alle Wettkampftage, Mitglieder, Dokumente, Ergebnisse und Meldungen dieser Demo zurücksetzen?') && await command('/reset')) navigate('overview');
             }}>Demo zurücksetzen</button>}
           </footer>
         </main>
@@ -472,8 +533,8 @@ function App() {
   );
 }
 
-async function request(path, options) {
-  const response = await fetch(`/api${path}`, options);
+async function request(path, options, eventId) {
+  const response = await fetch(`/api${path}?event=${encodeURIComponent(eventId)}`, options);
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? 'Die Anfrage ist fehlgeschlagen.');
   return result;

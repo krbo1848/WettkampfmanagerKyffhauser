@@ -1,5 +1,28 @@
 # Kyffhäuser Wettkampfportal
 
+## Saisonvorschau
+
+Für die vollständige Saison `KYFF_SCENARIO=season` und einen neuen SQLite-Pfad setzen. Beispiel in PowerShell mit Node.js 24:
+
+```powershell
+npm ci
+npm run build
+$env:KYFF_SCENARIO="season"
+$env:KYFF_DATABASE=".data/saison.sqlite"
+$env:KYFF_BACKUP_DIR=".data/sicherungen"
+npm start
+```
+
+In einer neuen Compose-Installation ist die Saison die Vorgabe. Ein bestehender Datenbestand bleibt erhalten und wird bei der nächsten Änderung ins Mehrterminformat überführt. **Demo zurücksetzen** betrifft alle Termine, Mitglieder und PDF-Ausschreibungen dieser Datenbank.
+
+| Wo testen? | Beispiel |
+|---|---|
+| BM Siegen, 12.09.2026 | Als `1003` mit `01.01.1994` die vorbereitete Meldung prüfen. Nach Einreichen prüft `9001` die eingereichten Meldungen und `9002` gibt frei. |
+| LM Siegen, 04.07.2026 | Drei freigegebene Teststarts, vorläufige Ergebnisse und offene Musterrechnungen. `9002` kann die Wertung zur Korrektur zurückziehen oder abschließen. `9003` sieht Standplan, Kontrolle, Ringe und Zahlungen im Wettkampfbüro. |
+| LM Gütersloh, 27./28.06.2026, BM Gütersloh, 05./06.09.2026 | Zwei Wochenenden mit gemeinsam genutzten Ständen. Vor der ersten Meldung als `9003` konfigurieren. |
+
+Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die sechs Termine enthalten Testbelegungen und beispielhafte Zuordnungen von Disziplinen zu Zeitrastern. Historische Meldeschlüsse werden nicht automatisch aktiviert. Hinweise zu Betrieb, Sicherung und offenen Punkten: [Betrieb](docs/BETRIEB.md) und [Projekt](docs/PROJEKT.md).
+
 ## Persönliche Testmeldung Siegen
 
 Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.data/siegen-persoenlich.sqlite`) starten. Der Startbestand wird nur beim Anlegen oder Zurücksetzen geladen. Grundlage: Meldebogen und Standplan Siegen 12.09.2026, Startgeld nach Sportschießen Aktuell II/2026. Die 40 Minuten sind der Belegungszeitraum aus dem Zeitraster; der vergangene Meldeschluss wird im Test nicht erzwungen.
@@ -8,7 +31,7 @@ Mit `KYFF_SCENARIO=siegen` und einer eigenen, neuen `KYFF_DATABASE` (z. B. `.dat
 - `1003` / `01.01.1994`: Entwurf GK-L2 um 09:40 Uhr mit derselben Waffe und GK-L4 um 11:00 Uhr ohne gemeinsame Waffe. Zusammen 28 Euro.
 - `1004` / `01.01.1990`: neue Meldung. Nach Einreichen des Entwurfs von 1003 ist `VEREIN-1` ab 10:20 Uhr wieder verfügbar.
 
-Für eine gemeinsam genutzte Waffe dieselbe Kennung pro Verein verwenden. Die Auswahl zeigt Kennungen aus eingereichten Vereinsmeldungen und eigenen Entwürfen. Neue Kennungen lassen sich direkt eingeben. Entwürfe reservieren weder Stand noch Waffe. Die Sperre gilt vom Start bis zum Ende der eingestellten Dauer, ohne zusätzliche Kontroll- oder Übergabezeit. Die Zuordnung setzt voraus, dass alle Beteiligten dieselbe Kennung angeben.
+Für eine gemeinsam genutzte Waffe dieselbe Kennung pro Verein verwenden. Die Auswahl zeigt Kennungen aus eingereichten Vereinsmeldungen und eigenen Entwürfen. Neue Kennungen lassen sich direkt eingeben. Entwürfe reservieren weder Stand noch Waffe. Die Sperre gilt für die Dauer des Starts plus die einstellbare Übergabezeit (Vorgabe 0 Minuten). Die Zuordnung setzt voraus, dass alle Beteiligten dieselbe Kennung angeben.
 
 Interne Projektvorschau für die Organisation von Schießsportwettkämpfen des Kyffhäuserbunds. Die selbst gehostete React-Web-App verwendet Gütersloh/Bundesmeisterschaft 2026 als Beispiel. Zeiten, Preise, Teilnehmer und Platzbelegung sind **Demodaten**.
 

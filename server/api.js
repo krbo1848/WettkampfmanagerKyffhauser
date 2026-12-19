@@ -4,9 +4,13 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import {
-  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError, weaponKey,
+  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, resolveEntry, submissionError, weaponKey,
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
+import { conflictsElsewhere, expired, loadSeason, newSeason, today } from './season.js';
+import { standings, starts, sum, teams } from './results.js';
+import { pdf, workbook } from './documents.js';
+import { configuredMail, mailCodes, notify, validEmail } from './mail.js';
 
 const staff = [
   { number: '9001', birthDate: '1980-01-01', name: 'Vereinsschießwart', role: 'club', club: 'Muster-Kameradschaft' },
@@ -40,6 +44,9 @@ function requireRule(condition, message, status = 400) {
 function validateConfig(config) {
   const { event, issuer, disciplines, slots } = config ?? {};
   requireRule(isText(event?.title) && isText(event?.place) && isDate(event?.date), 'Bitte gültige Wettkampfdaten angeben.');
+  requireRule([event.reportUntil, event.reviewUntil, event.submitUntil, event.resultsUntil].every((date) => !date || isDate(date)) &&
+    (!event.reportUntil || !event.reviewUntil || event.reportUntil <= event.reviewUntil) &&
+    isInteger(event.buffer ?? 0, 0, 240), 'Fristen oder Übergabezeit ungültig. Die Vereinsprüfung muss nach dem Meldeschluss enden.');
   requireRule(['name', 'street', 'postalCode', 'city', 'taxId'].every((key) => isText(issuer?.[key])) &&
     isInteger(issuer.paymentDays, 0, 365) &&
     ['iban', 'bic', 'taxNote'].every((key) => typeof issuer[key] === 'string' && issuer[key].length <= 250) &&
@@ -65,10 +72,14 @@ function validateConfig(config) {
     const accepted = [];
     for (const entry of discipline.classes) {
       const { name, min, max, division = 'offen', minAgeOnDate } = entry ?? {};
+      requireRule(isInteger(entry?.fee ?? 0, 0, 999900) && Number.isFinite(entry?.minimum ?? 0) &&
+        (entry?.minimum ?? 0) >= 0 && Number.isFinite(entry?.teamMinimum ?? 0) && (entry?.teamMinimum ?? 0) >= 0 &&
+        typeof (entry?.manual ?? false) === 'boolean', 'Ungültiges Klassenstartgeld oder Qualifikationslimit.');
       requireRule(isText(name) && !classes.has(name.toLowerCase()) && isInteger(min, 0, 120) &&
         (max === null || isInteger(max, min, 120)) && ['offen', 'w', 'm', 'd'].includes(division) &&
         (minAgeOnDate == null || isInteger(minAgeOnDate, 0, max ?? 120)), `${discipline.name}: Ungültige oder doppelte Klasse.`);
       classes.add(name.toLowerCase());
+      if (entry.manual) continue;
       const overlap = accepted.some((other) =>
         min <= (other.max ?? Infinity) && other.min <= (max ?? Infinity) &&
         (division === 'offen' || other.division === 'offen' || other.division === division));
@@ -78,6 +89,12 @@ function validateConfig(config) {
     byId.set(discipline.id, discipline);
   }
   requireRule(Array.isArray(slots) && slots.length > 0 && slots.length <= 1000, 'Bitte gültige Durchgänge angeben.');
+  requireRule(Array.isArray(config.blocks ?? []) && (config.blocks ?? []).length <= 200, 'Ungültige Sperrzeiten.');
+  for (const block of config.blocks ?? []) {
+    const area = disciplines.find((d) => d.range === block?.range);
+    requireRule(area && (block.lane === 0 || hasLane(area, block.lane)) && isInteger(block.start, 0, 1439) &&
+      isInteger(block.end, block.start + 1, 1440), 'Sperrzeit: Bereich, Standnummer und Zeit prüfen.');
+  }
   const ids = new Set();
   const scheduled = new Map();
   for (const slot of slots) {
@@ -97,18 +114,19 @@ function validateConfig(config) {
   }
 }
 
-function addMembers(demo, additions) {
+function addMembers(demo, additions, organizers, mail) {
   requireRule(Array.isArray(additions) && additions.length > 0 && additions.length <= 1000, 'Bitte bis zu 1.000 Mitglieder pro Datei importieren.');
-  const numbers = new Set([...demo.members, ...staff].map(({ number }) => number));
+  const numbers = new Set([...demo.members, ...organizers].map(({ number }) => number));
   const keys = ['name', 'street', 'postalCode', 'city', 'club'];
   for (const member of additions) {
     requireRule(typeof member?.number === 'string' && /^\d{1,20}$/.test(member.number) &&
       isDate(member.birthDate) && keys.every((key) => isText(member[key])) &&
       [undefined, '', 'w', 'm', 'd'].includes(member.division), 'Ungültige Mitgliedsdaten.');
     requireRule(!numbers.has(member.number), `Mitgliedsnummer ${member.number} ist bereits vergeben.`, 409);
+    requireRule((!mail && !member.email) || validEmail(member.email), 'Gültige E-Mail-Adresse erforderlich.');
     numbers.add(member.number);
     demo.members.push({ ...Object.fromEntries(['number', 'birthDate', ...keys].map((key) => [key, member[key].trim()])),
-      division: member.division || '' });
+      division: member.division || '', email: member.email || '' });
   }
 }
 
@@ -120,7 +138,27 @@ function clubWeaponBookings(demo, member) {
   });
 }
 
-function saveRegistration(demo, member, payload) {
+function classFor(demo, member, discipline) {
+  return demo.exceptions?.[member.number]?.[discipline.id]?.category || eligibleClass(discipline, demo.config.event.date, member);
+}
+
+function qualification(demo, member, discipline, category, root) {
+  const rule = discipline.classes.find((item) => item.name === category);
+  const minimum = rule?.minimum ?? 0;
+  const exception = demo.exceptions?.[member.number]?.[discipline.id];
+  const source = root?.events.find((day) => day.id === demo.source);
+  const previous = source ? root.events.filter((day) => (day === source || (source.series && source.series === day.series)) &&
+    day.publication === 'final' && day.config.event.date < demo.config.event.date) : [];
+  const scores = previous.flatMap((day) => (day.registrations[member.number]?.entries ?? [])
+    .filter((entry) => entry.series?.length && resolveEntry(entry, day.config).discipline.id === discipline.id)
+    .map((entry) => sum(entry.series)));
+  const score = scores.length ? Math.max(...scores) : null;
+  const manual = exception?.score ?? null;
+  return { fee: rule?.fee ?? discipline.fee, minimum, teamMinimum: rule?.teamMinimum ?? 0, score: manual ?? score,
+    passed: !minimum || (manual ?? score ?? -1) >= minimum || !!exception?.approved };
+}
+
+function saveRegistration(demo, member, payload, root, late = false) {
   const previous = demo.registrations[member.number] ?? emptyRegistration;
   requireRule(previous.status === 'draft', 'Diese Meldung wurde bereits eingereicht.', 409);
   requireRule(['draft', 'submitted'].includes(payload?.status) && Array.isArray(payload.entries) &&
@@ -129,78 +167,112 @@ function saveRegistration(demo, member, payload) {
     payload.entries.every((entry) => previous.entries.some((start) => start.slotId === entry?.slotId &&
       start.lane === entry.lane && start.teamRequested === entry.teamRequested && (start.weapon ?? '') === (entry.weapon ?? '')));
   const closed = Object.values(demo.registrations).some(({ status }) => status === 'released');
+  requireRule(removingOnly || (!demo.archived && (late || !expired(demo.config.event.reportUntil)) &&
+    !expired(demo.config.event.reviewUntil)), 'Die Meldefrist ist abgelaufen.', 409);
   requireRule(!closed || removingOnly, 'Der Startplan ist bereits freigegeben.', 409);
 
   const entries = payload.entries.map((entry) => {
     const slot = demo.config.slots.find(({ id }) => id === entry?.slotId);
     const discipline = demo.config.disciplines.find(({ id }) => id === slot?.disciplineId);
     requireRule(discipline && hasLane(discipline, entry.lane) && typeof entry.teamRequested === 'boolean', 'Ungültiger Start.');
-    const category = eligibleClass(discipline, demo.config.event.date, member);
+    const category = classFor(demo, member, discipline);
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
+    const check = qualification(demo, member, discipline, category, root);
+    requireRule(removingOnly || check.passed, `${discipline.name}: Qualifikation fehlt (${check.minimum} Ringe).`, 409);
     const code = entry.weapon ?? '';
     requireRule(typeof code === 'string' && /^[a-zA-Z0-9-]{0,24}$/.test(code.trim()),
       'Für die Waffenkennung bitte maximal 24 Buchstaben, Ziffern oder Bindestriche verwenden.');
-    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category, weapon: weaponKey(code) };
+    return { slotId: slot.id, lane: entry.lane, teamRequested: entry.teamRequested, category, fee: check.fee, weapon: weaponKey(code) };
   });
   if (!removingOnly && (entries.length || payload.status === 'submitted')) {
     const problem = submissionError(entries, { ...demo, weaponBookings: clubWeaponBookings(demo, member) });
     requireRule(!problem, problem, 409);
+    const external = conflictsElsewhere(root?.events ?? [], demo, member, entries);
+    requireRule(!external, external, 409);
   }
   demo.registrations[member.number] = { status: payload.status, entries };
 }
 
-function reviewRegistration(demo, reviewer, { number, slotId, team, confirm } = {}) {
+function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sendBack, reopen } = {}) {
   const member = demo.members.find((entry) => entry.number === number);
   requireRule(member && member.club === reviewer.club, 'Diese Meldung gehört nicht zu deinem Verein.', 403);
   const registration = demo.registrations[number];
+  if (reopen && registration?.status === 'confirmed') {
+    requireRule(!expired(demo.config.event.reviewUntil), 'Die Prüffrist ist abgelaufen.', 409);
+    registration.status = 'submitted';
+    return;
+  }
+  if (sendBack && ['submitted', 'confirmed'].includes(registration?.status)) {
+    registration.status = 'draft';
+    return;
+  }
   requireRule(registration?.status === 'submitted', 'Die Meldung ist nicht mehr in Prüfung.', 409);
   if (confirm === true) {
     registration.status = 'confirmed';
     return;
   }
   const entry = registration.entries.find((start) => start.slotId === slotId);
-  requireRule(entry && ['', 'M1', 'M2'].includes(team), 'Ungültige Mannschaftszuordnung.');
+  requireRule(entry && typeof team === 'string' && /^(M[1-9]\d?)?$/.test(team), 'Ungültige Mannschaftszuordnung.');
   entry.team = team;
+  requireRule(teams(starts(demo, ['submitted', 'confirmed'])).every((group) => group.length <= 3), 'Die Mannschaft ist bereits voll.', 409);
 }
 
-function snapshot(demo, user) {
+function snapshot(demo, user, root) {
   const role = user?.role;
+  const admin = role === 'admin';
+  const internal = admin || role === 'state';
   const members = demo.members.filter((member) => role === 'admin' ||
     (role === 'club' && member.club === user.club) ||
     role === 'state' ||
     (role === 'member' && member.number === user.number));
   const config = role === 'admin' ? demo.config : {
     event: demo.config.event,
+    blocks: demo.config.blocks,
     issuer: role === 'member' && demo.registrations[user.number]?.status === 'released' ? demo.config.issuer : null,
     slots: demo.config.slots.map(({ occupied, ...slot }) => slot),
     disciplines: demo.config.disciplines.map(({ classes, ...discipline }) => discipline),
   };
   const registrations = Object.fromEntries(members.flatMap(({ number }) => {
     const registration = demo.registrations[number];
-    if (!registration || role === 'admin' ||
-      (role !== 'member' && registration.status === 'draft')) return [];
-    return [[number, registration]];
+    if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
+    if (internal) return [[number, registration]];
+    return [[number, { status: registration.status, invoice: role === 'member' ? registration.invoice : undefined,
+      entries: registration.entries.map(({ series, absent, present, checked, targets, ...entry }) => entry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
-    [discipline.id, eligibleClass(discipline, demo.config.event.date, user)])) : {};
+    [discipline.id, classFor(demo, user, discipline)])) : {};
   const allRegistrations = Object.values(demo.registrations);
+  const related = root.events.filter((day) => day.series && day.series === demo.series &&
+    (internal || (role && day.publication)));
   return {
+    mailLogin: !!root.mailLogin,
+    eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
+    events: root.events.map((day) => ({ ...day.config.event, id: day.id, archived: !!day.archived, series: day.series,
+      publication: day.publication, status: role === 'member' ? day.registrations[user.number]?.status : undefined })),
+    expired: expired(demo.config.event.reportUntil) || expired(demo.config.event.reviewUntil),
+    audit: admin ? root.audit.slice(-50).reverse() : undefined,
+    exceptions: admin ? demo.exceptions : undefined,
+    publication: demo.publication ?? 'internal',
+    standings: internal || (role && ['preliminary', 'final'].includes(demo.publication)) ? standings(demo) : [],
+    combined: related.length > 1 ? standings(demo, related) : null,
+    qualifications: role === 'member' ? Object.fromEntries(demo.config.disciplines.map((d) =>
+      [d.id, qualification(demo, user, d, eligibleClasses[d.id], root)])) : {},
     config, registrations, eligibleClasses,
     weaponBookings: role === 'member' ? clubWeaponBookings(demo, user) : [],
     session: user ? { number: user.number, role, name: user.name, club: user.club } : null,
-    members: members.map(({ number, name, club, street, postalCode, city, division }) => {
+    members: members.map(({ number, name, club, street, postalCode, city, division, email, role: access }) => {
       if (role === 'member') return { number, name, club, street, postalCode, city, year: user.birthDate.slice(0, 4) };
-      return role === 'admin' ? { number, name, club, division } : { number, name, club };
+      return admin ? { number, name, club, division, street, postalCode, city, email, access } : { number, name, club };
     }),
-    configurationLocked: allRegistrations.some(({ entries }) => entries.length > 0),
-    closed: allRegistrations.some(({ status }) => status === 'released'),
+    configurationLocked: !!demo.archived || allRegistrations.some(({ entries }) => entries.length > 0),
+    closed: !!demo.archived || allRegistrations.some(({ status }) => status === 'released'),
     pending: role === 'state' ? allRegistrations.filter(({ status }) => status === 'submitted').length : 0,
     occupiedBySlot: Object.fromEntries(demo.config.slots.map((slot) => [slot.id, [...occupiedLanes(slot, demo)]])),
   };
 }
 
 function seedDemo(scenario) {
-  if (scenario !== 'siegen') return structuredClone(initialDemo);
+  if (!['siegen', 'season'].includes(scenario)) return structuredClone(initialDemo);
   const demo = siegenDemo();
   validateConfig(demo.config);
   saveRegistration(demo, demo.members[0], { status: 'submitted', entries: [
@@ -213,14 +285,32 @@ function seedDemo(scenario) {
   return demo;
 }
 
-export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite', scenario = process.env.KYFF_SCENARIO) {
+export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/portal.sqlite', scenario = process.env.KYFF_SCENARIO, mail = configuredMail()) {
   if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
   const database = new DatabaseSync(databasePath, { timeout: 5000 });
   database.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS portal (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL)');
-  database.prepare('INSERT OR IGNORE INTO portal (id, data) VALUES (1, ?)').run(JSON.stringify(seedDemo(scenario)));
+  const organizers = mail ? [mail.admin] : staff;
+  const codes = mailCodes(mail);
+  const seed = () => {
+    if (!mail) return newSeason(seedDemo(scenario), scenario === 'season');
+    const empty = newSeason(structuredClone(initialDemo), false);
+    empty.mailLogin = true;
+    empty.members = [];
+    for (const slot of empty.events[0].config.slots) slot.occupied = [];
+    return empty;
+  };
+  database.prepare('INSERT OR IGNORE INTO portal (id, data) VALUES (1, ?)').run(JSON.stringify(seed()));
+  database.exec('CREATE TABLE IF NOT EXISTS announcements (event TEXT PRIMARY KEY, pdf BLOB NOT NULL)');
   const read = database.prepare('SELECT data FROM portal WHERE id = 1');
+  if (!!JSON.parse(read.get().data).mailLogin !== !!mail) throw new Error('Für Demo und Mailbetrieb getrennte Datenbanken verwenden.');
   const write = database.prepare('UPDATE portal SET data = ? WHERE id = 1');
-  const load = () => JSON.parse(read.get().data);
+  function load(req) {
+    const root = loadSeason(JSON.parse(read.get().data));
+    const demo = root.events.find(({ id }) => id === (req.query.event || 'main'));
+    requireRule(demo, 'Wettkampftag nicht gefunden.', 404);
+    demo.members = root.members;
+    return { root, demo };
+  }
   const app = express();
   app.disable('x-powered-by');
   const sessions = new Map();
@@ -235,23 +325,43 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       return null;
     }
     req.sessionToken = token;
-    const organizer = staff.find(({ number }) => number === session.number);
+    const organizer = organizers.find(({ number }) => number === session.number);
     if (organizer) return organizer;
     const member = demo.members.find(({ number }) => number === session.number);
-    return member ? { ...member, role: 'member' } : null;
+    return member && member.role !== 'disabled' ? { role: 'member', ...member } : null;
   }
 
   function mutate(role, operation) {
     return (req, res) => {
       database.exec('BEGIN IMMEDIATE');
       try {
-        const demo = load();
+        let { root, demo } = load(req);
         const user = userFor(req, demo);
-        requireRule(user?.role === role, 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
-        const next = operation(demo, user, req.body) ?? demo;
-        const result = snapshot(next, user);
-        write.run(JSON.stringify(next));
+        requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
+        requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
+        if (req.path === '/reset') {
+          requireRule(!mail, 'Zurücksetzen ist nur in der Demo möglich.', 403);
+          root = seed();
+          database.exec('DELETE FROM announcements');
+          demo = root.events[0];
+        } else {
+          const next = operation(demo, user, req.body, root);
+          if (next) demo = next;
+        }
+        demo.members = root.members;
+        root.audit.push({ at: new Date().toISOString(), event: demo.id, actor: user.number, action: req.path,
+          subject: typeof req.body?.number === 'string' ? req.body.number.slice(0, 20) : undefined,
+          slot: validId(req.body?.slotId) ? req.body.slotId : undefined });
+        root.audit = root.audit.slice(-2000);
+        const result = snapshot(demo, user, root);
+        for (const day of root.events) delete day.members;
+        write.run(JSON.stringify(root));
         database.exec('COMMIT');
+        if (req.path === '/reset') for (const token of sessions.keys()) if (token !== req.sessionToken) sessions.delete(token);
+        if (req.path === '/access') {
+          for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
+        }
+        void notify(mail, { ...demo, members: root.members }, req.path, user, req.body ?? {});
         res.json(result);
       } catch (error) {
         database.exec('ROLLBACK');
@@ -260,7 +370,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     };
   }
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
   app.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (req.method !== 'GET' && !req.is('application/json')) {
@@ -271,8 +381,21 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   });
 
   app.get('/state', (req, res) => {
-    const demo = load();
-    res.json(snapshot(demo, userFor(req, demo)));
+    const { demo, root } = load(req);
+    res.json(snapshot(demo, userFor(req, demo), root));
+  });
+  app.get('/download/:kind', async (req, res) => {
+    const { demo } = load(req);
+    const user = userFor(req, demo);
+    const { kind } = req.params;
+    const roles = { excel: ['club', 'state', 'admin'], cards: ['member', 'club', 'state', 'admin'], clubs: ['club', 'admin'],
+      invoice: ['member', 'admin'], credit: ['member', 'admin'], awards: ['state', 'admin'] };
+    requireRule(Object.hasOwn(roles, kind) && roles[kind].includes(user?.role), 'Kein Zugriff.', 403);
+    if (kind === 'excel') return res.attachment('Meldebogen.xlsx').send(await workbook(demo, user));
+    if (kind === 'awards') requireRule(demo.publication === 'final' && standings(demo).length, 'Endgültige Ergebnisse fehlen.');
+    if (kind === 'credit') requireRule((user.role !== 'member' || user.number === req.query.number) &&
+      demo.registrations[req.query.number]?.invoice?.cancelled, 'Kein Storno.');
+    pdf(res, demo, user, kind, req.query);
   });
 
   app.post('/login', (req, res) => {
@@ -282,10 +405,15 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const ip = req.ip;
     const attempt = attempts.get(ip) ?? { count: 0, expires: now + 60_000 };
     requireRule(attempt.count < 12, 'Zu viele Anmeldeversuche. Bitte warte eine Minute.', 429);
-    const { number, birthDate } = req.body ?? {};
-    const demo = load();
-    const member = [...staff, ...demo.members].find((entry) => entry.number === number && entry.birthDate === birthDate);
-    if (!member) {
+    const { number, birthDate, code } = req.body ?? {};
+    const { demo, root } = load(req);
+    const member = [...organizers, ...demo.members].find((entry) => entry.number === number && entry.birthDate === birthDate && entry.role !== 'disabled');
+    if (mail && !code) {
+      attempts.set(ip, { ...attempt, count: attempt.count + 1 });
+      if (member) void codes.issue(member);
+      return res.json({ challenge: true });
+    }
+    if (!member || (mail && !codes.verify(member, code))) {
       attempts.set(ip, { ...attempt, count: attempt.count + 1 });
       throw new RequestError(401, 'Mitgliedsnummer und Geburtsdatum passen nicht zusammen.');
     }
@@ -294,39 +422,201 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const token = randomUUID();
     sessions.set(token, { number: member.number, expires: now + sessionMs });
     res.cookie(cookieName, token, { httpOnly: true, sameSite: 'strict', path: '/', maxAge: sessionMs,
-      secure: process.env.KYFF_SECURE_COOKIE === '1' });
-    res.json(snapshot(demo, { role: 'member', ...member }));
+      secure: !!mail || process.env.KYFF_SECURE_COOKIE === '1' });
+    res.json(snapshot(demo, { role: 'member', ...member }, root));
   });
 
   app.post('/logout', (req, res) => {
-    const demo = load();
+    const { demo, root } = load(req);
     userFor(req, demo);
     sessions.delete(req.sessionToken);
     res.clearCookie(cookieName, { path: '/' });
-    res.json(snapshot(demo, null));
+    res.json(snapshot(demo, null, root));
   });
 
   app.put('/registration', mutate('member', saveRegistration));
+  app.post('/withdraw', mutate('member', (day, user) => {
+    const reg = day.registrations[user.number];
+    requireRule(['confirmed', 'submitted'].includes(reg?.status) && !expired(day.config.event.reportUntil), 'Rücknahme nicht mehr möglich.', 409);
+    reg.status = 'draft';
+    for (const entry of reg.entries) delete entry.team;
+  }));
+  app.post('/proxy', mutate(['club', 'state'], (day, user, body, root) => {
+    const member = day.members.find((item) => item.number === body.number);
+    requireRule(member && (user.role === 'state' || member.club === user.club), 'Fremder Verein.', 403);
+    requireRule(!day.registrations[body.number]?.entries.length, 'Eine Meldung existiert bereits.', 409);
+    saveRegistration(day, member, { entries: body.entries, status: 'submitted' }, root, user.role === 'state');
+  }));
+  app.post('/move', mutate('state', (day, user, body, root) => {
+    const reg = day.registrations[body.number];
+    const entry = reg?.entries.find((item) => item.slotId === body.slotId);
+    const next = day.config.slots.find((item) => item.id === body.nextSlot);
+    requireRule(entry && reg.status !== 'draft' && next && next.disciplineId === resolveEntry(entry, day.config).discipline.id &&
+      !entry.present && !entry.series?.length && !entry.absent && !day.publication, 'Dieser Start kann nicht verschoben werden.', 409);
+    const member = day.members.find((item) => item.number === body.number);
+    delete day.registrations[body.number];
+    Object.assign(entry, { slotId: next.id, lane: body.lane });
+    const problem = submissionError(reg.entries, { ...day, weaponBookings: clubWeaponBookings(day, member) }) ||
+      conflictsElsewhere(root.events, day, member, reg.entries);
+    requireRule(!problem, problem, 409);
+    day.registrations[body.number] = reg;
+  }));
   app.post('/review', mutate('club', reviewRegistration));
-  app.post('/release', mutate('state', (demo) => {
+  app.post('/suggest', mutate('club', (day, user) => {
+    const groups = new Map();
+    for (const row of starts(day, ['submitted', 'confirmed'])) {
+      if (row.member.club !== user.club) continue;
+      const key = JSON.stringify([row.discipline.id, row.category]);
+      if (!groups.has(key)) groups.set(key, { used: new Set(), waiting: [] });
+      const group = groups.get(key);
+      if (row.team) group.used.add(row.team);
+      else if (row.teamRequested && row.registration.status === 'submitted') group.waiting.push(row.entry);
+    }
+    let assigned = 0;
+    for (const { used, waiting } of groups.values()) {
+      for (let n = 1; waiting.length >= 3 && n <= 20; n++) {
+        if (used.has(`M${n}`)) continue;
+        for (const entry of waiting.splice(0, 3)) entry.team = `M${n}`;
+        assigned++;
+      }
+    }
+    requireRule(assigned, 'Keine drei offenen Mannschaftswünsche in derselben Disziplin und Klasse gefunden.');
+  }));
+  app.post('/release', mutate('state', (demo, user, body, root) => {
     const registrations = Object.values(demo.registrations);
     requireRule(!registrations.some(({ status }) => status === 'submitted'), 'Es sind noch ungeprüfte Meldungen vorhanden.', 409);
     requireRule(registrations.some(({ status }) => status === 'confirmed'), 'Es sind keine bestätigten Meldungen vorhanden.', 409);
-    return releasePlan(demo);
+    for (const group of teams(starts(demo, ['confirmed']))) {
+      requireRule(group.length === 3, 'Jede Mannschaft benötigt drei Starts derselben Klasse und Disziplin. Bitte die Zuordnung prüfen.', 409);
+      const checks = group.map((r) => qualification(demo, r.member, r.discipline, r.category, root));
+      const limit = checks[0].teamMinimum;
+      requireRule(!limit || (checks.every((c) => c.score != null) && sum(checks.map((c) => c.score)) >= limit),
+        `${group[0].member.club} · ${group[0].discipline.name} ${group[0].team}: Teamlimit ${limit} nicht nachgewiesen.`, 409);
+    }
+    root.sequence = Math.max(root.sequence, ...root.events.flatMap((day) => Object.values(day.registrations)
+      .map((item) => Number(item.invoice?.number.split('-').at(-1)) || 0)));
+    demo.registrations = releasePlan(demo, () => ++root.sequence).registrations;
   }));
   app.put('/config', mutate('admin', (demo, user, config) => {
     requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
     validateConfig(config);
     demo.config = config;
+    for (const list of Object.values(demo.exceptions ?? {})) {
+      for (const [id, exception] of Object.entries(list)) {
+        const discipline = config.disciplines.find((d) => d.id === id);
+        if (!discipline || (exception.category && !discipline.classes.some((c) => c.name === exception.category))) delete list[id];
+      }
+    }
   }));
-  app.post('/members', mutate('admin', (demo, user, members) => addMembers(demo, members)));
-  app.patch('/member-division', mutate('admin', (demo, user, { number, division } = {}) => {
+  app.post('/members', mutate('admin', (demo, user, members) => addMembers(demo, members, organizers, mail)));
+  app.post('/access', mutate('admin', (demo, user, { number, role, email }, root) => {
+    const member = demo.members.find((m) => m.number === number);
+    requireRule(member && number !== user.number && ['member', 'club', 'state', 'admin', 'disabled', 'delete'].includes(role), 'Ungültiges Benutzerkonto.');
+    if (role === 'delete') {
+      requireRule(!root.events.some((d) => d.registrations[number]?.entries.length), 'Konto mit Starts kann nur gesperrt werden.');
+      for (const day of root.events) {
+        delete day.registrations[number];
+        if (day.exceptions) delete day.exceptions[number];
+      }
+      root.members.splice(root.members.indexOf(member), 1);
+      return;
+    }
+    requireRule((!mail && !email) || validEmail(email), 'Gültige E-Mail-Adresse erforderlich.');
+    Object.assign(member, { role, email });
+  }));
+  app.patch('/member-division', mutate('admin', (demo, user, { number, division } = {}, root) => {
     const member = demo.members.find((entry) => entry.number === number);
     requireRule(member && ['', 'w', 'm', 'd'].includes(division), 'Ungültige Zuordnung.');
-    requireRule(!demo.registrations[number]?.entries.length, 'Die Wertungsgruppe kann bei vorhandenen Starts nicht geändert werden.', 409);
+    requireRule(!root.events.some((day) => day.registrations[number]?.entries.length), 'Die Wertungsgruppe kann bei vorhandenen Starts nicht geändert werden.', 409);
     member.division = division;
   }));
-  app.post('/reset', mutate('admin', () => seedDemo(scenario)));
+  app.post('/reset', mutate('admin', () => {}));
+  app.post('/copy', mutate('admin', (day, user, body, root) => {
+    const { title, date, place, sameSeries } = body;
+    requireRule(isText(title) && isText(place) && isDate(date) && root.events.length < 150, 'Bitte Titel, Ort und Datum prüfen.');
+    requireRule(!root.events.some((d) => d.config.event.date === date && d.config.event.title === title && d.config.event.place === place),
+      'Dieser Termin besteht bereits.', 409);
+    const config = structuredClone(day.config);
+    config.event = { title, date, place, buffer: config.event.buffer ?? 0 };
+    config.blocks = [];
+    for (const slot of config.slots) slot.occupied = [];
+    const id = randomUUID();
+    if (sameSeries) day.series ??= day.id;
+    const next = { id, series: sameSeries ? day.series : id, config, registrations: {} };
+    root.events.push(next);
+    return next;
+  }));
+  app.post('/archive', mutate('admin', (day) => {
+    requireRule(!Object.values(day.registrations).some((r) => ['submitted', 'confirmed'].includes(r.status)), 'Noch offene Meldungen.', 409);
+    day.archived = !day.archived;
+  }));
+  app.post('/announcement', mutate('admin', (day, user, { pdf }) => {
+    requireRule(typeof pdf === 'string', 'Bitte PDF auswählen.');
+    const data = Buffer.from(pdf, 'base64');
+    requireRule(data.length <= 5 * 1024 * 1024 && data.subarray(0, 5).toString() === '%PDF-', 'Nur PDF bis 5 MB.');
+    database.prepare('INSERT OR REPLACE INTO announcements VALUES (?, ?)').run(day.id, data);
+    day.announcement = true;
+  }));
+  app.get('/announcement', (req, res) => {
+    const { demo } = load(req);
+    const row = database.prepare('SELECT pdf FROM announcements WHERE event=?').get(demo.id);
+    requireRule(row, 'Keine Ausschreibung.', 404);
+    res.attachment('Ausschreibung.pdf').send(Buffer.from(row.pdf));
+  });
+  app.post('/qualification', mutate('admin', (day, user, body, root) => {
+    if (body.source !== undefined) {
+      requireRule(!Object.values(day.registrations).some((r) => r.entries.length) &&
+        (!body.source || root.events.some((d) => d.id === body.source && d.config.event.date < day.config.event.date)), 'Quelle nicht zulässig oder bereits Starts vorhanden.');
+      day.source = body.source;
+      return;
+    }
+    const { number, disciplineId, score, approved, category, reason } = body;
+    const discipline = day.config.disciplines.find((d) => d.id === disciplineId);
+    requireRule(day.members.some((m) => m.number === number) && discipline && isText(reason) &&
+      (!category || discipline.classes.some((c) => c.name === category)) &&
+      (score === null || (Number.isFinite(score) && score >= 0 && score <= 10000)) &&
+      !day.registrations[number]?.entries.some((entry) => resolveEntry(entry, day.config).discipline.id === disciplineId),
+    'Nachweis, Klasse und vorhandene Starts prüfen.');
+    day.exceptions ??= {};
+    day.exceptions[number] ??= {};
+    day.exceptions[number][disciplineId] = { score, approved: approved === true, category, reason };
+  }));
+  app.post('/result', mutate('admin', (day, user, body) => {
+    const reg = day.registrations[body.number];
+    const entry = reg?.entries.find((item) => item.slotId === body.slotId);
+    requireRule(entry && reg.status === 'released' && !day.publication, 'Nur freigegebene Starts in interner Wertung bearbeiten.', 409);
+    const { series, targets, present, checked, absent } = body;
+    requireRule([present, checked, absent].every((v) => typeof v === 'boolean') && typeof targets === 'string' && targets.length <= 120 &&
+      Array.isArray(series) && series.length <= 20 && series.every((n) => Number.isFinite(n) && n >= 0 && n <= 109 && Number.isInteger(n * 10)) &&
+      (!series.length || (present && checked && !absent)) && (!absent || (!present && !checked)), 'Anwesenheit, Kontrolle und 10er-Serien (0–109) prüfen.');
+    Object.assign(entry, { present, checked, absent, targets, series });
+  }));
+  app.post('/publish', mutate('state', (day, user, { stage, reviewed }) => {
+    const rows = starts(day);
+    requireRule(rows.length && ((!day.publication && stage === 'preliminary') ||
+      (day.publication === 'preliminary' && ['internal', 'final'].includes(stage))), 'Diese Freigabe ist nicht möglich.', 409);
+    if (stage === 'final') {
+      requireRule(rows.every((r) => r.absent || r.series?.length), 'Es fehlen Ergebnisse.', 409);
+      requireRule(reviewed === true || !standings(day).some((g) => g.scores.some((r) => r.review)), 'Gleichstände vor der endgültigen Freigabe prüfen.', 409);
+    }
+    day.publication = stage === 'internal' ? null : stage;
+  }));
+  app.post('/payment', mutate('admin', (day, user, { number, status, reason }) => {
+    const invoice = day.registrations[number]?.invoice;
+    requireRule(invoice && !invoice.cancelled && ['paid', 'open', 'cancelled'].includes(status), 'Keine offene oder bezahlte Rechnung.');
+    if (status === 'cancelled') {
+      requireRule(isText(reason), 'Stornogrund fehlt.');
+      invoice.cancelled = { reason, date: today(), number: `ST-${invoice.number}` };
+    } else invoice.paid = status === 'paid' ? today() : null;
+  }));
+  app.post('/club-payment', mutate('admin', (day, user, { club, amount }) => {
+    const pending = day.members.filter((member) => member.club === club).map((m) => day.registrations[m.number])
+      .filter((reg) => reg?.invoice && !reg.invoice.cancelled && !reg.invoice.paid);
+    const total = pending.reduce((value, reg) => value + reg.entries.reduce((part, entry) =>
+      part + resolveEntry(entry, day.config).discipline.fee, 0), 0);
+    requireRule(total > 0 && total === amount, 'Der offene Betrag hat sich geändert. Bitte nochmals prüfen.', 409);
+    for (const reg of pending) reg.invoice.paid = today();
+  }));
 
   app.use((req, res) => res.status(404).json({ error: 'Unbekannte API-Anfrage.' }));
   app.use((error, req, res, next) => {

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Papa from 'papaparse';
 import { formatTime, hasLane, parseTime, rangeKey } from './demo';
 import { standplans } from './standplans';
+import { withLimits } from './limits';
 import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 
 const memberColumns = {
@@ -29,6 +30,7 @@ function importMembers(text, existing) {
     }
     if (numbers.has(member.number)) throw new Error(`Die Mitgliedsnummer ${member.number} ist bereits vorhanden oder doppelt angegeben.`);
     const division = (row.Geschlecht ?? '').trim().toLowerCase();
+    member.email = (row['E-Mail'] ?? '').trim();
     member.division = ({ weiblich: 'w', männlich: 'm', divers: 'd' })[division] ?? division;
     if (!['', 'w', 'm', 'd'].includes(member.division)) {
       throw new Error(`Datenzeile ${index + 1}: Für Geschlecht bitte w, m, d oder leer verwenden.`);
@@ -38,7 +40,7 @@ function importMembers(text, existing) {
   });
 }
 
-function Members({ demo, save, changeDivision }) {
+function Members({ demo, save, changeDivision, command }) {
   const [notice, setNotice] = useState('');
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -61,14 +63,14 @@ function Members({ demo, save, changeDivision }) {
     <section className="panel spaced">
       <h2>Mitglieder importieren</h2>
       <p>UTF-8-CSV mit Testdaten. Für getrennte Wertungen wird die Spalte „Geschlecht“ benötigt (w, m oder d). Ein fehlender Eintrag wird nicht aus dem Namen abgeleitet.</p>
-      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
+      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht;E-Mail\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w;test@example.org\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
       <form className="import-form" onSubmit={submit}>
         <label>Mitgliederdatei <input required type="file" accept=".csv,text/csv" onChange={(event) => { setFile(event.target.files[0]); setNotice(''); }} /></label>
         <button className="button" disabled={!file || busy}>CSV importieren</button>
       </form>
       {notice && <p role="status">{notice}</p>}
       <div className="table-scroll"><table>
-        <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th><th>Geschlecht</th></tr></thead>
+        <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th><th>Geschlecht</th><th>Portalzugang</th></tr></thead>
         <tbody>{demo.members.map((member) => (
           <tr key={member.number}>
             <td>{member.number}</td><td>{member.name}</td><td>{member.club}</td>
@@ -79,6 +81,21 @@ function Members({ demo, save, changeDivision }) {
               <option value="m">Männlich</option>
               <option value="d">Divers</option>
             </select></td>
+            <td><form className="import-form" onSubmit={(e) => {
+              e.preventDefault();
+              const v = Object.fromEntries(new FormData(e.currentTarget));
+              if (v.role !== 'delete' || window.confirm(`${member.name} aus allen Wettkampftagen löschen?`)) {
+                command('/access', { ...v, number: member.number });
+              }
+            }}>
+              <input aria-label={`E-Mail ${member.name}`} type="email" name="email" defaultValue={member.email} placeholder="E-Mail" />
+              <select name="role" aria-label={`Rolle ${member.name}`} defaultValue={member.access ?? 'member'}>
+                <option value="member">Mitglied</option><option value="club">Vereinsschießwart</option>
+                <option value="state">Landesschießwart</option><option value="admin">Verwaltung</option>
+                <option value="disabled">Gesperrt</option><option value="delete">Löschen</option>
+              </select>
+              <button className="text-button">Speichern</button>
+            </form></td>
           </tr>
         ))}</tbody>
       </table></div>
@@ -94,7 +111,7 @@ function fields(section, specs) {
   ));
 }
 
-function readConfig(form, config, rows, ranges) {
+function readConfig(form, config, rows, ranges, blocks) {
   const value = (key) => String(form.get(key) ?? '').trim();
   const group = (name, keys) => Object.fromEntries(keys.map((key) => [key, value(`${name}.${key}`)]));
   const event = group('event', ['title', 'place', 'date']);
@@ -106,6 +123,8 @@ function readConfig(form, config, rows, ranges) {
   }
 
   const disciplines = [];
+  Object.assign(event, group('event', ['reportUntil', 'reviewUntil', 'submitUntil', 'resultsUntil']));
+  event.buffer = Number(value('event.buffer'));
   const slots = [];
   if (new Set(ranges.map(({ name }) => rangeKey(name))).size !== ranges.length) {
     throw new Error('Stände: Bitte jeden Standbereich nur einmal anlegen.');
@@ -122,8 +141,10 @@ function readConfig(form, config, rows, ranges) {
     const firstLane = Number(selected.firstLane);
     const duration = Number(values.duration);
     if (!name || !range) throw new Error('Bitte Name und Standbereich je Disziplin ausfüllen.');
-    const rules = classes.map(({ name, min, max, division, minAgeOnDate }) => ({
+    const rules = classes.map(({ name, min, max, division, minAgeOnDate, fee, minimum, teamMinimum, manual }) => ({
       name: name.trim(), min: Number(min), max: max === '' || max == null ? null : Number(max),
+      fee: fee === '' || fee == null ? null : Number(fee), minimum: Number(minimum || 0),
+      manual: !!manual, teamMinimum: Number(teamMinimum || 0),
       division: division ?? 'offen', minAgeOnDate: minAgeOnDate === '' || minAgeOnDate == null ? null : Number(minAgeOnDate),
     }));
     disciplines.push({ id, name, range, classes: rules, firstLane, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
@@ -137,7 +158,10 @@ function readConfig(form, config, rows, ranges) {
       });
     }
   }
-  return { event, issuer, disciplines, slots };
+  return { event, issuer, disciplines, slots, blocks: blocks.map((block) => ({
+    range: ranges.find((area) => area.id === block.area)?.name.trim(), lane: Number(block.lane),
+    start: parseTime(block.start), end: parseTime(block.end),
+  })) };
 }
 
 const sections = ['Wettkampf', 'Stände', 'Disziplinen', 'Startzeiten', 'Standpläne 2026', 'Rechnung', 'Mitglieder'];
@@ -196,14 +220,20 @@ function ClassEditor({ rules, change }) {
           <option value="offen">Offen</option><option value="w">Weiblich</option><option value="m">Männlich</option><option value="d">Divers</option>
         </select></label>
         <label>Am Starttag<input type="number" min="0" max="120" value={rule.minAgeOnDate ?? ''} onChange={update('minAgeOnDate')} /></label>
+        <label>Startgeld (€)<input type="number" min="0" step=".01" placeholder="Standard" value={rule.fee == null ? '' : rule.fee / 100}
+          onChange={(e) => change(rules.map((item, i) => i === index ? { ...item, fee: e.target.value === '' ? null : Math.round(e.target.value * 100) } : item))} /></label>
+        <label>Qualifikation (Ringe)<input type="number" min="0" step=".1" value={rule.minimum ?? ''} onChange={update('minimum')} /></label>
+        <label>Teamlimit<input type="number" min="0" step=".1" value={rule.teamMinimum ?? ''} onChange={update('teamMinimum')} /></label>
+        <label>Nur mit Nachweis<input type="checkbox" checked={!!rule.manual} onChange={(e) => change(rules.map((item, i) => i === index ? { ...item, manual: e.target.checked } : item))} /></label>
         <button type="button" className="text-button" disabled={rules.length === 1} onClick={() => change(rules.filter((_, i) => i !== index))}>Entfernen</button>
       </div>;
     })}
-    <button className="text-button" type="button" onClick={() => change([...rules, blankClass])}>+ Klasse hinzufügen</button>
+      <button className="text-button" type="button" onClick={() => change([...rules, blankClass])}>+ Klasse hinzufügen</button>
+      <button className="text-button" type="button" onClick={() => change([...rules, { ...blankClass, name: 'Beh I', min: 18, manual: true }])}>+ Sonderklasse mit Nachweis</button>
   </details>;
 }
 
-export default function Configuration({ demo, saveConfig, saveMembers, changeDivision }) {
+export default function Configuration({ demo, saveConfig, saveMembers, changeDivision, command }) {
   const { config } = demo;
   const locked = demo.configurationLocked;
   const [section, setSection] = useState('Wettkampf');
@@ -214,6 +244,9 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
     times: config.slots.filter(({ disciplineId }) => disciplineId === row.id).map(({ minutes }) => formatTime(minutes)).sort(),
   })));
   const [templateId, setTemplateId] = useState('');
+  const [blocks, setBlocks] = useState(() => (config.blocks ?? []).map((b) => ({
+    area: rangeKey(b.range), lane: b.lane, start: formatTime(b.start), end: formatTime(b.end),
+  })));
   const [notice, setNotice] = useState('');
   const updateRow = (id, patch) => setRows(rows.map((row) => row.id === id ? { ...row, ...patch } : row));
   const updateRange = (id, patch) => setRanges(ranges.map((area) => area.id === id ? { ...area, ...patch } : area));
@@ -227,7 +260,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
     event.preventDefault();
     if (locked) return;
     try {
-      if (await saveConfig(readConfig(new FormData(event.currentTarget), config, rows, ranges))) {
+      if (await saveConfig(readConfig(new FormData(event.currentTarget), config, rows, ranges, blocks))) {
         setNotice('Konfiguration gespeichert.');
       } else setNotice('Nicht gespeichert. Bitte den Hinweis oben beachten.');
     } catch (error) {
@@ -249,7 +282,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
       <nav className="config-nav" aria-label="Konfigurationsbereiche">
         {sections.map((name) => <button key={name} aria-current={section === name ? 'page' : undefined} onClick={() => setSection(name)}>{name}</button>)}
       </nav>
-      {section === 'Mitglieder' && <Members demo={demo} save={saveMembers} changeDivision={changeDivision} />}
+      {section === 'Mitglieder' && <Members demo={demo} save={saveMembers} changeDivision={changeDivision} command={command} />}
       <div hidden={section !== 'Standpläne 2026'}>
         <PlanArchive rows={rows} locked={locked} useTimes={(id, times, gap) => {
           updateRow(id, { times });
@@ -272,6 +305,13 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
           <section className="panel spaced" data-section="Wettkampf" hidden={section !== 'Wettkampf'}>
             <h2>Wettkampf</h2>
             <div className="fields">{fields('event', [['title', 'Veranstaltung'], ['place', 'Austragungsort'], ['date', 'Wettkampftag', 'date']].map(([key, label, type]) => [key, label, type, { defaultValue: config.event[key] }]))}</div>
+            <h3>Fristen und gemeinsame Waffen</h3>
+            <p>Fristen gelten einschließlich des gewählten Tages (deutsche Zeit). Nach der Vereinsprüffrist werden ungeprüfte Reservierungen wieder zu Entwürfen.</p>
+            <div className="fields">
+              {fields('event', [['reportUntil', 'Meldeschluss'], ['reviewUntil', 'Vereinsprüfung bis'], ['submitUntil', 'Offizielle Abgabe'], ['resultsUntil', 'Ergebnisabgabe']]
+                .map(([key, label]) => [key, label, 'date', { required: false, defaultValue: config.event[key] ?? '' }]))}
+              <label>Übergabezeit in Minuten<input type="number" min="0" max="240" name="event.buffer" defaultValue={config.event.buffer ?? 0} /></label>
+            </div>
           </section>
           <section className="panel spaced" data-section="Stände" hidden={section !== 'Stände'}>
             <h2>Standbereiche</h2>
@@ -291,10 +331,29 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
               </fieldset>;
             })}
             <button type="button" className="text-button" onClick={() => setRanges([...ranges, { id: crypto.randomUUID(), name: '', firstLane: 1, capacity: 10 }])}>+ Standbereich hinzufügen</button>
+            <h3>Umbauten und Sperrzeiten</h3>
+            {blocks.map((block, index) => {
+              const edit = (key) => (e) => setBlocks(blocks.map((b, i) => i === index ? { ...b, [key]: e.target.value } : b));
+              return <div key={index} className="fields">
+                <label>Bereich<select required value={block.area} onChange={edit('area')}>
+                  {ranges.map((a) => <option value={a.id} key={a.id}>{a.name}</option>)}
+                </select></label>
+                <label>Standnummer (0 = alle)<input required type="number" min="0" value={block.lane} onChange={edit('lane')} /></label>
+                <label>Von<input required type="time" value={block.start} onChange={edit('start')} /></label>
+                <label>Bis<input required type="time" value={block.end} onChange={edit('end')} /></label>
+                <button type="button" className="text-button" onClick={() => setBlocks(blocks.filter((_, i) => i !== index))}>Sperrung entfernen</button>
+              </div>;
+            })}
+            <button type="button" className="text-button" onClick={() => setBlocks([...blocks, { area: ranges[0].id, lane: 0, start: '12:00', end: '12:30' }])}>+ Sperrzeit hinzufügen</button>
           </section>
           <section className="panel spaced" data-section="Disziplinen" hidden={section !== 'Disziplinen'}>
             <h2>Disziplinen und Klassen</h2>
             <p>Für parallele Starts wie Luftgewehr und Luftpistole denselben Standbereich auswählen.</p>
+            <button type="button" className="text-button" onClick={() => {
+              if (!window.confirm('Ringlimits für passende Standardklassen aus der BM-Tabelle 2026 ersetzen?')) return;
+              setRows(rows.map((row) => ({ ...row, classes: withLimits(row.id, row.classes) })));
+              setNotice('Limits für passende Klassen von LG, LP, KK, EM, SP, LG-A und KK-A übernommen. Bitte vor dem Speichern prüfen.');
+            }}>Qualifikationslimits BM 2026 übernehmen</button>
             <div className="fields">
               <label>Kyffhäuser-Vorlage (BM 2026)
                 <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>

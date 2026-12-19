@@ -11,7 +11,7 @@ FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 KYFF_DATABASE=/app/.data/portal.sqlite
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && mkdir -p .data && chown node:node .data
+RUN npm ci --omit=dev && mkdir -p .data .backups && chown node:node .data .backups
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/src/demo.js ./src/demo.js
 COPY --from=build /app/src/standplans.js ./src/standplans.js

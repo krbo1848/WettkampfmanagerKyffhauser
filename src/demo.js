@@ -46,7 +46,7 @@ export function eligibleClass(discipline, eventDate, { birthDate, division }) {
   const age = Number(eventDate.slice(0, 4)) - Number(birthDate.slice(0, 4));
   const birthdayAge = age - Number(eventDate.slice(5) < birthDate.slice(5));
   const matches = discipline.classes?.filter((rule) =>
-    age >= rule.min && (rule.max == null || age <= rule.max) &&
+    !rule.manual && age >= rule.min && (rule.max == null || age <= rule.max) &&
     (!rule.division || rule.division === 'offen' || rule.division === division) &&
     (rule.minAgeOnDate == null || birthdayAge >= rule.minAgeOnDate)
   );
@@ -56,7 +56,7 @@ export function eligibleClass(discipline, eventDate, { birthDate, division }) {
 export function resolveEntry(entry, config) {
   const slot = config.slots.find(({ id }) => id === entry.slotId);
   const discipline = config.disciplines.find(({ id }) => id === slot.disciplineId);
-  return { ...entry, slot, discipline };
+  return { ...entry, slot, discipline: entry.fee == null ? discipline : { ...discipline, fee: entry.fee } };
 }
 
 function overlaps(first, second) {
@@ -72,6 +72,14 @@ export function hasLane({ firstLane = 1, capacity }, lane) {
 export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, memberNumber) {
   const target = resolveEntry({ slotId: slot.id }, config);
   const occupied = new Set(occupiedBySlot?.[slot.id]);
+  for (const block of config.blocks ?? []) {
+    if (rangeKey(block.range) !== rangeKey(target.discipline.range) || block.end <= slot.minutes ||
+      block.start >= slot.minutes + target.discipline.duration) continue;
+    for (let i = 0; i < target.discipline.capacity; i += 1) {
+      const lane = (target.discipline.firstLane ?? 1) + i;
+      if (!block.lane || block.lane === lane) occupied.add(lane);
+    }
+  }
   const blocks = (entry) => rangeKey(entry.discipline.range) === rangeKey(target.discipline.range) && overlaps(entry, target);
   if (!occupiedBySlot) {
     for (const other of config.slots) {
@@ -95,7 +103,13 @@ export function timeConflict(slot, entries, { config, weaponBookings = [] }, wea
   const target = resolveEntry({ slotId: slot.id }, config);
   if (entries.some((entry) => overlaps(resolveEntry(entry, config), target))) return 'Eigener Start';
   const code = weaponKey(weapon);
-  if (code && weaponBookings.some((entry) => entry.weapon === code && overlaps(resolveEntry(entry, config), target))) {
+  const buffer = config.event.buffer ?? 0;
+  if (code && weaponBookings.some((entry) => {
+    if (entry.weapon !== code) return false;
+    const other = resolveEntry(entry, config);
+    return slot.minutes < other.slot.minutes + other.discipline.duration + buffer &&
+      other.slot.minutes < slot.minutes + target.discipline.duration + buffer;
+  })) {
     return `Waffe ${code} belegt`;
   }
   return '';
@@ -145,7 +159,7 @@ function localDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-export function releasePlan(demo) {
+export function releasePlan(demo, nextNumber) {
   const issued = new Date();
   const due = new Date(issued);
   due.setDate(due.getDate() + demo.config.issuer.paymentDays);
@@ -158,7 +172,7 @@ export function releasePlan(demo) {
       ...registration,
       status: 'released',
       invoice: {
-        number: `DEMO-${issued.getFullYear()}-${String(sequence).padStart(4, '0')}`,
+        number: `DEMO-${issued.getFullYear()}-${String(nextNumber ? nextNumber() : sequence).padStart(4, '0')}`,
         date: localDate(issued),
         due: localDate(due),
       },

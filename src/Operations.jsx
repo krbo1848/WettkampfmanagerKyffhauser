@@ -1,0 +1,315 @@
+import React, { useState } from 'react';
+import { formatDate, formatFee, formatTime, resolveEntry, statusLabels, totalFee } from './demo';
+
+export function download(demo, kind, extra = {}) {
+  return `/api/download/${kind}?${new URLSearchParams({ event: demo.eventId, ...extra })}`;
+}
+
+function data(e) {
+  e.preventDefault();
+  return Object.fromEntries(new FormData(e.currentTarget));
+}
+
+export function Calendar({ demo, command, selectDay }) {
+  const { event } = demo.config;
+  const admin = demo.session?.role === 'admin';
+  const [message, setMessage] = useState('');
+  return <>
+    <div className="page-heading"><h1>Wettkampfkalender</h1></div>
+    <section className="calendar-grid spaced">
+      {[...demo.events].sort((a, b) => a.date.localeCompare(b.date)).map((day) => (
+        <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id)}>
+          <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
+          <h2>{day.title}</h2><p>{day.place}</p>
+          {day.reportUntil && <small>Meldeschluss {formatDate(day.reportUntil)}</small>}
+          {day.status && <span className="status">{statusLabels[day.status]}</span>}
+        </button>
+      ))}
+    </section>
+    {admin && <>
+      <section className="panel spaced">
+        <h2>Neuen Termin aus Vorlage anlegen</h2>
+        <p>Übernimmt Disziplinen, Zeiten, Stände und Rechnungsdaten des oben ausgewählten Tages. Fristen, Sperren, Meldungen und Ergebnisse starten leer.</p>
+        <form onSubmit={async (e) => {
+          const values = data(e);
+          const next = await command('/copy', { ...values, sameSeries: !!values.sameSeries });
+          if (next) selectDay(next.eventId, 'configuration');
+        }}>
+          <div className="fields">
+            <label>Wettkampf<input required name="title" defaultValue={event.title} /></label>
+            <label>Ort<input required name="place" defaultValue={event.place} /></label>
+            <label>Neuer Wettkampftag<input required type="date" name="date" /></label>
+          </div>
+          <label className="checkbox"><input type="checkbox" name="sameSeries" /> Weiterer Tag derselben Meisterschaft (je Disziplin nur ein Start)</label>
+          <button className="button">Termin anlegen</button>
+        </form>
+      </section>
+      <section className="panel spaced">
+        <h2>{event.title} · {formatDate(event.date)}</h2>
+        <form className="import-form" onSubmit={(e) => {
+          const { file } = data(e);
+          if (file.size > 5242880) return setMessage('Die PDF ist größer als 5 MB.');
+          const reader = new FileReader();
+          reader.onload = async () => {
+            if (await command('/announcement', { pdf: reader.result.split(',')[1] })) setMessage('Ausschreibung gespeichert.');
+          };
+          reader.readAsDataURL(file);
+        }}>
+          <label>Ausschreibung <input required name="file" type="file" accept=".pdf" /></label>
+          <button className="button" disabled={demo.archived}>PDF hinterlegen</button>
+        </form>
+        <p role="status">{message}</p>
+        <button className="text-button" onClick={() => command('/archive')}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
+      </section>
+      <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
+        {demo.audit.map((item, i) => <p key={i}>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} · {item.action} {item.subject} {item.slot} · {demo.events.find((day) => day.id === item.event)?.title}</p>)}
+      </details>
+    </>}
+  </>;
+}
+
+export function Qualifications({ demo, command }) {
+  const [notice, setNotice] = useState('');
+  const [disciplineId, setDiscipline] = useState(demo.config.disciplines[0].id);
+  const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
+  return <section className="panel spaced">
+    <h2>Qualifikation und Sonderfreigaben</h2>
+    <p>Das Ringlimit wird je Wertungsklasse unter Konfiguration → Disziplinen hinterlegt. Bei Übernahme zählt das endgültige Einzelergebnis derselben Disziplin.</p>
+    <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
+      <option value="">Nur manuelle Nachweise</option>
+      {demo.events.filter((day) => day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
+    </select></label></div>
+    <form onSubmit={async (e) => {
+      const v = data(e);
+      if (await command('/qualification', { ...v, disciplineId, score: v.score === '' ? null : Number(v.score), approved: !!v.approved })) setNotice('Nachweis gespeichert.');
+    }}>
+      <div className="fields">
+        <label>Mitglied<select name="number" required>{demo.members.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.number}</option>)}</select></label>
+        <label>Disziplin<select value={disciplineId} onChange={(e) => setDiscipline(e.target.value)}>{demo.config.disciplines.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        <label>Nachgewiesene Ringe<input type="number" step=".1" min="0" name="score" /></label>
+        <label>Klassenfreigabe<select key={disciplineId} name="category"><option value="">Automatische Klasse</option>{discipline.classes.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>
+        <label>Nachweis / Begründung<input name="reason" required maxLength="250" /></label>
+      </div>
+      <label className="checkbox"><input type="checkbox" name="approved" /> Ausnahme vom Ringlimit genehmigt</label>
+      <button className="button">Nachweis speichern</button>
+      <p role="status">{notice}</p>
+    </form>
+    {Object.entries(demo.exceptions ?? {}).flatMap(([number, list]) => Object.entries(list).map(([id, item]) =>
+      <p key={number + id}>{number} · {id} · {item.category || 'Automatisch'} · {item.score ?? '–'} Ringe {item.approved && '· Ausnahme'} · {item.reason}</p>))}
+  </section>;
+}
+
+export function ProxyForm({ demo, command }) {
+  const [entries, setEntries] = useState([]);
+  const [notice, setNotice] = useState('');
+  const available = demo.members.filter((member) => !demo.registrations[member.number]);
+  if (!available.length || demo.closed) return null;
+  return <details className="panel spaced">
+    <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
+    <form onSubmit={async (e) => {
+      const v = data(e);
+      const next = entries.map((_, i) => ({ slotId: v[`slot${i}`], lane: Number(v[`lane${i}`]), weapon: v[`weapon${i}`], teamRequested: !!v[`team${i}`] }));
+      if (await command('/proxy', { number: v.number, entries: next })) {
+        setEntries([]);
+        setNotice('Meldung zur Vereinsprüfung eingereicht.');
+      }
+    }}>
+      <label>Mitglied <select required name="number">{available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}</select></label>
+      {entries.map((key, i) => <div className="fields" key={key}>
+        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.map((slot) => {
+          const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
+          const free = Array.from({ length: d.capacity }, (_, j) => j + (d.firstLane ?? 1)).filter((lane) => !demo.occupiedBySlot[slot.id].includes(lane));
+          return <option key={slot.id} value={slot.id} disabled={!free.length}>{d.name} · {formatTime(slot.minutes)} · frei: {free.join(', ')}</option>;
+        })}</select></label>
+        <label>Stand<input type="number" name={`lane${i}`} min="1" required /></label>
+        <label>Gemeinsame Kennung (optional)<input name={`weapon${i}`} /></label>
+        <label>Mannschaft gewünscht<input type="checkbox" name={`team${i}`} /></label>
+        <button type="button" className="text-button" onClick={() => setEntries(entries.filter((k) => k !== key))}>Entfernen</button>
+      </div>)}
+      <div className="import-form">
+        <button type="button" className="text-button" onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
+        <button className="button" disabled={!entries.length}>Einreichen</button>
+      </div>
+      <p role="status">{notice}</p>
+    </form>
+  </details>;
+}
+
+function ResultForm({ row, command }) {
+  const [notice, setNotice] = useState('');
+  return <form onChange={() => setNotice('')} onSubmit={async (e) => {
+    const v = data(e);
+    const series = v.series.trim() ? v.series.trim().split(/[;\s]+/).map((s) => Number(s.replace(',', '.'))) : [];
+    if (await command('/result', { number: row.member.number, slotId: row.slot.id, targets: v.targets, series,
+      checked: !!v.checked, present: !!v.present, absent: !!v.absent })) setNotice('Gespeichert.');
+  }}>
+    <div className="import-form">
+      {[['present', 'Anwesend'], ['checked', 'Waffenkontrolle'], ['absent', 'Nicht angetreten']].map(([key, title]) =>
+        <label key={key}><input type="checkbox" name={key} defaultChecked={row[key]} /> {title}</label>)}
+    </div>
+    <div className="fields">
+      <label>Scheibennummern<input name="targets" defaultValue={row.targets} /></label>
+      <label>10er-Serien (mit Leerzeichen)<input name="series" defaultValue={row.series?.join(' ')} placeholder="91 95 97" /></label>
+    </div>
+    <button className="button">Start speichern</button> <span role="status">{notice}</span>
+  </form>;
+}
+
+function LaneTable({ demo, rows }) {
+  const { disciplines, slots } = demo.config;
+  const areas = new Map(disciplines.map((d) => [d.range.trim().toLowerCase(), d]));
+  const clubs = [...new Set(rows.map(({ member }) => member.club))].sort();
+  return <details className="office-row">
+    <summary>Grafische Standeinteilung nach Kameradschaft</summary>
+    {[...areas].map(([key, area]) => {
+      const ids = disciplines.filter((d) => d.range.trim().toLowerCase() === key).map((d) => d.id);
+      const times = [...new Set(slots.filter((s) => ids.includes(s.disciplineId)).map((s) => s.minutes))].sort((a, b) => a - b);
+      const lanes = Array.from({ length: area.capacity }, (_, i) => (area.firstLane ?? 1) + i);
+      return <div key={key} className="table-scroll">
+        <h3>{area.range}</h3>
+        <table className="plan-grid">
+          <thead><tr><th>Zeit</th>{lanes.map((n) => <th key={n}>Stand {n}</th>)}</tr></thead>
+          <tbody>{times.map((time) => <tr key={time}>
+            <th>{formatTime(time)}</th>
+            {lanes.map((n) => {
+              const row = rows.find((r) => ids.includes(r.discipline.id) && r.lane === n && r.slot.minutes <= time && time < r.slot.minutes + r.discipline.duration);
+              const blocked = slots.some((s) => ids.includes(s.disciplineId) && s.minutes === time && demo.occupiedBySlot[s.id].includes(n));
+              return row ? <td key={n} style={{ background: `hsl(${clubs.indexOf(row.member.club) * 137 + 155} 48% 90%)` }}>
+                <strong>{row.member.name}</strong><small>{row.member.club}</small><small>{row.discipline.name} · {formatTime(row.slot.minutes)}</small>
+              </td> : <td key={n}>{blocked ? 'Belegt / gesperrt' : '–'}</td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>;
+    })}
+  </details>;
+}
+
+export function Operations({ demo, command }) {
+  const admin = demo.session.role === 'admin';
+  const [view, setView] = useState('Standplan');
+  const [filter, setFilter] = useState('');
+  const rows = demo.members.flatMap((member) => {
+    const reg = demo.registrations[member.number];
+    return (reg?.entries ?? []).map((entry) => ({ member, reg, ...resolveEntry(entry, demo.config) }));
+  }).sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
+  const released = rows.filter(({ reg }) => reg.status === 'released');
+  const visible = rows.filter((row) => [row.member.name, row.member.club, row.discipline.name, row.category, formatTime(row.slot.minutes)]
+    .some((value) => value.toLowerCase().includes(filter.toLowerCase())));
+  return <>
+    <div className="page-heading"><h1>Wettkampfbüro</h1></div>
+    <nav className="config-nav spaced">{['Standplan', ...(admin ? ['Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'] : [])].map((name) =>
+      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>
+    {view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
+      <div className="import-form">
+        <a href={download(demo, 'excel')}>Excel-Meldebogen</a>
+        {!!released.length && <a href={download(demo, 'cards')}>Alle Startkarten (PDF)</a>}
+        {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
+      </div>
+      {!rows.length && <p>Noch keine eingereichten Meldungen.</p>}
+      {view === 'Standplan' && <LaneTable demo={demo} rows={rows} />}
+      {view !== 'Rechnungen' && <div className="fields"><label>Suchen<input type="search" placeholder="Name, Verein, Uhrzeit oder Disziplin" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>}
+      {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.member.number + r.slot.id}>
+        <summary><strong>{formatTime(r.slot.minutes)} · {r.discipline.range} · Stand {r.lane}</strong> — {r.member.name} · {r.discipline.name}
+          <small>{r.member.club} · {r.category} · {r.team} {r.weapon} · {statusLabels[r.reg.status]}</small></summary>
+        {r.reg.status === 'released' && <a href={download(demo, 'cards', { number: r.member.number, slot: r.slot.id })}>Startkarte</a>}
+        {!admin && demo.publication === 'internal' && <form onSubmit={(e) => {
+          const v = data(e);
+          command('/move', { number: r.member.number, slotId: r.slot.id, nextSlot: v.nextSlot, lane: Number(v.lane) });
+        }}>
+          <div className="fields">
+            <label>Neuer Durchgang<select name="nextSlot" defaultValue={r.slot.id}>{demo.config.slots.filter((s) => s.disciplineId === r.discipline.id)
+              .map((s) => <option value={s.id} key={s.id}>{formatTime(s.minutes)} Uhr · {r.discipline.capacity - demo.occupiedBySlot[s.id].length} frei</option>)}</select></label>
+            <label>Stand<input type="number" required name="lane" defaultValue={r.lane} /></label>
+          </div><button className="button">Start verschieben</button>
+        </form>}
+      </details>)}
+      {view === 'Kontrolle & Ringe' && <>
+        <p>Nur freigegebene Starts. Serien in Schussreihenfolge eintragen. Eine leere Eingabe speichert nur die Kontrolle.</p>
+        {visible.filter((r) => r.reg.status === 'released').map((r) => <details key={r.member.number + r.slot.id} className="office-row">
+          <summary>{formatTime(r.slot.minutes)} · Stand {r.lane} · {r.member.name} · {r.discipline.name} · {r.absent ? 'Nicht angetreten' :
+            r.series?.length ? `${r.series.reduce((a, b) => a + b, 0).toLocaleString('de-DE')} Ringe` : r.checked ? 'Kontrolliert' : 'Offen'}</summary>
+          {demo.publication === 'internal' ? <ResultForm row={r} command={command} /> : <p>Wertung veröffentlicht.</p>}
+        </details>)}
+      </>}
+      {view === 'Rechnungen' && <Payments demo={demo} command={command} />}
+    </section>}
+  </>;
+}
+
+function Payments({ demo, command }) {
+  const [onlyOpen, setOpen] = useState(false);
+  const invoices = demo.members.flatMap((m) => {
+    const reg = demo.registrations[m.number];
+    return reg?.invoice ? [{ ...reg.invoice, member: m, amount: totalFee(reg.entries, demo.config) }] : [];
+  });
+  const open = invoices.filter((i) => !i.paid && !i.cancelled && i.amount);
+  const clubs = [...new Set(open.map((i) => i.member.club))];
+  return <>
+    <p><strong>{open.length} offen · {formatFee(open.reduce((sum, i) => sum + i.amount, 0))}</strong></p>
+    {invoices.length > 0 && <details className="office-row">
+      <summary>Vereinsweise abrechnen</summary>
+      <a href={download(demo, 'clubs')}>Sammelübersichten (PDF)</a>
+      {clubs.map((club) => {
+        const amount = open.filter((i) => i.member.club === club).reduce((a, i) => a + i.amount, 0);
+        return <p key={club}>{club} · {formatFee(amount)} <button className="text-button" onClick={() => {
+          if (window.confirm(`${formatFee(amount)} für ${club} als bezahlt buchen?`)) command('/club-payment', { club, amount });
+        }}>Vereinszahlung verbuchen</button></p>;
+      })}
+    </details>}
+    <label><input type="checkbox" checked={onlyOpen} onChange={(e) => setOpen(e.target.checked)} /> Nur offene Posten</label>
+    {(onlyOpen ? open : invoices).map((item) => {
+      const number = item.member.number;
+      return <div key={item.number} className="office-row">
+        <strong>{item.member.name} · {item.member.club} · {formatFee(item.amount)}</strong>
+        <p>{item.cancelled ? `Storniert · ${item.cancelled.reason}` : item.paid ? `Bezahlt am ${formatDate(item.paid)}` : `Fällig ${formatDate(item.due)}`}</p>
+        <div className="import-form">
+          <a href={download(demo, 'invoice', { number })}>{item.number}</a>
+          {item.cancelled ? <a href={download(demo, 'credit', { number })}>Stornorechnung</a> : <>
+            <button className="text-button" onClick={() => command('/payment', { number, status: item.paid ? 'open' : 'paid' })}>{item.paid ? 'Zahlung zurücknehmen' : 'Zahlung verbuchen'}</button>
+            <button className="text-button" onClick={() => {
+              const reason = window.prompt('Rechnung vollständig stornieren – Grund:');
+              if (reason) command('/payment', { number, status: 'cancelled', reason });
+            }}>Stornieren</button>
+          </>}
+        </div>
+      </div>;
+    })}
+  </>;
+}
+
+export function Results({ demo, command }) {
+  const [combined, setCombined] = useState(false);
+  const { publication } = demo;
+  const standings = combined && demo.combined ? demo.combined : demo.standings;
+  const state = demo.session.role === 'state';
+  const ties = standings.some((group) => group.scores.some((score) => score.review));
+  const labels = { internal: 'Interne Wertung', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
+  return <section className="panel print-panel">
+    <div className="eyebrow">{demo.config.event.title} · {formatDate(demo.config.event.date)}</div>
+    <h1>{combined ? 'Zwischenstand · mehrere Wettkampftage' : labels[publication]}</h1>
+    <div className="import-form print-controls">
+      {demo.combined && <button className="text-button" onClick={() => setCombined(!combined)}>{combined ? 'Zur Tageswertung' : 'Meisterschaft zusammenfassen'}</button>}
+      {!combined && <>
+      {state && publication === 'internal' && <button className="button" disabled={!standings.length} onClick={() => command('/publish', { stage: 'preliminary' })}>Vorläufig veröffentlichen</button>}
+      {state && publication === 'preliminary' && <>
+        <button className="text-button" onClick={() => command('/publish', { stage: 'internal' })}>Zur Korrektur zurückziehen</button>
+        <button className="button" onClick={() => {
+          if (window.confirm(ties ? 'Gleichstände geprüft und geteilte Plätze bestätigt? Endgültig abschließen?' : 'Wertung endgültig abschließen?')) command('/publish', { stage: 'final', reviewed: ties });
+        }}>Endgültig freigeben</button>
+      </>}
+      {publication === 'final' && standings.length > 0 && ['admin', 'state'].includes(demo.session.role) && <a href={download(demo, 'awards')}>Urkunden (PDF)</a>}
+      </>}
+      {!!standings.length && <button className="text-button" onClick={() => window.print()}>Ergebnislisten drucken</button>}
+    </div>
+    {!standings.length && <p>Es liegen noch keine sichtbaren Ergebnisse vor.</p>}
+    {standings.map((group, i) => <div key={i} className="office-row">
+      <h2>{group.name} · {group.category} · {group.kind}</h2>
+      <div className="table-scroll"><table>
+        <thead><tr><th>Platz</th><th>Name</th><th>Verein</th><th>Serien / Einzelringe</th><th>Summe</th></tr></thead>
+        <tbody>{group.scores.map((s, j) => <tr key={j}><td>{s.rank} {s.review && (publication === 'final' ? 'geteilt' : '· prüfen')}</td><td>{s.name}</td>
+          <td>{s.club}</td><td>{s.series.join(' · ')}{s.spread != null && ` (Δ ${s.spread})`}</td><td><strong>{s.total}</strong></td></tr>)}</tbody>
+      </table></div>
+    </div>)}
+  </section>;
+}

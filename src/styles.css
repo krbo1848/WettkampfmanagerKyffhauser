@@ -108,7 +108,21 @@ table { width: 100%; border-collapse: collapse; text-align: left; white-space: n
 th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); }
 th { background: #f3f7f5; color: #37564d; }
 .empty { padding: 12px; background: #f3f7f5; border-radius: 8px; }
-.panel-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; margin-top: 16px; }
+.event-switch, .office-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.event-switch label { display: grid; gap: 6px; min-width: 0; font-weight: 650; }
+.event-switch select { width: 100%; }
+.calendar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 12px; }
+.day { text-align: left; color: inherit; }
+.day strong { color: var(--teal); }
+.day:hover, .day[aria-pressed=true] { border-color: var(--teal); background: var(--mint); }
+.day h2, .day .status, .panel .import-form, .panel h3 { margin-top: 12px; }
+.office-row { display: block; }
+.office-row small { margin: 4px 0; }
+.office-row summary, .panel > summary { cursor: pointer; font-weight: 600; }
+.office-row form { padding: 10px 0; }
+.content a { color: #15574b; font-weight: 650; }
+.error { position: sticky; top: 0; z-index: 3; background: #ffe3d7; padding: 12px; border-radius: 9px; }
 .notice, .error { margin-top: 10px; }
 .error { color: #852d25; margin-bottom: 12px; }
 .document-tabs { display: flex; gap: 12px; }
