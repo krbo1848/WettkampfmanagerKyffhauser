@@ -36,11 +36,13 @@ Vite zeigt die Adresse der Entwicklungsvorschau an. `npm start` liefert den Buil
 | `9003` | 01.01.1980 | Verwaltung und CSV-Import |
 
 1. Mit `1001` anmelden und Luftgewehr auswählen. Um 09:00 Uhr erscheinen zehn Standkacheln. Bei Luftgewehr gilt für dieses Mitglied „Damen Alters“.
-2. Einen freien Stand auswählen und die Meldung einreichen. In einem zweiten Browserkonto (`1002`) ist dieselbe Standnummer jetzt belegt, obwohl dieses Konto beim Luftgewehr in „Senioren“ startet.
+2. Einen freien Stand auswählen und die Meldung einreichen. Im zweiten Browserkonto (`1002`) Luftpistole um 09:00 Uhr auswählen. Im gemeinsamen Bereich „Luftdruck 10 m“ ist dieselbe Standnummer jetzt auch dort belegt.
 3. Die Meldungen mit dem jeweiligen Vereinszugang prüfen und bestätigen. Mit `9002` den gemeinsamen Startplan freigeben.
 4. Im eigenen Startplan die Startkarten mit Verein, Klasse und Standnummer oder die Musterrechnung öffnen und als PDF speichern.
 
-Unter **Konfiguration** lassen sich Disziplinen und ihre Klassen aus den Vorlagen der Kyffhäuser-BM 2026 übernehmen. Startzeiten, Dauer, Standzahl und Gebühren werden für den jeweiligen Wettkampf eingetragen. Das Klassenalter ergibt sich aus Wettkampfjahr minus Geburtsjahr; bestimmte Klassen können zusätzlich ein am Wettkampftag bereits erreichtes Alter verlangen. Parallele weibliche und männliche Klassen mit gleichem Altersbereich sind möglich. Eine offene Klasse gilt ohne Geschlechtstrennung. Ohne passende Klasse ist die Meldung für diese Disziplin gesperrt.
+Unter **Konfiguration → Stände** jeden Bereich einmal mit Standzahl anlegen. Unter **Disziplinen** den Bereich zuordnen, Dauer und Startgeld eintragen. Unter **Startzeiten** Durchgänge anlegen oder die Zeiten einer anderen Disziplin kopieren. Anschließend **Alle Einstellungen speichern**. In vorhandenen Datenbanken bleiben bisher getrennte Bereiche erhalten. Zum Zusammenlegen beide Disziplinen demselben Bereich zuordnen und den leeren Bereich entfernen.
+
+Disziplinen und Klassen lassen sich aus den Vorlagen der Kyffhäuser-BM 2026 übernehmen. Das Klassenalter ergibt sich aus Wettkampfjahr minus Geburtsjahr; bestimmte Klassen können zusätzlich ein am Wettkampftag bereits erreichtes Alter verlangen. Parallele weibliche und männliche Klassen mit gleichem Altersbereich sind möglich. Eine offene Klasse gilt ohne Geschlechtstrennung. Ohne passende Klasse ist die Meldung für diese Disziplin gesperrt.
 
 Mitglieder werden über die UTF-8-CSV-Vorlage ergänzt. Die Spalte `Geschlecht` unterstützt `w`, `m`, `d` und leere Werte; ohne eine passende Wertungsgruppe findet keine automatische Zuordnung zu einer getrennten Klasse statt. Ungültige Zeilen oder doppelte Mitgliedsnummern führen dazu, dass die ganze Datei abgelehnt wird. Entwürfe blockieren keinen Stand; beim Einreichen wird er serverseitig auf Verfügbarkeit geprüft und vorläufig reserviert.
 

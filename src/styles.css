@@ -82,6 +82,17 @@ select, textarea, input:not([type="checkbox"]) { max-width: 100%; min-width: 0; 
 .configuration-set, .lane-picker { min-width: 0; padding: 0; border: 0; margin: 15px 0; }
 .discipline-settings { min-width: 0; padding: 9px 13px 13px; border: 1px solid var(--line); border-radius: 9px; margin: 12px 0; }
 .lane-picker legend, .discipline-settings legend { font-weight: 700; }
+.config-nav, .time-list, .time-list > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.config-nav button { border: 1px solid var(--line); background: white; color: #15574b; border-radius: 9px; font-weight: 650; padding: 9px 13px; }
+.config-nav button[aria-current] { background: #15574b; color: white; }
+.time-list, .class-editor { margin: 12px 0; }
+.time-list > div, .class-editor summary { background: var(--mint); border-radius: 8px; padding: 7px 10px; }
+.time-list .text-button { padding: 5px; text-decoration: none; }
+.class-editor summary { cursor: pointer; color: #15574b; font-weight: 650; }
+.rule-row { align-items: end; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+@media (min-width: 1150px) {
+  .fields.rule-row { grid-template-columns: 2fr 0.8fr 0.8fr 1.3fr 1.2fr auto; }
+}
 .lane-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(85px, 1fr)); gap: 8px; margin-top: 9px; }
 .lane-tile { text-align: left; padding: 9px 10px; border: 1px solid #a4c5b8; border-radius: 9px; color: #15574b; background: var(--mint); }
 .lane-tile[aria-pressed="true"] { border-color: #704b16; background: #f9e3b2; color: #4a3314; }

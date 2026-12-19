@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import {
-  eligibleClass, emptyRegistration, initialDemo, occupiedLanes, releasePlan, submissionError,
+  eligibleClass, emptyRegistration, initialDemo, occupiedLanes, rangeKey, releasePlan, submissionError,
 } from '../src/demo.js';
 
 const staff = [
@@ -46,11 +46,16 @@ function validateConfig(config) {
   'Bitte gültige Rechnungsdaten angeben.');
   requireRule(Array.isArray(disciplines) && disciplines.length > 0 && disciplines.length <= 100, 'Bitte mindestens eine Disziplin angeben.');
   const byId = new Map();
+  const capacities = new Map();
   for (const discipline of disciplines) {
     requireRule(validId(discipline?.id) && !byId.has(discipline.id) &&
       [discipline.name, discipline.range].every(isText) && isInteger(discipline.capacity, 1, 100) &&
       isInteger(discipline.duration, 1, 720) && isInteger(discipline.fee, 0, 999900),
     'Ungültige Disziplin.');
+    const key = rangeKey(discipline.range);
+    requireRule(!capacities.has(key) || capacities.get(key) === discipline.capacity,
+      `${discipline.range}: Alle Disziplinen im selben Bereich benötigen dieselbe Standzahl.`);
+    capacities.set(key, discipline.capacity);
     requireRule(Array.isArray(discipline.classes) && discipline.classes.length > 0 && discipline.classes.length <= 30, `${discipline.name}: Bitte Klassen konfigurieren.`);
     const classes = new Set();
     const accepted = [];
@@ -70,24 +75,21 @@ function validateConfig(config) {
   }
   requireRule(Array.isArray(slots) && slots.length > 0 && slots.length <= 1000, 'Bitte gültige Durchgänge angeben.');
   const ids = new Set();
-  const ranges = new Map();
-  const scheduled = new Set();
+  const scheduled = new Map();
   for (const slot of slots) {
     const discipline = byId.get(slot?.disciplineId);
     requireRule(discipline && validId(slot.id) && !ids.has(slot.id) &&
       isInteger(slot.minutes, 0, 1440 - discipline.duration) && Array.isArray(slot.occupied) &&
       slot.occupied.every((lane) => isInteger(lane, 1, discipline.capacity)), 'Ungültiger Durchgang.');
     ids.add(slot.id);
-    scheduled.add(discipline.id);
-    const key = discipline.range.toLowerCase();
-    const schedule = ranges.get(key) ?? [];
+    const schedule = scheduled.get(discipline.id) ?? [];
     schedule.push({ start: slot.minutes, end: slot.minutes + discipline.duration });
-    ranges.set(key, schedule);
+    scheduled.set(discipline.id, schedule);
   }
   requireRule(scheduled.size === byId.size, 'Jede Disziplin benötigt mindestens einen Durchgang.');
-  for (const schedule of ranges.values()) {
+  for (const [id, schedule] of scheduled) {
     schedule.sort((a, b) => a.start - b.start);
-    requireRule(schedule.every((slot, index) => !index || schedule[index - 1].end <= slot.start), 'Im gleichen Standbereich überschneiden sich Durchgänge.');
+    requireRule(schedule.every((slot, index) => !index || schedule[index - 1].end <= slot.start), `${byId.get(id).name}: Die Durchgänge dieser Disziplin überschneiden sich.`);
   }
 }
 

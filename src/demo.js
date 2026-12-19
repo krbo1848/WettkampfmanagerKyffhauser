@@ -11,16 +11,16 @@ export const initialConfig = {
     taxNote: 'Steuerliche Behandlung vor Echtbetrieb festlegen.',
   },
   disciplines: [
-    { ...lg, fee: 600, duration: 45, range: 'Standbereich A', capacity: 10 },
-    { ...lp, fee: 500, duration: 45, range: 'Standbereich B', capacity: 4 },
+    { ...lg, fee: 600, duration: 45, range: 'Luftdruck 10 m', capacity: 10 },
+    { ...lp, fee: 500, duration: 45, range: 'Luftdruck 10 m', capacity: 10 },
   ],
   slots: [
     { id: 'lg-0900', disciplineId: 'lg', minutes: 540, occupied: [2, 5, 8] },
     { id: 'lg-1000', disciplineId: 'lg', minutes: 600, occupied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
     { id: 'lg-1100', disciplineId: 'lg', minutes: 660, occupied: [1, 2] },
-    { id: 'lp-0930', disciplineId: 'lp', minutes: 570, occupied: [1, 2] },
-    { id: 'lp-1030', disciplineId: 'lp', minutes: 630, occupied: [1, 2, 3] },
-    { id: 'lp-1130', disciplineId: 'lp', minutes: 690, occupied: [] },
+    { id: 'lp-0900', disciplineId: 'lp', minutes: 540, occupied: [] },
+    { id: 'lp-1000', disciplineId: 'lp', minutes: 600, occupied: [] },
+    { id: 'lp-1100', disciplineId: 'lp', minutes: 660, occupied: [] },
   ],
 };
 
@@ -64,13 +64,23 @@ function overlaps(first, second) {
     && second.slot.minutes < first.slot.minutes + first.discipline.duration;
 }
 
+export const rangeKey = (name) => name.trim().toLowerCase();
+
 export function occupiedLanes(slot, { config, registrations, occupiedBySlot }, memberNumber) {
   const target = resolveEntry({ slotId: slot.id }, config);
-  const occupied = new Set(occupiedBySlot?.[slot.id] ?? slot.occupied);
+  const occupied = new Set(occupiedBySlot?.[slot.id]);
+  const blocks = (entry) => rangeKey(entry.discipline.range) === rangeKey(target.discipline.range) && overlaps(entry, target);
+  if (!occupiedBySlot) {
+    for (const other of config.slots) {
+      if (!other.occupied.length) continue;
+      const discipline = config.disciplines.find(({ id }) => id === other.disciplineId);
+      if (blocks({ slot: other, discipline })) other.occupied.forEach((lane) => occupied.add(lane));
+    }
+  }
   for (const [number, registration] of Object.entries(registrations)) {
     if (registration.status === 'draft' && number !== memberNumber) continue;
     for (const entry of registration.entries.map((entry) => resolveEntry(entry, config))) {
-      if (entry.discipline.range === target.discipline.range && overlaps(entry, target)) occupied.add(entry.lane);
+      if (blocks(entry)) occupied.add(entry.lane);
     }
   }
   return occupied;

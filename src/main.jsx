@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   bookingError, emptyRegistration, formatDate, formatFee, formatTime,
-  occupiedLanes, resolveEntry, statusLabels, submissionError, totalFee,
+  occupiedLanes, rangeKey, resolveEntry, statusLabels, submissionError, totalFee,
 } from './demo';
 import Configuration from './Configuration';
 import Invoice from './Invoice';
@@ -34,8 +34,21 @@ function Tower({ className }) {
   );
 }
 
+function sharedSchedule(demo) {
+  const groups = new Map();
+  for (const slot of demo.config.slots) {
+    const discipline = demo.config.disciplines.find(({ id }) => id === slot.disciplineId);
+    const key = `${slot.minutes}:${discipline.duration}:${rangeKey(discipline.range)}`;
+    if (!groups.has(key)) {
+      groups.set(key, { slot, discipline, names: [], free: discipline.capacity - occupiedLanes(slot, demo).size });
+    }
+    groups.get(key).names.push(discipline.name);
+  }
+  return [...groups.values()].sort((a, b) => a.slot.minutes - b.slot.minutes);
+}
+
 function Overview({ demo, registration, navigate }) {
-  const { event, disciplines, slots } = demo.config;
+  const { event, disciplines } = demo.config;
   const memberAction = {
     draft: ['registration', 'Starts melden'],
     submitted: ['registration', 'Meine Meldung ansehen'],
@@ -61,7 +74,7 @@ function Overview({ demo, registration, navigate }) {
       </section>
       <div className="metrics">
         <Metric icon={Trophy} label="Disziplinen" value={disciplines.length} />
-        <Metric icon={Clock3} label="Durchgänge mit freiem Stand" value={slots.filter((slot) => occupiedLanes(slot, demo).size < resolveEntry({ slotId: slot.id }, demo.config).discipline.capacity).length} />
+        <Metric icon={Clock3} label="Durchgänge mit freiem Stand" value={sharedSchedule(demo).filter(({ free }) => free > 0).length} />
         <Metric icon={ClipboardList} label={registration.status === 'draft' ? 'Starts im Entwurf' : 'Gemeldete Starts'} value={registration.entries.length} />
       </div>
       <section className="panel">
@@ -121,16 +134,17 @@ function EntryTable({ entries, config, draft, remove, updateTeam }) {
 function Registration({ demo, member, registration, change }) {
   const { config } = demo;
   const { disciplines, slots } = config;
-  const [disciplineId, setDisciplineId] = useState(() =>
-    disciplines.find(({ id }) => demo.eligibleClasses[id])?.id ?? disciplines[0].id
-  );
+  const [selectedId, setDisciplineId] = useState('');
   const [slotId, setSlotId] = useState('');
   const [lane, setLane] = useState(null);
   const [teamRequested, setTeamRequested] = useState(false);
   const [notice, setNotice] = useState('');
   const draft = registration.status === 'draft';
   const closed = demo.closed;
-  const discipline = disciplines.find(({ id }) => id === disciplineId);
+  const discipline = disciplines.find(({ id }) => id === selectedId) ??
+    disciplines.find(({ id }) => demo.eligibleClasses[id]) ?? disciplines[0];
+  const disciplineId = discipline.id;
+  const sharedWith = disciplines.filter((other) => other.id !== disciplineId && rangeKey(other.range) === rangeKey(discipline.range));
   const category = demo.eligibleClasses[disciplineId];
   const slot = slots.find(({ id }) => id === slotId);
   const occupied = slot ? occupiedLanes(slot, demo, member.number) : new Set();
@@ -171,6 +185,7 @@ function Registration({ demo, member, registration, change }) {
             </div>
             <p className="class-tag">{category ? `Deine Wertungsklasse: ${category}` : 'Für dich ist in dieser Disziplin keine Klasse hinterlegt. Bitte beim Verein nachfragen.'}</p>
             <p className="form-detail">{discipline.range} · {discipline.duration} Minuten · {formatFee(discipline.fee)} Startgeld</p>
+            {sharedWith.length > 0 && <p className="form-detail">Gemeinsame Stände mit {sharedWith.map(({ name }) => name).join(', ')}.</p>}
             {slot && <fieldset className="lane-picker">
               <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
               <div className="lane-grid">
@@ -275,10 +290,9 @@ function Schedule({ demo, member, registration }) {
             <p>Persönliche Startkarten sind nach der Freigabe verfügbar.</p>
             <div className="table-scroll"><table>
               <thead><tr><th>Uhrzeit</th><th>Disziplin</th><th>Standbereich</th><th>Freie Stände</th></tr></thead>
-              <tbody>{[...config.slots].sort((a, b) => a.minutes - b.minutes).map((slot) => {
-                const { discipline } = resolveEntry({ slotId: slot.id }, config);
-                return <tr key={slot.id}><td>{formatTime(slot.minutes)} Uhr</td><td>{discipline.name}</td><td>{discipline.range}</td><td>{discipline.capacity - occupiedLanes(slot, demo).size} von {discipline.capacity}</td></tr>;
-              })}</tbody>
+              <tbody>{sharedSchedule(demo).map(({ slot, discipline, names, free }) => (
+                <tr key={slot.id}><td>{formatTime(slot.minutes)} Uhr<small>{discipline.duration} Minuten</small></td><td>{names.join(' / ')}</td><td>{discipline.range}</td><td>{free} von {discipline.capacity}</td></tr>
+              ))}</tbody>
             </table></div>
           </>
         )}

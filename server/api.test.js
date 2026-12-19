@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { createApi } from './api.js';
-import { eligibleClass } from '../src/demo.js';
+import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 
 test('classes, role boundaries and simultaneous reservations use the shared database', async (t) => {
@@ -49,6 +49,9 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   assert.equal((await admin('/config', 'PUT', invalidConfig)).status, 400);
   assert.equal((await alex('/config', 'PUT', invalidConfig)).status, 403);
   const updated = structuredClone(adminLogin.data.config);
+  const inconsistent = structuredClone(updated);
+  inconsistent.disciplines[1].capacity = 4;
+  assert.equal((await admin('/config', 'PUT', inconsistent)).status, 400);
   updated.disciplines.push({
     ...kyffhaeuserTemplates.find(({ id }) => id === 'fp'), range: 'Standbereich C', fee: 0, duration: 75, capacity: 4,
   });
@@ -71,7 +74,9 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   const draft = { ...selection, status: 'draft' };
   assert.equal((await alex('/registration', 'PUT', draft)).status, 200);
   assert.equal((await kim('/registration', 'PUT', draft)).status, 200);
-  const results = await Promise.all([alex('/registration', 'PUT', selection), kim('/registration', 'PUT', selection)]);
+  const pistol = { ...selection, entries: [{ ...selection.entries[0], slotId: 'lp-0900' }] };
+  assert.equal((await kim('/registration', 'PUT', { ...pistol, entries: [...selection.entries, { ...pistol.entries[0], lane: 3 }] })).status, 409);
+  const results = await Promise.all([alex('/registration', 'PUT', selection), kim('/registration', 'PUT', pistol)]);
   assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
   const firstWon = results[0].status === 200;
   const winner = firstWon ? alex : kim;
@@ -83,8 +88,14 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   for (const account of [alex, kim]) {
     const { data } = await account('/state');
     assert.ok(data.occupiedBySlot['lg-0900'].includes(4));
+    assert.ok(data.occupiedBySlot['lp-0900'].includes(4));
+    assert.ok(data.occupiedBySlot['lp-0900'].includes(5));
+    assert.ok(!data.occupiedBySlot['lp-1100'].includes(4));
   }
   assert.equal(results.find(({ status }) => status === 200).data.registrations[winnerNumber].entries[0].category, winnerCategory);
+  const loser = firstWon ? kim : alex;
+  const otherStart = firstWon ? pistol : selection;
+  assert.equal((await loser('/registration', 'PUT', { status: 'draft', entries: [{ ...otherStart.entries[0], lane: 3 }] })).status, 200);
   assert.equal((await otherReviewer('/review', 'POST', { number: winnerNumber, confirm: true })).status, 403);
   assert.equal((await state('/release', 'POST', {})).status, 409);
   assert.equal((await winnerClub('/review', 'POST', { number: winnerNumber, confirm: true })).status, 200);
@@ -93,6 +104,23 @@ test('classes, role boundaries and simultaneous reservations use the shared data
   const { data: released } = await winner('/state');
   assert.equal(released.registrations[winnerNumber].status, 'released');
   assert.ok(released.registrations[winnerNumber].invoice.number.startsWith('DEMO-'));
+});
+
+test('shared lanes block partial overlaps but not adjacent starts or other ranges', () => {
+  const demo = structuredClone(initialDemo);
+  demo.registrations['1001'] = { status: 'confirmed', entries: [{ slotId: 'lg-0900', lane: 4 }] };
+  const pistol = demo.config.disciplines.find(({ id }) => id === 'lp');
+  const slot = demo.config.slots.find(({ id }) => id === 'lp-0900');
+  pistol.range = ' LUFTDRUCK 10 M ';
+  slot.minutes = 584;
+  assert.ok(occupiedLanes(slot, demo).has(4));
+  assert.ok(occupiedLanes(slot, demo).has(5));
+  slot.minutes = 585;
+  pistol.duration = 15;
+  assert.equal(occupiedLanes(slot, demo).size, 0);
+  slot.minutes = 540;
+  pistol.range = 'Andere Halle';
+  assert.equal(occupiedLanes(slot, demo).size, 0);
 });
 
 test('Kyffhäuser templates use the year of birth, the division and specified birthdays', () => {
