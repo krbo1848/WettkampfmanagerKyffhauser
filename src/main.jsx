@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowRight, CalendarDays, ChevronRight, ClipboardList,
+  ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
   Flag, LayoutDashboard, ListChecks, Printer, Settings, Trophy,
 } from 'lucide-react';
 import {
@@ -62,19 +62,15 @@ function AdminHome({ demo, navigate }) {
   </>;
 }
 
-function Status({ registration }) {
-  return <span className="status">{statusLabels[registration.status]}</span>;
-}
-
 function PageHeading({ section, title, description, children }) {
   return <div className="page-heading"><div><div className="eyebrow">{section}</div><h1>{title}</h1><p>{description}</p></div>{children}</div>;
 }
 
-function EntryTable({ entries, config, draft, remove, updateTeam }) {
+function EntryTable({ entries, config, updateTeam }) {
   return (
     <div className="table-scroll entry-table">
       <table>
-        <thead><tr><th>Disziplin</th><th>Uhrzeit</th><th>Stand</th><th>Mannschaft</th><th>Startgeld</th>{draft && <th>Aktion</th>}</tr></thead>
+        <thead><tr><th>Disziplin</th><th>Uhrzeit</th><th>Stand</th><th>Mannschaft</th><th>Startgeld</th></tr></thead>
         <tbody>
           {entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, weapon, teamRequested, team }) => (
             <tr key={slot.id}>
@@ -90,7 +86,6 @@ function EntryTable({ entries, config, draft, remove, updateTeam }) {
                 ) : (team || (teamRequested ? 'Gewünscht' : '–'))}
               </td>
               <td data-label="Startgeld">{formatFee(discipline.fee)}</td>
-              {draft && <td><button className="text-button" aria-label={`${discipline.name} entfernen`} onClick={() => remove(slot.id)}>Entfernen</button></td>}
             </tr>
           ))}
         </tbody>
@@ -110,53 +105,92 @@ function selectionKey(number, day) {
   return `selection:${number}:${day}`;
 }
 
-function MemberHome({ demo, selectDay, page }) {
+function longDate(date) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function DayCard({ day, selectDay, results, featured }) {
+  const released = day.status === 'released';
+  const draft = day.status === 'draft';
+  const message = results ? day.publication === 'final' ? 'Endgültige Ergebnisse' : 'Unter Vorbehalt'
+    : day.closed && !released ? 'Anmeldung geschlossen.'
+    : day.question ? 'Dein Verein hat eine Rückfrage.'
+    : day.unfinished ? 'Dein Stand ist noch nicht reserviert.'
+    : memberMessages[day.status] ?? (day.reportUntil ? `Anmelden bis ${formatDate(day.reportUntil)}` : 'Anmeldung geöffnet.');
+  const action = day.question ? 'Rückfrage lesen' : draft && !day.closed ? 'Anmeldung fortsetzen'
+    : day.status ? 'Anmeldung ansehen' : day.closed ? 'Startplan ansehen' : 'Jetzt teilnehmen';
+  return <article className={`panel event-card${featured ? ' featured' : ''}`}>
+    <div>
+      <div className="day-date"><CalendarDays size={21} />{longDate(day.date)} {day.archived && '· Archiv'}</div>
+      <h3>{day.title}</h3>
+      <div className="day-date"><MapPin size={21} />{day.place}</div>
+      <p>{message}</p>
+      {!results && day.count > 0 && <div className="day-summary">
+        <strong>{day.count} {day.count === 1 ? 'Start' : 'Starts'} · {formatFee(day.amount)}</strong>
+        <div><Clock3 size={19} />{day.count > 1 ? 'Erster Start' : 'Start'}: {formatTime(day.firstStart)} Uhr</div>
+        {released && <div>Waffenkontrolle: {formatTime(day.firstStart - 30)} Uhr{day.firstStart < 30 && ' am Vortag'}</div>}
+      </div>}
+    </div>
+    <div className="day-actions">
+      {!results && (released ? <>
+        <button className="button" onClick={() => selectDay(day.id, 'schedule')}>Meine Startkarten</button>
+        <button className="secondary" onClick={() => selectDay(day.id, 'invoice')}><FileText size={20} />Rechnung ansehen</button>
+      </> : <button className="button" onClick={() => selectDay(day.id, !day.status && day.closed ? 'schedule' : 'registration')}>{action} <ArrowRight size={20} /></button>)}
+      {day.publication && <button className={results ? 'button' : 'text-button'} onClick={() => selectDay(day.id, 'results')}>
+        {day.publication === 'final' ? 'Ergebnisse ansehen' : 'Live-Ergebnisse ansehen'}</button>}
+    </div>
+  </article>;
+}
+
+function MemberHome({ demo, selectDay, page, navigate }) {
   const days = demo.events.map((day) => !day.closed && !day.status && sessionStorage.getItem(selectionKey(demo.session.number, day.id))
     ? { ...day, status: 'draft', unfinished: true } : day).sort((a, b) => a.date.localeCompare(b.date));
-  const mine = days.filter((d) => d.status && !d.archived);
+  const mine = days.filter((d) => d.status && !d.archived && !(d.closed && d.status === 'draft'));
   const open = days.filter((d) => !d.status && !d.closed);
   const results = page === 'published';
+  const home = page === 'overview';
+  const priority = (day) => day.question ? 0 : day.status === 'draft' ? 1 : day.id === demo.eventId ? 2 : day.publication === 'final' ? 4 : 3;
+  const next = mine.sort((a, b) => priority(a) - priority(b))[0];
   const groups = results ? [['Ergebnisse', days.filter((d) => d.publication).reverse()]]
-    : page === 'calendar' ? championshipGroups({ ...demo, events: days }).map((group) => [group.name, group.days])
-    : [['Meine Anmeldungen', mine], ['Jetzt anmelden', open]];
+    : championshipGroups({ ...demo, events: days }).map((group) => [group.name, group.days]);
+  if (home) return <div className="member-home">
+    <h1>Hallo, {demo.session.name}!</h1>
+    <p>{demo.session.club}</p>
+    {next ? <section>
+      <h2>{next.question ? 'Bitte prüfe deine Anmeldung' : next.status === 'draft' ? 'Hier geht es weiter' : 'Dein Wettkampf'}</h2>
+      <DayCard day={next} selectDay={selectDay} featured />
+      {mine.length > 1 && <details className="panel more-days">
+        <summary>Weitere Anmeldungen ({mine.length - 1})</summary>
+        {mine.slice(1).map((day) => <DayCard key={day.id} day={day} selectDay={selectDay} />)}
+      </details>}
+    </section> : <section className="panel first-task">
+      <h2>{open.length ? 'Du möchtest teilnehmen?' : 'Keine offene Anmeldung'}</h2>
+      <p>{open.length ? 'Wähle zuerst den Wettkampftag. Danach helfen wir dir bei jedem Schritt.' : 'Im Kalender findest du alle Termine und deine bisherigen Starts.'}</p>
+    </section>}
+    <div className="home-actions">
+      <button className={next ? 'secondary' : 'button'} onClick={() => navigate('calendar')}><CalendarDays />{open.length ? 'Wettkampf auswählen' : 'Alle Wettkämpfe'}</button>
+      <button className="secondary" onClick={() => navigate('published')}><Trophy />Ergebnisse ansehen</button>
+    </div>
+  </div>;
   return <div className="member-home">
-    <h1>{page === 'overview' ? `Hallo, ${demo.session.name}!` : results ? 'Ergebnisse' : 'Alle Wettkämpfe'}</h1>
-    <p>{page === 'overview' ? demo.session.club : results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Wähle einen Wettkampftag aus.'}</p>
+    <h1>{results ? 'Ergebnisse' : 'Wähle deinen Wettkampftag'}</h1>
+    <p>{results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Achte auf den Ort und das Datum.'}</p>
     {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Es sind noch keine Ergebnisse veröffentlicht.' : 'Zurzeit gibt es keine offenen Anmeldungen.'}</p>}
     {groups.map(([label, events]) => events.length > 0 && <section key={events[0].id}>
       {!results && <h2>{label}</h2>}
-      {events.map((day) => {
-        const released = day.status === 'released';
-        const action = released ? 'Startkarten und Rechnung' : day.status === 'draft' && !day.closed ? 'Anmeldung fortsetzen'
-          : day.status ? 'Anmeldung ansehen' : day.closed ? 'Startplan ansehen' : 'Jetzt teilnehmen';
-        return <article className="panel event-card" key={day.id}>
-          <div>
-            <div className="eyebrow">{formatDate(day.date)} {day.archived && '· Archiv'}</div>
-            <h3>{day.title}</h3>
-            <div>{day.place}</div>
-            <p>{results ? day.publication === 'final' ? 'Endgültige Ergebnisse' : 'Unter Vorbehalt' : day.unfinished ? 'Du hast angefangen. Noch ist kein Stand reserviert.' : day.question ? 'Dein Verein hat eine Rückfrage. Öffne deine Anmeldung.' : day.closed && (!day.status || day.status === 'draft') ? 'Anmeldung geschlossen.' :
-              memberMessages[day.status] ?? (day.reportUntil ? `Anmelden bis ${formatDate(day.reportUntil)}` : 'Anmeldung geöffnet.')}</p>
-          </div>
-          <div className="day-actions">
-            {day.publication && <button className="button" onClick={() => selectDay(day.id, 'results')}>
-              {day.publication === 'final' ? 'Ergebnisse ansehen' : 'Live-Ergebnisse ansehen'}</button>}
-            {!results && <button className={day.publication ? 'text-button' : 'button'} onClick={() =>
-              selectDay(day.id, released || (!day.status && day.closed) ? 'schedule' : 'registration')}>{action}</button>}
-          </div>
-        </article>;
-      })}
+      {events.map((day) => <DayCard key={day.id} day={day} selectDay={selectDay} results={results} />)}
     </section>)}
   </div>;
 }
 
-function Registration({ demo, member, registration, change, command }) {
+function Registration({ demo, member, registration, change, command, navigate }) {
   const { config } = demo;
   const { disciplines, slots } = config;
   const key = selectionKey(member.number, demo.eventId);
   const [saved] = useState(() => {
     const item = JSON.parse(sessionStorage.getItem(key) || 'null');
     return item && registration.status === 'draft' && demo.qualifications[item.selectedId]?.passed &&
-      !demo.bookedElsewhere.includes(item.selectedId) && item.base === JSON.stringify(registration.entries) &&
+      !demo.bookedElsewhere.includes(item.selectedId) && item.version === (registration.version ?? 0) &&
       (!item.slotId || slots.some((s) => s.id === item.slotId && s.disciplineId === item.selectedId)) ? item : null;
   });
   const [selectedId, setDisciplineId] = useState(saved?.selectedId ?? '');
@@ -165,6 +199,9 @@ function Registration({ demo, member, registration, change, command }) {
   const [teamRequested, setTeamRequested] = useState(saved?.teamRequested ?? false);
   const [weaponChoice, setWeaponChoice] = useState(saved?.weaponChoice ?? '');
   const [newCode, setNewCode] = useState(saved?.newCode ?? '');
+  const [editing, setEditing] = useState(saved?.editing ?? '');
+  const [custom, setCustom] = useState(false);
+  const [sent, setSent] = useState(false);
   const weapon = weaponChoice === '+' ? weaponKey(newCode) : weaponChoice;
   const codes = [...new Set([...demo.weaponBookings, ...registration.entries].map((entry) => entry.weapon).filter(Boolean))];
   const [notice, setNotice] = useState('');
@@ -174,8 +211,9 @@ function Registration({ demo, member, registration, change, command }) {
   useEffect(() => {
     if (closed || !draft || ![2, 3].includes(step)) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify({ step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode,
-      base: JSON.stringify(registration.entries) }));
-  }, [closed, draft, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, registration.entries]);
+      editing, version: registration.version ?? 0 }));
+  }, [closed, draft, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, editing, registration.version]);
+  const others = registration.entries.filter((entry) => entry.slotId !== editing);
   const review = !draft || closed || step === 4;
   const chosen = registration.entries.map((entry) => resolveEntry(entry, config).discipline.id);
   const available = disciplines.filter(({ id }) => demo.eligibleClasses[id] && !chosen.includes(id) && !demo.bookedElsewhere?.includes(id));
@@ -187,25 +225,29 @@ function Registration({ demo, member, registration, change, command }) {
   const discipline = disciplines.find(({ id }) => id === selectedId) ??
     disciplines.find(({ id }) => demo.eligibleClasses[id]) ?? disciplines[0];
   const disciplineId = discipline.id;
-  const category = demo.eligibleClasses[disciplineId];
   const qualification = demo.qualifications[disciplineId];
   const slot = slots.find(({ id }) => id === slotId);
-  const occupied = slot ? occupiedLanes(slot, demo, member.number) : new Set();
-  const conflict = slot && timeConflict(slot, registration.entries, demo, weapon);
+  const occupied = slot ? occupiedLanes(slot, demo) : new Set();
+  const conflict = slot && timeConflict(slot, others, demo, weapon);
   const times = slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes);
+  function chooseTime(time) {
+    const taken = occupiedLanes(time, demo);
+    for (let i = 0; i < discipline.capacity; i++) {
+      const number = (discipline.firstLane ?? 1) + i;
+      if (taken.has(number)) continue;
+      setSlotId(time.id);
+      setLane(number);
+      setNotice('');
+      return true;
+    }
+    return false;
+  }
   function suggest() {
     for (const time of times) {
-      if (timeConflict(time, registration.entries, demo, weapon)) continue;
-      const taken = occupiedLanes(time, demo, member.number);
-      for (let i = 0; i < discipline.capacity; i++) {
-        const number = (discipline.firstLane ?? 1) + i;
-        if (taken.has(number)) continue;
-        setSlotId(time.id);
-        setLane(number);
-        setNotice('');
-        return;
-      }
+      if (!timeConflict(time, others, demo, weapon) && chooseTime(time)) return;
     }
+    setSlotId('');
+    setLane(null);
     setNotice('Es gibt keine passende freie Startzeit. Bitte wähle eine andere Disziplin oder einen anderen Tag.');
   }
   function clearTime() {
@@ -216,13 +258,22 @@ function Registration({ demo, member, registration, change, command }) {
 
   async function add(event) {
     event.preventDefault();
-    const error = bookingError(slot, lane, registration.entries, demo, member.number, weapon);
+    const error = bookingError(slot, lane, others, demo, undefined, weapon);
+    if (editing && !registration.entries.some((e) => e.slotId === editing)) {
+      setEditing('');
+      go(registration.entries.length ? 4 : 1);
+      setNotice('Dieser Start wurde inzwischen entfernt. Bitte prüfe deine Auswahl.');
+      return;
+    }
     if (error) {
       setNotice(error);
       return;
     }
-    if (await change({ ...registration, entries: [...registration.entries, { slotId, lane, teamRequested, weapon }] })) {
+    const start = { slotId, lane, teamRequested, weapon };
+    const entries = editing ? registration.entries.map((e) => e.slotId === editing ? start : e) : [...others, start];
+    if (await change({ ...registration, entries })) {
       clearTime();
+      setEditing('');
       setWeaponChoice('');
       setNewCode('');
       setTeamRequested(false);
@@ -232,15 +283,17 @@ function Registration({ demo, member, registration, change, command }) {
 
   return (
     <>
-      <PageHeading section={formatDate(config.event.date)} title={config.event.title} description={config.event.place} />
+      <div className="registration-title"><strong>{config.event.title}</strong><p>{longDate(config.event.date)} · {config.event.place}</p></div>
       {registration.question && <div className="notice"><strong>Rückfrage deines Vereins</strong>
         <p>{registration.question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>}
-      {draft && !closed && <p className="step-count">Schritt {step} von 4</p>}
-      {!draft && <p className="notice" role="status">{memberMessages[registration.status]}</p>}
+      {draft && !closed && <div className="step-count" role="status">Schritt {step} von 4 · {['Disziplin', 'Teilnahme', 'Zeit und Stand', 'Prüfen'][step - 1]}
+        <progress value={step} max="4" aria-label="Anmeldung" /></div>}
+      {!draft && <section className="success-panel spaced" role="status">
+        <CheckCircle2 size={32} /><h2>{sent && registration.status === 'submitted' ? 'Anmeldung abgeschickt' : statusLabels[registration.status]}</h2>
+        <p>{memberMessages[registration.status]}</p>
+        <button className="button" onClick={() => navigate('overview')}>Fertig – zur Startseite</button>
+      </section>}
       {draft && closed && <p className="notice spaced">Neue Meldungen sind für diesen Tag geschlossen.</p>}
-      {!draft && !closed && <button className="text-button spaced" onClick={() => {
-        if (window.confirm('Zurück zum Entwurf? Stand und gemeinsame Waffe werden freigegeben.')) command('/withdraw');
-      }}>Zur Änderung zurückziehen</button>}
       {!review && (
         <section className="panel spaced">
           {step === 1 && <>
@@ -261,39 +314,55 @@ function Registration({ demo, member, registration, change, command }) {
             {!available.length && <p>Für deine Wertungsklasse gibt es keine weiteren Disziplinen.</p>}
             {!!chosen.length && <button className="text-button" onClick={() => go(4)}>Zurück zu meiner Auswahl</button>}
           </>}
-          {step === 2 && <form onSubmit={(e) => { e.preventDefault(); go(3); }}>
-            <h2>{discipline.name} · Wie nimmst du teil?</h2>
-            <label className="checkbox"><input type="checkbox" checked={teamRequested} onChange={(event) => setTeamRequested(event.target.checked)} /> Ich möchte in einer Mannschaft starten.</label>
-            <div className="fields">
-              <label>Teilst du eine Waffe mit jemandem?<select value={weaponChoice} onChange={(event) => { setWeaponChoice(event.target.value); clearTime(); }}>
-                <option value="">Ich teile keine Waffe</option>
-                {codes.map((code) => <option key={code} value={code}>Geteilt · {code}</option>)}
-                <option value="+">Neue gemeinsame Kennung</option>
-              </select></label>
+          {step === 2 && <form onSubmit={(e) => {
+            e.preventDefault();
+            go(3);
+            setCustom(false);
+            if (!slot || !lane || conflict || occupied.has(lane)) suggest();
+          }}>
+            <h2>{discipline.name}</h2>
+            <fieldset className="choices"><legend>Möchtest du in einer Mannschaft starten?</legend>
+              <button type="button" aria-pressed={!teamRequested} onClick={() => setTeamRequested(false)}>Nur einzeln</button>
+              <button type="button" aria-pressed={teamRequested} onClick={() => setTeamRequested(true)}>Ja, gerne</button>
+            </fieldset>
+            <fieldset className="choices"><legend>Teilst du die Waffe mit jemandem?</legend>
+              <button type="button" aria-pressed={!weaponChoice} onClick={() => { setWeaponChoice(''); clearTime(); }}>Nein</button>
+              <button type="button" aria-pressed={!!weaponChoice} onClick={() => { if (!weaponChoice) { setWeaponChoice(codes.length ? '?' : '+'); clearTime(); } }}>Ja</button>
+            </fieldset>
+            {weaponChoice && <div className="fields">
+              {!!codes.length && <label>Welche Waffe?<select required value={weaponChoice === '?' ? '' : weaponChoice} onChange={(event) => { setWeaponChoice(event.target.value); clearTime(); }}>
+                <option value="" disabled>Bitte auswählen</option>
+                {codes.map((code) => <option key={code} value={code}>{code}</option>)}
+                <option value="+">Andere Waffe</option>
+              </select></label>}
               {weaponChoice === '+' && <label>Gemeinsame Kennung<input required pattern="[a-zA-Z0-9\-]{1,24}" maxLength="24"
                 placeholder="z. B. VEREIN-1" value={newCode} onChange={(e) => { setNewCode(e.target.value); clearTime(); }} /></label>}
-            </div>
-            {weaponChoice && <p>Wer dieselbe Waffe benutzt, wählt im Verein dieselbe Kennung. So könnt ihr nacheinander starten.</p>}
-            <div className="panel-actions"><button type="button" className="text-button" onClick={() => go(1)}>Zurück</button>
-              <button className="button" disabled={weaponChoice === '+' && !weapon}>Weiter zur Startzeit</button></div>
+            </div>}
+            {weaponChoice && <p>Wählt für dieselbe Waffe dieselbe Kennung. So könnt ihr nacheinander starten.</p>}
+            <div className="panel-actions"><button type="button" className="text-button" onClick={() => { go(editing ? 4 : 1); setEditing(''); }}>Zurück</button>
+              <button className="button">Weiter zur Startzeit <ArrowRight size={20} /></button></div>
           </form>}
           {step === 3 && <form onSubmit={add}>
-            <h2>{discipline.name} · Wann möchtest du starten?</h2>
-            <p>{category} · {discipline.duration} Minuten · {formatFee(qualification.fee)}</p>
-            <button className="button" type="button" onClick={suggest}>Freie Zeit und Stand vorschlagen</button>
-            {slot && lane && !conflict && !occupied.has(lane) && <p className="class-tag" role="status">Ausgewählt: {formatTime(slot.minutes)} Uhr · Stand {lane}</p>}
-            <div className="fields">
-              <label>Startzeit<select required value={slotId} onChange={(event) => { setSlotId(event.target.value); setLane(null); setNotice(''); }}>
-                <option value="">Zeit auswählen</option>
+            <h2>Passt diese Startzeit?</h2>
+            <p>{discipline.name} · {discipline.duration} Minuten · {formatFee(qualification.fee)}</p>
+            {slot && lane && !conflict && !occupied.has(lane) ? <div className="suggestion" role="status">
+              <strong>{formatTime(slot.minutes)} Uhr · Stand {lane}</strong>
+              <div>{discipline.range}</div>
+              <div>Waffenkontrolle: {formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' am Vortag'}</div>
+            </div> : <button className="button" type="button" onClick={suggest}>Freien Stand suchen</button>}
+            <button type="button" className="text-button" aria-expanded={custom} onClick={() => setCustom(!custom)}>
+              {custom ? 'Auswahl schließen' : 'Andere Zeit oder anderen Stand wählen'}</button>
+            {custom && <fieldset className="lane-picker"><legend>Startzeit wählen</legend>
+              <div className="lane-grid">
                 {times.map((time) => {
-                  const free = discipline.capacity - occupiedLanes(time, demo, member.number).size;
-                  const blocked = timeConflict(time, registration.entries, demo, weapon);
-                  return <option key={time.id} value={time.id} disabled={!!blocked || free <= 0}>{formatTime(time.minutes)} Uhr · {blocked || (free > 0 ? `${free} frei` : 'ausgebucht')}</option>;
+                  const free = discipline.capacity - occupiedLanes(time, demo).size;
+                  const blocked = timeConflict(time, others, demo, weapon);
+                  return <button type="button" className="lane-tile" key={time.id} aria-pressed={slotId === time.id} onClick={() => chooseTime(time)}
+                    disabled={!!blocked || free <= 0}><strong>{formatTime(time.minutes)}</strong><small>{blocked || (free > 0 ? `${free} frei` : 'belegt')}</small></button>;
                 })}
-              </select></label>
-            </div>
+              </div></fieldset>}
             {(conflict || occupied.has(lane)) && <p className="notice" role="alert">Dieser Start ist nicht mehr frei. Bitte wähle erneut.</p>}
-            {slot && !conflict && <fieldset className="lane-picker">
+            {custom && slot && !conflict && <fieldset className="lane-picker">
               <legend>Stand für {discipline.name} um {formatTime(slot.minutes)} Uhr wählen</legend>
               <div className="lane-grid">
                 {Array.from({ length: discipline.capacity }, (_, index) => {
@@ -306,7 +375,7 @@ function Registration({ demo, member, registration, change, command }) {
               </div>
             </fieldset>}
             <div className="panel-actions"><button type="button" className="text-button" onClick={() => go(2)}>Zurück</button>
-              <button className="button" type="submit" disabled={!lane || !!conflict || occupied.has(lane)}>Auswahl übernehmen</button></div>
+              <button className="button" type="submit" disabled={!slot || !lane || !!conflict || occupied.has(lane)}>Weiter zur Übersicht <ArrowRight size={20} /></button></div>
           </form>}
         </section>
       )}
@@ -318,19 +387,34 @@ function Registration({ demo, member, registration, change, command }) {
             <strong>{discipline.name} · {formatFee(discipline.fee)}</strong>
             <div>{formatTime(slot.minutes)} Uhr · Stand {lane} · {discipline.range}</div>
             <div>{category} · {team || (teamRequested ? 'Mannschaft gewünscht' : 'Einzelstart')}{weapon && ` · Waffe ${weapon}`}</div>
-            {draft && !closed && <button className="text-button" onClick={async () => {
+            {draft && !closed && <div className="import-form"><button className="secondary" onClick={() => {
+              setEditing(slot.id);
+              setDisciplineId(discipline.id);
+              setSlotId(slot.id);
+              setLane(lane);
+              setTeamRequested(!!teamRequested);
+              setWeaponChoice(weapon || '');
+              setNewCode('');
+              go(2);
+            }}>Start ändern</button><button className="text-button" onClick={async () => {
               if (!window.confirm(`${discipline.name} um ${formatTime(slot.minutes)} Uhr aus deiner Auswahl entfernen?`)) return;
               const entries = registration.entries.filter(({ slotId }) => slotId !== slot.id);
               if (await change({ ...registration, entries })) go(entries.length ? 4 : 1);
-            }}>Start entfernen</button>}
+            }}>Start entfernen</button></div>}
           </div>)}
         {draft && !closed && <div className="panel-actions">
-          {!!available.length && <button className="text-button" onClick={() => go(1)}>Weitere Disziplin hinzufügen</button>}
+          {!!available.length && <button className="text-button" onClick={() => { setDisciplineId(''); go(1); }}>Weitere Disziplin hinzufügen</button>}
           <button className="button" disabled={!registration.entries.length} onClick={async () => {
           const error = submissionError(registration.entries, demo);
           if (error) setNotice(error);
-          else if (await change({ ...registration, status: 'submitted' })) go(4);
+          else if (await change({ ...registration, status: 'submitted' })) { setSent(true); go(4); }
         }}>Anmeldung abschicken <ArrowRight size={17} /></button></div>}
+        {!draft && !closed && <details className="office-row"><summary>Ich möchte meine Anmeldung ändern</summary>
+          <p>Deine Reservierung wird aufgehoben. Danach musst du die Anmeldung erneut abschicken.</p>
+          <button className="text-button" onClick={async () => {
+            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(false); go(4); }
+          }}>Anmeldung zurückziehen</button>
+        </details>}
       </section>}
       {notice && <p className="notice" role="status">{notice}</p>}
     </>
@@ -476,18 +560,16 @@ function StartCards({ entries, member, config }) {
   ));
 }
 
-function Schedule({ demo, member, registration }) {
-  const [document, setDocument] = useState('cards');
+function Schedule({ demo, member, registration, invoice }) {
+  const [document, setDocument] = useState(invoice ? 'invoice' : 'cards');
   const { config } = demo;
   const released = registration.status === 'released';
   const entries = [...registration.entries].sort((a, b) => resolveEntry(a, config).slot.minutes - resolveEntry(b, config).slot.minutes);
   return (
     <>
-      <PageHeading section="WETTKAMPFTAG" title="Startplan" description={`${config.event.place} · ${formatDate(config.event.date)}`}><Status registration={registration} /></PageHeading>
-      <section className="panel spaced">
-        <h2>{released ? 'Freigegebene Starts' : 'Geplante Durchgänge'}</h2>
-        {released ? <EntryTable entries={entries} config={config} /> : (
-          <>
+      <PageHeading section={config.event.title} title={released ? document === 'cards' ? 'Meine Startkarten' : 'Meine Rechnung' : 'Startplan'} description={`${config.event.place} · ${formatDate(config.event.date)}`} />
+      {!released && <section className="panel spaced">
+        <h2>Geplante Durchgänge</h2>
             <p>Persönliche Startkarten sind nach der Freigabe verfügbar.</p>
             <div className="table-scroll"><table>
               <thead><tr><th>Uhrzeit</th><th>Disziplin</th><th>Standbereich</th><th>Freie Stände</th></tr></thead>
@@ -495,21 +577,18 @@ function Schedule({ demo, member, registration }) {
                 <tr key={slot.id}><td>{formatTime(slot.minutes)} Uhr<small>{discipline.duration} Minuten</small></td><td>{names.join(' / ')}</td><td>{discipline.range}</td><td>{free} von {discipline.capacity}</td></tr>
               ))}</tbody>
             </table></div>
-          </>
-        )}
-      </section>
+      </section>}
       {released && (
         <section className="panel print-panel">
           <div className="section-heading print-controls">
             <div className="document-tabs" aria-label="Dokument wählen">
               <button className="text-button" aria-pressed={document === 'cards'} onClick={() => setDocument('cards')}>Startkarten</button>
-              <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Abrechnung</button>
+              <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>
             </div>
             <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>
           </div>
           <div className="import-form print-controls">
-            <a href={download(demo, 'cards')}>Startkarten als PDF</a>
-            <a href={download(demo, 'invoice')}>Rechnung als PDF</a>
+            <a href={download(demo, document)}>{document === 'cards' ? 'Startkarten' : 'Rechnung'} als PDF herunterladen</a>
             {registration.invoice.cancelled && <a href={download(demo, 'credit', { number: member.number })}>Stornorechnung</a>}
           </div>
           {document === 'cards' ? <div className="cards"><StartCards entries={entries} member={member} config={config} /></div> :
@@ -682,7 +761,7 @@ function App() {
     (id !== 'review' || canReview) && (id !== 'configuration' || canConfigure) &&
     (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'schedule' || session.role === 'club'));
   const home = officeOnly ? 'office' : canReview ? 'review' : 'overview';
-  const currentPage = (member && ['schedule', 'registration', 'results'].includes(page)) || (canConfigure && page === 'members') ||
+  const currentPage = (member && ['schedule', 'invoice', 'registration', 'results'].includes(page)) || (canConfigure && page === 'members') ||
     visibleNavigation.some(({ id }) => id === page) ? page : home;
   const memberHome = member && ['overview', 'calendar', 'published'].includes(currentPage);
 
@@ -728,16 +807,16 @@ function App() {
           {connection}
           {busy && <p className="busy" role="status">Bitte warten …</p>}
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
-          {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} />}
+          {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} navigate={navigate} />}
           {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
           {currentPage === 'office' && <Operations demo={demo} command={command} />}
           {currentPage === 'results' && <Results demo={demo} command={command} />}
           {canConfigure && currentPage === 'overview' && <AdminHome demo={demo} navigate={navigate} />}
-          {currentPage === 'registration' && <Registration demo={demo} member={member} registration={registration} command={command} change={(next) => command('/registration', { version: 0, ...next }, 'PUT')} />}
+          {currentPage === 'registration' && <Registration demo={demo} member={member} registration={registration} navigate={navigate} command={command} change={(next) => command('/registration', { version: 0, ...next }, 'PUT')} />}
           {currentPage === 'review' && (session.role === 'club'
             ? <ClubReview demo={demo} command={command} review={(next) => command('/review', next)} />
             : <Review demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
-          {currentPage === 'schedule' && <Schedule demo={demo} member={member} registration={registration} />}
+          {['schedule', 'invoice'].includes(currentPage) && <Schedule key={currentPage} invoice={currentPage === 'invoice'} demo={demo} member={member} registration={registration} />}
           {['configuration', 'members'].includes(currentPage) && <Configuration key={currentPage} membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}

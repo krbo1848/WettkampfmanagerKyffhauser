@@ -264,6 +264,17 @@ function teamProblems(day, root) {
   return problems;
 }
 
+function personalDay(day, number) {
+  const reg = day.registrations[number];
+  if (!reg?.entries.length) return {};
+  const starts = reg.entries.map((entry) => resolveEntry(entry, day.config));
+  return {
+    question: !!reg.question, status: reg.status, count: starts.length,
+    firstStart: Math.min(...starts.map((s) => s.slot.minutes)),
+    amount: starts.reduce((total, s) => total + s.discipline.fee, 0),
+  };
+}
+
 function snapshot(demo, user, root) {
   const role = user?.role;
   const admin = role === 'admin';
@@ -314,9 +325,7 @@ function snapshot(demo, user, root) {
       ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
       closed: day.archived || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
         Object.values(day.registrations).some((reg) => reg.status === 'released'),
-      question: role === 'member' && !!day.registrations[user.number]?.question,
-      publication: day.publication, status: role === 'member' && day.registrations[user.number]?.entries.length
-        ? day.registrations[user.number].status : undefined })),
+      publication: day.publication, ...(role === 'member' && personalDay(day, user.number)) })),
     bookedElsewhere: role === 'member' && demo.series ? root.events.flatMap((day) => {
       const reg = day.registrations[user.number];
       if (day.id === demo.id || day.series !== demo.series || !reg || reg.status === 'draft') return [];

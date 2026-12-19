@@ -199,6 +199,38 @@ th { background: #f3f7f5; color: #37564d; }
   .club-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media screen {
+  .personal { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .personal .sidebar { flex-direction: row; align-items: center; justify-content: center; gap: clamp(20px, 6vw, 90px); padding: 14px; }
+  .personal .sidebar nav { display: flex; margin: 0; gap: 6px; }
+  .personal .sidebar nav button { padding: 12px 16px; }
+  .personal :is(.nav-label, .sidebar-footer, .nav-chevron), .personal .topbar > span { display: none; }
+  .personal .sidebar nav button[aria-current] { background: white; color: var(--forest); font-weight: 700; }
+  .personal .topbar { justify-content: center; padding: 6px 16px; min-height: 54px; }
+  .personal .account { width: min(100%, 866px); justify-content: space-between; }
+  .personal .content { max-width: 930px; }
+  .personal .button, .secondary, .choices button { min-height: 56px; padding: 12px 16px; font-size: 1.05rem; }
+  .secondary, .choices button { display: inline-flex; gap: 9px; justify-content: center; align-items: center; background: white; border: 2px solid #14675b; color: #12594d; font-weight: 700; border-radius: 9px; }
+  .secondary:hover, .choices button:hover { background: var(--mint); }
+  .choices { border: none; padding: 0; margin: 24px 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .choices legend { padding: 0 0 8px; font-weight: 650; }
+  .choices button[aria-pressed=true] { background: #14675b; color: white; }
+  .choices button[aria-pressed=true]::before { content: '✓'; }
+  .personal .step-count progress { display: block; width: 100%; height: 12px; accent-color: #14675b; margin: 6px 0 16px; }
+  .registration-title { margin-bottom: 20px; }
+  .registration-title strong { font-size: 1.25rem; }
+  .day-summary, .suggestion, .success-panel { background: var(--mint); border-radius: 12px; color: var(--forest); padding: 16px; margin-top: 16px; }
+  .suggestion strong, .featured h3 { font-size: 1.4rem; }
+  .success-panel p { margin: 12px 0 18px; color: var(--forest); }
+  .home-actions { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); margin-top: 20px; }
+  .first-task { padding: clamp(20px,4vw,36px); border-top: 5px solid var(--teal); }
+  .first-task p { margin-bottom: 0; }
+  .more-days { margin-top: 14px; }
+  .day-summary > div, .day-date { display: flex; align-items: center; gap: 8px; }
+  .day-date svg, .home-actions svg { flex: none; color: inherit; }
+  .day-date:first-child { font-weight: 650; color: #14675b; }
+  .personal .event-card.featured { border-top-color: #b38026; }
+  .personal .lane-grid { grid-template-columns: repeat(auto-fill,minmax(110px,1fr)); }
+  .personal .lane-tile[aria-pressed=true]::before { content: '✓ '; }
   body:has(.welcome) { background: linear-gradient(165deg, #123f35, #176356 320px, #eef5f2 321px); min-height: 100vh; }
   .welcome { max-width: 550px; margin: auto; padding: clamp(24px, 7vh, 85px) 16px; }
   .welcome-brand { display: flex; align-items: center; gap: 16px; color: white; margin: 0 0 24px 8px; }
@@ -240,6 +272,11 @@ th { background: #f3f7f5; color: #37564d; }
   .sidebar nav button svg { flex: none; }
 }
 @media screen and (max-width: 850px) {
+  .personal .sidebar { flex-direction: column; gap: 8px; padding: 10px; }
+  .personal .sidebar nav { width: 100%; flex-wrap: wrap; }
+  .personal .sidebar nav button { padding: 6px; flex: 1 1 auto; }
+  .personal .brand-mark { width: 36px; height: 36px; }
+  .personal .brand small { display: none; }
   .topbar > span, .sidebar nav svg { display: none; }
   .sidebar nav button { flex: 1 1 135px; justify-content: center; text-align: center; }
   .account { width: 100%; justify-content: space-between; }
@@ -250,6 +287,12 @@ th { background: #f3f7f5; color: #37564d; }
   .entry-table tr { padding-block: 10px; border-bottom: 1px solid var(--line); }
 }
 @media screen and (max-width: 600px) {
+  .personal .sidebar nav button { font-size: .92rem; padding: 5px 3px; }
+  .personal .sidebar nav { gap: 2px; }
+  .personal .choices button { padding: 10px 6px; font-size: 1rem; }
+  .personal .invoice-items th:nth-child(2), .personal .invoice-items td:nth-child(2),
+  .personal .invoice-items th:nth-child(3), .personal .invoice-items td:nth-child(3) { display: none; }
+  .personal .panel-actions { flex-direction: column-reverse; }
   .content { padding: 14px; }
   .panel { padding: 16px; }
   .page-heading h1, .content h1 { font-size: 1.65rem; }

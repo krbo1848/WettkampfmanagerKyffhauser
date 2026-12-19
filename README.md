@@ -39,6 +39,8 @@ Interne Projektvorschau für die Organisation von Schießsportwettkämpfen des K
 
 Voraussetzung: Docker mit Compose. Vor dem ersten Start `KYFF_PG_PASSWORD` in `.env` auf ein eigenes langes, zufälliges Passwort setzen.
 
+Unter Windows nach der Einrichtung auf **Portal starten.cmd** doppelklicken. Das Skript startet bei Bedarf Docker Desktop, wartet auf den Webserver und öffnet das Portal im Browser. Beim ersten Start von Docker Desktop gegebenenfalls das Einrichtungsfenster abschließen. Alternativ im Projektordner:
+
 ```sh
 docker compose up --build -d
 ```

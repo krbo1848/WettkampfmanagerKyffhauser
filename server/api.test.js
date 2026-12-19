@@ -181,6 +181,11 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
   assert.equal((await admin('/qualification' + day, 'POST', { number: '1001', disciplineId: 'gk-l2', score: 215, reason: 'Urkunde' })).status, 200);
   assert.equal((await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 3))).status, 409);
   const reg = await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 1, 'A'));
+  const overview = (await alex('/state')).data.events.find((event) => event.id === copy.data.eventId);
+  assert.equal(overview.amount, 700);
+  assert.equal(overview.firstStart, 540);
+  assert.equal(overview.count, 1);
+  assert.equal((await kim('/state')).data.events.find((event) => event.id === copy.data.eventId).amount, undefined);
   assert.equal(reg.data.registrations['1001'].entries[0].fee, 700);
   assert.equal((await alex('/withdraw' + day, 'POST', {})).status, 200);
   assert.equal((await alex('/registration' + day, 'PUT', submit('gk-l2-0900', 1, 'A'))).status, 200);
