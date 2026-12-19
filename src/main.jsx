@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import QRCode from 'qrcode';
 import {
   ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
-  Flag, LayoutDashboard, ListChecks, Printer, Settings, Trophy,
+  Flag, LayoutDashboard, ListChecks, Moon, Printer, Settings, Sun, Trophy,
 } from 'lucide-react';
 import {
   bookingError, emptyRegistration, formatDate, formatFee, formatTime,
@@ -775,13 +775,27 @@ function Schedule({ demo, member, registration, invoice }) {
   );
 }
 
+function ThemeSwitch() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+  function toggle() {
+    const theme = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    setDark(!dark);
+    try { localStorage.setItem('kyff-theme', theme); } catch { /* Session-only when storage is disabled. */ }
+  }
+  return <button type="button" className="theme-switch" onClick={toggle}>
+    {dark ? <Sun aria-hidden size={20} /> : <Moon aria-hidden size={20} />}
+    {dark ? 'Hellmodus' : 'Dunkelmodus'}
+  </button>;
+}
+
 function Login({ onLogin, siegen, mailLogin }) {
   const [challenge, setChallenge] = useState(false);
   const [birth, setBirth] = useState('');
   return (
     <>
       <section className="panel">
-        <h1>{challenge ? 'Code eingeben' : 'Anmelden'}</h1>
+        <div className="section-heading"><h1>{challenge ? 'Code eingeben' : 'Anmelden'}</h1><ThemeSwitch /></div>
         <p>{challenge ? 'Bitte sieh in deinem E-Mail-Postfach nach.' : 'Gib deine Mitgliedsnummer und dein Geburtsdatum ein.'}</p>
         <form onSubmit={(event) => {
           event.preventDefault();
@@ -972,6 +986,7 @@ function App() {
         <header className="topbar"><span>Wettkampfportal</span><div className="account">
           {!demo.mailLogin && <span className="demo-badge"><span /> Demomodus</span>}
           <span>{session.name}</span>
+          <ThemeSwitch />
           {session.roles?.length > 1 && <label>Meine Aufgabe <select disabled={busy} value={session.role} onChange={async (e) => {
             if (await command('/role', { role: e.target.value })) navigate('overview');
           }}>{session.roles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}</select></label>}
@@ -1024,4 +1039,8 @@ async function request(path, options, eventId) {
   return result;
 }
 
+let theme;
+try { theme = localStorage.getItem('kyff-theme'); } catch { /* Use the system preference. */ }
+document.documentElement.dataset.theme = ['light', 'dark'].includes(theme) ? theme :
+  (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 createRoot(document.getElementById('root')).render(<App />);

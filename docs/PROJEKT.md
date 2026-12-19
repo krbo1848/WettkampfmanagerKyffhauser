@@ -147,7 +147,7 @@ Die App bündelt Ausschreibung, Mitgliedermeldung, Mannschaften, Startplan, Star
 | [Ponka](https://ponka.de/so-funktionierts) | Freie Plätze direkt anzeigen, Standplanung und Startkarten aus denselben Meldedaten ableiten. |
 | [WM-Shot Online](https://wm-shot-online.de/) | Startgebühren und Überweisung bei der Anmeldung berücksichtigen; Ergebnisse mobil zugänglich machen. |
 
-Die visuelle Gestaltung ist an den [Kyffhäuserbund](https://www.kyffhaeuserbund.de/) angelehnt: Petrol als Leitfarbe, dunkles Grün und ein warmer Goldakzent. Die Vorschau verwendet ein eigenes Turmsymbol.
+Die Gestaltung orientiert sich an Schriftzug und Wappen des [Kyffhäuserbundes](https://www.kyffhaeuserbund.de/): Anthrazit, Rot und Gold mit eigenem Turmsymbol. Beim ersten Aufruf gilt die Geräteeinstellung. Die Auswahl auf der Anmeldeseite oder in der Kopfzeile wird im Browser gespeichert. Für Ausdrucke gilt die helle Darstellung.
 
 ## Fachlicher Ablauf
 
