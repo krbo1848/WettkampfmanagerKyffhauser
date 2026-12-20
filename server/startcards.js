@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { formatDate, formatTime } from '../src/demo.js';
+import { controlTime, formatDate, formatTime } from '../src/demo.js';
 import { programLabel } from '../src/scoring.js';
 
 const ink = '#152c28';
@@ -54,8 +54,9 @@ function card(doc, row, event) {
     'Einzelstart', 22, 189, width);
   text(`${formatDate(event.date)}   /   ${event.place}`, 22, 208, width, 12, true);
 
+  const control = controlTime(slot, event);
   const times = [
-    [slot.minutes < 30 ? 'KONTROLLE · VORTAG' : 'KONTROLLE', formatTime(slot.minutes - 30)],
+    [control < 0 ? 'KONTROLLE · VORTAG' : 'KONTROLLE', formatTime(control)],
     ['START', formatTime(slot.minutes)], ['STAND', lane],
   ];
   times.forEach(([title, value], i) => {

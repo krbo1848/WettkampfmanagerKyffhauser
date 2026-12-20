@@ -28,6 +28,9 @@ const ageBands = [
 ];
 
 const fromAge = (age) => generalClasses.filter(({ min }) => min >= age);
+export const regionalOrdonnanzSections = { 'gk-k1a': '8.1.1', 'gk-k2a': '8.1.2', 'gk-k1a-su': '8.1.3',
+  'gk-l2': '8.2.1', 'gk-l3': '8.2.2', 'gk-l4': '8.2.3', 'gk-l3-su': '8.2.4' };
+
 const template = (id, name, classes, reference, note) => {
   const rules = classes.map((rule) => rule.min < 15 && ['lg', 'lp', 'lga'].includes(id)
     ? { ...rule, blocks: 2 } : rule);

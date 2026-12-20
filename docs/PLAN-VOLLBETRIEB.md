@@ -70,10 +70,13 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 
 ### Phase 13 – Meisterschaft und Standplanung
 
+- [x] Pro Disziplin eine Kurzfassung zu Sportgerät, Scheibe, Entfernung und Ablauf sowie einen aufklappbaren Originalauszug mit Fundstelle anbieten. Die 22 LM- und 26 BM-Vorlagen von 2026 sind hinterlegt. Eigene oder neuere Wettkämpfe können eigene Texte pflegen.
 - [ ] Mehrere Tage und Orte gemeinsam werten. Physische Stände, Entfernungen, Ausstattungen, Sperrzeiten, Pausen, Wechselzeiten und Kapazitäten pflegen.
 - [ ] Dauer je Disziplin und Klasse, Kontrollzeit sowie realistische Wege zwischen Bereichen berücksichtigen. Gemeinsame Waffen gegen Start- und Kontrollzeiten prüfen.
 - [ ] Meldeschluss, Vereinsprüfung, Weiterleitung und Nachmeldungen trennen. Widersprüchliche Fristen vor Veröffentlichung anzeigen.
 - [ ] Volle Durchgänge, Warteliste, Verschiebungen, Ausfall eines Standes und Absage eines Tages mit Ersatzvorschlägen, Nachrichten und aktualisierten Unterlagen abwickeln.
+
+**Technischer Zwischenstand:** Gemeinsame Wertung mehrerer Tage und Orte, nummerierte Stände und Sperrzeiten sind vorhanden. Je Tag lassen sich die Kontrollzeit vor dem Start und eine Wegezeit zwischen Bereichen und Orten eintragen; beides wirkt zusammen mit dem Übergabepuffer auf die Buchung. Beim Verschieben innerhalb eines Tages bleibt die Startnummer erhalten und der aktuelle Plan liefert aktualisierte Karten. Offen sind insbesondere Wegezeiten je Verbindung, Klassendauer im Standplan, Warteliste, Verwaltung von Ausfällen und Absagen sowie die organisierte Ablösung bereits gedruckter Karten.
 
 **Abnahme:** Zwei Disziplinen teilen denselben Standbereich. Gleichzeitige Buchungen belegen jede Bahn höchstens einmal. Ein Ausfall zeigt alle Betroffenen; nach Umplanung gibt es keine veraltete gültige Karte.
 

@@ -104,22 +104,36 @@ export function occupiedLanes(slot, { config, registrations, occupiedBySlot, ext
 
 export const weaponKey = (code) => code.trim().toUpperCase();
 
+export const controlTime = (slot, event) => slot.minutes - (event.controlLead ?? 30);
+
+export function startTiming({ slot, discipline }, event) {
+  const { place, buffer, controlLead, travel } = event;
+  return { minutes: slot.minutes, duration: discipline.duration, range: discipline.range, place, buffer, controlLead, travel };
+}
+
+export function startConflicts(first, second) {
+  const [before, after] = first.minutes <= second.minutes ? [first, second] : [second, first];
+  const differentArea = ['range', 'place'].some((key) =>
+    before[key] && after[key] && rangeKey(before[key]) !== rangeKey(after[key]));
+  const travel = differentArea ? Math.max(before.travel ?? 0, after.travel ?? 0) : 0;
+  const gap = after.minutes - (after.controlLead ?? 0) - before.minutes - before.duration;
+  return {
+    own: gap < travel,
+    weapon: gap < travel + Math.max(before.buffer ?? 0, after.buffer ?? 0),
+  };
+}
+
 export function timeConflict(slot, entries, { config, weaponBookings = [], external = [] }, weapon = '') {
-  const target = resolveEntry({ slotId: slot.id }, config);
-  if (entries.some((entry) => overlaps(resolveEntry(entry, config), target))) return 'Eigener Start';
+  const timing = (entry) => startTiming(resolveEntry(entry, config), config.event);
+  const target = timing({ slotId: slot.id });
+  if (entries.some((entry) => startConflicts(target, timing(entry)).own)) return 'Eigener Start, Kontrolle oder Wegezeit';
   const code = weaponKey(weapon);
-  const buffer = config.event.buffer ?? 0;
   for (const other of external) {
-    const gap = Math.max(other.minutes - slot.minutes - target.discipline.duration, slot.minutes - other.minutes - other.duration);
-    if (other.own && gap < 0) return 'Eigener Start';
-    if (code && other.weapon === code && gap < Math.max(buffer, other.buffer ?? 0)) return `Waffe ${code} belegt`;
+    const conflict = startConflicts(target, other);
+    if (other.own && conflict.own) return 'Eigener Start, Kontrolle oder Wegezeit';
+    if (code && other.weapon === code && conflict.weapon) return `Waffe ${code} belegt`;
   }
-  if (code && [...entries, ...weaponBookings].some((entry) => {
-    if (entry.weapon !== code) return false;
-    const other = resolveEntry(entry, config);
-    return slot.minutes < other.slot.minutes + other.discipline.duration + buffer &&
-      other.slot.minutes < slot.minutes + target.discipline.duration + buffer;
-  })) {
+  if (code && [...entries, ...weaponBookings].some((entry) => entry.weapon === code && startConflicts(target, timing(entry)).weapon)) {
     return `Waffe ${code} belegt`;
   }
   return '';

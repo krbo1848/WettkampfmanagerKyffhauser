@@ -1,4 +1,4 @@
-import { eligibleClass, initialDemo, parseTime, resolveEntry } from '../src/demo.js';
+import { eligibleClass, initialDemo, parseTime, resolveEntry, startConflicts, startTiming } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
 import { siegenDemo } from './siegen.js';
@@ -155,11 +155,11 @@ export function conflictsElsewhere(days, current, member, entries) {
         for (const start of entries.map((entry) => resolveEntry(entry, current.config))) {
           if (sameSeries && own && start.discipline.id === other.discipline.id) return `${start.discipline.name} ist bereits an einem anderen Wettkampftag gemeldet.`;
           if (!sameDate) continue;
-          const gap = Math.max(current.config.event.buffer ?? 0, day.config.event.buffer ?? 0);
           const distance = Math.max(start.slot.minutes - other.slot.minutes - other.discipline.duration,
             other.slot.minutes - start.slot.minutes - start.discipline.duration);
-          if (distance < 0 && own) return 'Zeitkonflikt mit einer anderen Veranstaltung.';
-          if (distance < gap && sameClub && start.weapon && start.weapon === other.weapon) return 'Die Waffe ist bei einer anderen Veranstaltung belegt.';
+          const conflict = startConflicts(startTiming(start, current.config.event), startTiming(other, day.config.event));
+          if (conflict.own && own) return 'Start, Kontrolle oder Wegezeit überschneiden sich mit einer anderen Veranstaltung.';
+          if (conflict.weapon && sameClub && start.weapon && start.weapon === other.weapon) return 'Die Waffe ist bei einer anderen Veranstaltung belegt.';
           if (distance < 0 && current.config.event.place.trim().toLowerCase() === day.config.event.place.trim().toLowerCase()
             && start.discipline.range.trim().toLowerCase() === other.discipline.range.trim().toLowerCase()
             && start.lane === other.lane) return 'Stand bei einer anderen Veranstaltung belegt.';

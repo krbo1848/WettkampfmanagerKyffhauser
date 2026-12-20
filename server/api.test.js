@@ -8,6 +8,7 @@ import { createApi, createPostgresApi } from './api.js';
 import { eligibleClass, initialDemo, occupiedLanes } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { inspectRules, ruleProfile } from '../src/rulebook.js';
+import { disciplineGuide } from '../src/discipline-guide.js';
 import { standplans } from '../src/standplans.js';
 import { loadSeason } from './season.js';
 import { withLimits } from '../src/limits.js';
@@ -56,8 +57,8 @@ async function setup(t, scenario = 'standard', mail = null) {
     };
     send.score = async (body, day = '') => {
       const state = (await send('/state' + day)).data;
-      const startNumber = state.registrations[body.number]?.entries.find((e) => e.slotId === body.slotId)?.startNumber;
-      const input = { revision: 0, ...body, desk, station: 'Test', startNumber };
+      const start = state.registrations[body.number]?.entries.find((e) => e.slotId === body.slotId);
+      const input = { revision: start?.revision ?? 0, ...body, desk, station: 'Test', startNumber: start?.startNumber };
       const lock = await send('/reserve' + day, 'POST', { ...input, action: 'open' });
       if (lock.status !== 200) return lock;
       return send('/result' + day, 'POST', input);
@@ -932,6 +933,7 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
   const moved = (await state('/state' + day)).data.registrations;
   assert.match(reg.data.registrations['1001'].entries[0].startNumber, /^\d{6}$/);
   assert.equal(moved['1001'].entries[0].startNumber, reg.data.registrations['1001'].entries[0].startNumber);
+  assert.equal(moved['1001'].entries[0].revision, 1);
   assert.equal(new Set(Object.values(moved).flatMap((r) => r.entries.map((e) => e.startNumber))).size, 4);
   assert.equal((await kim('/download/invoice' + day + '&number=1001')).status, 404);
   for (const kind of ['invoice', 'cards']) {
@@ -960,6 +962,50 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
   assert.equal((await state('/download/awards' + day)).status, 200);
   assert.equal((await admin('/archive' + day, 'POST', {})).status, 200);
   assert.equal((await admin('/config' + day, 'PUT', config)).status, 409);
+});
+
+test('discipline guides have sources for the 2026 templates and no automatic carryover to 2027', () => {
+  for (const kind of ['Landesmeisterschaft', 'Bundesmeisterschaft']) {
+    const profile = ruleProfile({ kind, year: 2026 });
+    for (const discipline of profile.templates) {
+      const guide = disciplineGuide(discipline, profile);
+      assert.match(guide.source, /28\.02\.2023/);
+      assert.ok(guide.excerpt && guide.equipment && guide.target && guide.course);
+      assert.equal(disciplineGuide(discipline, { kind, year: 2027 }), null);
+    }
+    const guide = disciplineGuide(profile.templates.find(({ id }) => id === 'gk-l2'), profile);
+    assert.match(guide.target, /100 m.*54a\/1/);
+    assert.match(guide.excerpt, /100 m oder 300 m/);
+    assert.match(guide.eventExcerpt, kind === 'Landesmeisterschaft' ? /8\.2\.1/ : /Repetierbüchse/);
+  }
+});
+
+test('configured control, travel and handover keep starts apart and definitions persist', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), alex = client();
+  await Promise.all([login(admin, '9003'), login(alex, '1001')]);
+  const cfg = structuredClone((await admin('/state')).data.config);
+  Object.assign(cfg.event, { controlLead: 20, travel: 10, buffer: 5 });
+  cfg.disciplines[1].range = 'Nebengebäude';
+  cfg.disciplines[0].definition = { equipment: 'Luftgewehr', target: 'SpO 51/1', course: 'Standplan beachten',
+    source: 'Sportordnung VII.2', excerpt: 'Deutsche Zehnerringscheibe Luftgewehr' };
+  cfg.slots.find(({ id }) => id === 'lp-1000').minutes = 615;
+  const save = () => admin('/config', 'PUT', cfg);
+  const definition = cfg.disciplines[0].definition;
+  cfg.disciplines[0].definition = { ...definition, source: '' };
+  assert.equal((await save()).status, 400);
+  cfg.disciplines[0].definition = definition;
+  assert.equal((await save()).status, 200);
+  const state = await alex('/state');
+  assert.deepEqual(state.data.config.disciplines[0].definition, definition);
+  assert.equal(state.data.config.event.controlLead, 20);
+  const submit = (slotId, weapon) => alex('/registration', 'PUT', {
+    status: 'submitted', entries: ['lg-0900', slotId].map((id) => ({ slotId: id, lane: 1, weapon, teamRequested: false })),
+  });
+  const conflict = await submit('lp-1000', 'A');
+  assert.equal(conflict.status, 409);
+  assert.match(conflict.data.error, /Waffe A belegt/);
+  assert.equal((await submit('lp-1100', 'A')).status, 200);
 });
 
 test('mail access requires a fresh one-time code and disables test logins and reset', async (t) => {

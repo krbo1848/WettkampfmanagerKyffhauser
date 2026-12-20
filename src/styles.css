@@ -265,6 +265,14 @@ a.button { color: white; text-decoration: none; }
 .day-actions { flex: 0 0 225px; }
 .discipline-list { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); margin: 18px 0; }
 .discipline-list button { padding: 16px; }
+.discipline-list .lane-tile { width: 100%; }
+.discipline-guide { margin: 10px 0; overflow-wrap: anywhere; }
+.discipline-guide summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
+.discipline-guide dl { display: grid; gap: 8px; margin: 0 0 12px; }
+.discipline-guide textarea { width: 100%; }
+.discipline-guide dt { font-weight: 700; }
+.discipline-guide dd { margin: 2px 0 0; }
+.discipline-guide blockquote { margin: 8px 0 16px; padding-inline-start: 12px; border-inline-start: 3px solid currentColor; white-space: pre-line; }
 .step-count { font-weight: 700; color: var(--accent); }
 .event-switch:empty { display: none; }
 @media (max-width: 700px) {

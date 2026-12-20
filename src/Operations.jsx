@@ -5,6 +5,7 @@ import { roleNames } from './roles';
 import { formatDate, formatFee, formatTime, resolveEntry, statusLabels } from './demo';
 import { balance, cents } from './billing';
 import { statement } from './statement';
+import DisciplineGuide from './DisciplineGuide';
 
 export function download(demo, kind, extra = {}) {
   return `/api/download/${kind}?${new URLSearchParams({ event: demo.eventId, ...extra })}`;
@@ -239,6 +240,8 @@ export function ProxyForm({ demo, command }) {
   }, [demo.eventId, federal, number, selectedNumber]);
   if (!available.length || demo.closed) return null;
   const eligible = qualified?.number === number && qualified.event === demo.eventId ? qualified.ids : [];
+  const championship = demo.championships.find((c) => c.id === demo.series);
+  const disciplines = demo.config.disciplines.filter((d) => !federal || eligible.includes(d.id));
   return <details className="panel spaced">
     <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
     <form onSubmit={async (e) => {
@@ -256,6 +259,10 @@ export function ProxyForm({ demo, command }) {
         {available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}
       </select></label>
       {federal && number && qualified && !eligible.length && <p>Für dieses Mitglied sind keine Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
+      {!!disciplines.length && <details className="office-row">
+        <summary>Disziplinen nachlesen</summary>
+        {disciplines.map((discipline) => <DisciplineGuide key={discipline.id} discipline={discipline} championship={championship} />)}
+      </details>}
       {entries.map((key, i) => <div className="fields" key={key}>
         <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.filter((slot) => !federal || eligible.includes(slot.disciplineId)).map((slot) => {
           const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
@@ -414,12 +421,13 @@ export function Operations({ demo, command, offline }) {
         {station && <StationForm row={r} role={role} command={command} locked={demo.archived || demo.publication === 'final'} />}
         {role === 'state' && !demo.archived && demo.publication === 'internal' && <form onSubmit={(e) => {
           const v = data(e);
-          command('/move', { number: r.member.number, slotId: r.slot.id, nextSlot: v.nextSlot, lane: Number(v.lane) });
+          command('/move', { number: r.member.number, slotId: r.slot.id, revision: r.revision ?? 0, nextSlot: v.nextSlot, lane: Number(v.lane) });
         }}>
           <div className="fields">
             <label>Neuer Durchgang<select name="nextSlot" defaultValue={r.slot.id}>{demo.config.slots.filter((s) => s.disciplineId === r.discipline.id)
               .map((s) => <option value={s.id} key={s.id}>{formatTime(s.minutes)} Uhr · {r.discipline.capacity - demo.occupiedBySlot[s.id].length} frei</option>)}</select></label>
-            <label>Stand<input type="number" required name="lane" defaultValue={r.lane} /></label>
+            <label>Stand<input type="number" required name="lane" defaultValue={r.lane}
+              min={r.discipline.firstLane ?? 1} max={(r.discipline.firstLane ?? 1) + r.discipline.capacity - 1} /></label>
           </div><button className="button">Start verschieben</button>
         </form>}
       </details>)}

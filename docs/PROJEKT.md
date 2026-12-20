@@ -2,6 +2,16 @@
 
 Weiterentwicklung: [Plan für den vollständigen Wettkampfbetrieb – Phasen 11–22](PLAN-VOLLBETRIEB.md) · [Regelabgleich 2026](REGELABGLEICH-2026.md)
 
+## Phase 13 – Disziplinbeschreibungen und Zeitplanung
+
+Vor der Wahl einer Disziplin öffnet „Waffe, Scheibe und Ablauf“ die Kurzfassung. Unter „Originaltext und Fundstelle lesen“ steht ein wörtlicher Auszug aus der KB-Schießsportordnung (28.02.2023). Bei Sonderübungen ergänzt die jeweilige Ausschreibung die Grundregel. Nach der Terminwahl wird die Beschreibung des gewählten Tages angezeigt. Die BM-Qualifikation wird unabhängig davon geprüft.
+
+**Beispiel GK-L2:** Die Sportordnung nennt grundsätzlich 100 oder 300 m. LM Westfalen-Lippe 2026 § 8.2.1 und BM 2026 § 8.2.3 nennen für ihre Termine ausdrücklich 100 m auf Scheibe 54a/1, zwei Wertungsscheiben plus Probescheibe und 35 Minuten. Die BM nennt ausdrücklich die Repetierbüchse. Diese Angaben stehen separat zum Sportordnungstext. Unter „Wettkampf einrichten → Disziplinen → Beschreibung für Teilnehmende“ lassen sich Kurzfassung, Fundstelle und Originalauszug je Tag ergänzen. Für spätere Jahre werden die Texte für 2026 nicht automatisch als gültig übernommen.
+
+**Zeitplanung:** Unter „Wettkampf einrichten → Startzeiten“ lassen sich der Vorlauf der Kontrolle und ein gemeinsamer Wegepuffer zwischen unterschiedlichen Bereichen oder Orten eintragen. Das Portal prüft den Abstand vom Ende des früheren Starts bis zur Kontrolle des späteren Starts. Bei gemeinsamer Waffe kommt der Übergabepuffer hinzu. Ohne eingetragenen Kontrollvorlauf behalten vorhandene Termine 30 Minuten auf den Karten und ihre bisherige Konfliktprüfung. Die Verschiebung innerhalb desselben Tages erhält die Startnummer; Startplan und neu abgerufene Karte zeigen die geänderten Daten.
+
+**Technische Probe:** Je 39 Tests unter SQLite und PostgreSQL. Im Browser bei 390 Pixel Breite wurden GK-L2-Kurzfassung, beide Quellauszüge und die Anmeldung geprüft. Nach der Verschiebung im Wettkampfbüro blieb die Startnummer gleich; die A5-Karte ließ sich erneut abrufen.
+
 ## Phase 12 – Verbandsstruktur und BM-Qualifikation
 
 **Mitglieder:** Unter „Mitglieder“ zuerst Landesverbände, bei Bedarf Kreise, dann Kameradschaften hinterlegen. Kreisfreie Kameradschaften hängen direkt am Landesverband. Bestehende Kameradschaften mit ihrem bisherigen Namen zuordnen. In der CSV-Vorschau werden doppelte Nummern und widersprüchliche Zuordnungen abgewiesen. `Aktion=Aktualisieren` ändert Stammdaten bei identischer Mitgliedsnummer, identischem Geburtsdatum und gleicher Kameradschaft. Wechsel und Austritt erfasst die Verwaltung mit Wirksamkeitsdatum und Begründung separat. Laufende Meldungen müssen vorher zurückgenommen oder freigegeben werden. Die Zuständigkeit als Vereinsschießwart wird beim Wechsel nicht auf den neuen Verein übertragen; die Verwaltung kann sie gezielt neu vergeben. Freigegebene Starts, Urkunden und Rechnungen behalten ihre damaligen Personen- und Vereinsdaten. Die Bestandsdaten enthalten keine erfundenen Eintrittsdaten.

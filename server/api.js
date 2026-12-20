@@ -4,7 +4,7 @@ import { sqliteStore } from './storage.js';
 import { postgresStore } from './postgres.js';
 import express from 'express';
 import {
-  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, resolveEntry, submissionError, weaponKey,
+  eligibleClass, emptyRegistration, hasLane, initialDemo, occupiedLanes, rangeKey, releasePlan, resolveEntry, startTiming, submissionError, weaponKey,
 } from '../src/demo.js';
 import { siegenDemo } from './siegen.js';
 import { conflictsElsewhere, expired, loadSeason, newSeason, prepareSeason, today } from './season.js';
@@ -12,6 +12,7 @@ import { board, starts, teamLeader, teams } from './results.js';
 import { archive, resultPdf, templateFor } from './awards.js';
 import { balance, matchInvoice } from '../src/billing.js';
 import { inspectRules, ruleProfile } from '../src/rulebook.js';
+import { guideFields } from '../src/discipline-guide.js';
 import { checkDevice, deviceTypes } from '../src/device.js';
 import { closingReview, isFederal, plusFortnight, resultDays, resultView } from './publication.js';
 import { complete, decisions, duplicateTargets, mixedBand, modes, needsReason, programFor, programLabel, sameProgram, shotSeries, sum, validScore } from '../src/scoring.js';
@@ -82,7 +83,8 @@ function validateConfig(config) {
   requireRule(isText(event?.title) && isText(event?.place) && isDate(event?.date), 'Bitte gültige Wettkampfdaten angeben.');
   requireRule([event.reportUntil, event.reviewUntil, event.submitUntil, event.resultsUntil].every((date) => !date || isDate(date)) &&
     (!event.reportUntil || !event.reviewUntil || event.reportUntil <= event.reviewUntil) &&
-    isInteger(event.buffer ?? 0, 0, 240), 'Fristen oder Übergabezeit ungültig. Die Vereinsprüfung muss nach dem Meldeschluss enden.');
+    [event.buffer, event.controlLead, event.travel].every((minutes) => isInteger(minutes ?? 0, 0, 240)),
+  'Fristen oder Zeitpuffer ungültig. Die Vereinsprüfung muss nach dem Meldeschluss enden.');
   requireRule(['name', 'street', 'postalCode', 'city', 'taxId'].every((key) => isText(issuer?.[key])) &&
     isInteger(issuer.paymentDays, 0, 365) &&
     ['iban', 'bic', 'taxNote'].every((key) => typeof issuer[key] === 'string' && issuer[key].length <= 250) &&
@@ -96,6 +98,12 @@ function validateConfig(config) {
       [discipline.name, discipline.range].every(isText) && isInteger(discipline.capacity, 1, 100) &&
       isInteger(discipline.duration, 1, 720) && isInteger(discipline.fee, 0, 999900),
     'Ungültige Disziplin.');
+    if (discipline.definition !== undefined) {
+      requireRule(guideFields.every(([key, , max]) => {
+        const value = discipline.definition?.[key];
+        return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+      }), `${discipline.name}: Bitte Waffe, Scheibe, Ablauf, Fundstelle und Originalauszug der Beschreibung vollständig angeben.`);
+    }
     const p = discipline.program;
     requireRule(isText(p?.version) && [5, 10].includes(p.size) && isInteger(p.blocks, 1, 20) &&
       typeof p.mode === 'string' && Object.hasOwn(modes, p.mode), `${discipline.name}: Bitte Wertungsprogramm prüfen.`);
@@ -144,7 +152,7 @@ function validateConfig(config) {
   for (const slot of slots) {
     const discipline = byId.get(slot?.disciplineId);
     requireRule(discipline && validId(slot.id) && !ids.has(slot.id) &&
-      isInteger(slot.minutes, 0, 1440 - discipline.duration) && Array.isArray(slot.occupied) &&
+      isInteger(slot.minutes, event.controlLead ?? 0, 1440 - discipline.duration) && Array.isArray(slot.occupied) &&
       slot.occupied.every((lane) => hasLane(discipline, lane)), 'Ungültiger Durchgang.');
     ids.add(slot.id);
     const schedule = scheduled.get(discipline.id) ?? [];
@@ -648,9 +656,9 @@ function memberPlan(day, user, root) {
     weaponBookings: clubWeaponBookings(demo, user),
     external: external.filter((r) => r.member.number === user.number || (r.member.club === user.club && r.weapon) ||
       rangeKey(event.place) === rangeKey(r.day.config.event.place)).map((r) => ({
-      minutes: r.slot.minutes, duration: r.discipline.duration, own: r.member.number === user.number,
-      weapon: r.member.club === user.club ? r.weapon : undefined, buffer: r.day.config.event.buffer,
-      ...(rangeKey(event.place) === rangeKey(r.day.config.event.place) && { range: r.discipline.range, lane: r.lane }),
+      ...startTiming(r, r.day.config.event), own: r.member.number === user.number,
+      weapon: r.member.club === user.club ? r.weapon : undefined,
+      ...(rangeKey(event.place) === rangeKey(r.day.config.event.place) && { lane: r.lane }),
     })),
     occupiedBySlot: lanePlan(demo),
     closed: !!day.archived || root.events.some((d) => d.series === day.series && d.publication === 'final') || expired(event.reportUntil) || expired(event.reviewUntil) ||
@@ -1038,12 +1046,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(entry && reg.status !== 'draft' && next && next.disciplineId === resolveEntry(entry, day.config).discipline.id &&
       !reserved(entry) && !entry.present && !entry.targets && !entry.handedOver && !entry.series?.length && !entry.scoringStarted &&
       !entry.absent && !day.publication, 'Dieser Start kann nicht verschoben werden.', 409);
+    requireRule(body.revision === undefined || body.revision === (entry.revision ?? 0),
+      'Dieser Start wurde inzwischen geändert. Bitte den Startplan neu öffnen.', 409);
+    requireRule(next.id !== entry.slotId || body.lane !== entry.lane, 'Bitte einen anderen Durchgang oder Stand wählen.');
     const member = { ...day.members.find((item) => item.number === body.number), ...reg.identity };
     delete day.registrations[body.number];
     Object.assign(entry, { slotId: next.id, lane: body.lane });
     const problem = submissionError(reg.entries, { ...day, weaponBookings: clubWeaponBookings(day, member) }) ||
       conflictsElsewhere(root.events, day, member, reg.entries);
     requireRule(!problem, problem, 409);
+    reg.version = (reg.version ?? 0) + 1;
+    entry.revision = (entry.revision ?? 0) + 1;
     day.registrations[body.number] = reg;
   }));
   app.post('/review', mutate('club', reviewRegistration));
@@ -1248,12 +1261,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(!root.events.some((d) => d.config.event.date === date && d.config.event.title === title && d.config.event.place === place),
       'Dieser Termin besteht bereits.', 409);
     const config = structuredClone(day.config);
-    config.event = { title, date, place, buffer: config.event.buffer ?? 0 };
+    const target = body.championshipId || (sameSeries ? day.series : null);
+    if (target !== day.series) {
+      for (const discipline of config.disciplines) delete discipline.definition;
+    }
+    const { buffer = 0, controlLead, travel } = config.event;
+    config.event = { title, date, place, buffer,
+      ...(controlLead !== undefined && { controlLead }), ...(travel !== undefined && { travel }) };
     config.blocks = [];
     for (const slot of config.slots) slot.occupied = [];
     const id = randomUUID();
     const year = Number(date.slice(0, 4));
-    const target = body.championshipId || (sameSeries ? day.series : null);
     if (target) {
       const championship = root.championships.find((c) => c.id === target);
       requireRule(championship && championship.year === year, 'Bitte wähle eine Meisterschaft aus dem Jahr des neuen Termins.');

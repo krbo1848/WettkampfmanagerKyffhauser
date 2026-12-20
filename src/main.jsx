@@ -7,8 +7,8 @@ import {
   Flag, LayoutDashboard, ListChecks, Moon, Printer, Settings, Sun, Trophy,
 } from 'lucide-react';
 import {
-  bookingError, emptyRegistration, formatDate, formatFee, formatTime,
-  occupiedLanes, rangeKey, resolveEntry, statusLabels, timeConflict, weaponKey,
+  bookingError, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
+  occupiedLanes, rangeKey, resolveEntry, startTiming, statusLabels, timeConflict, weaponKey,
 } from './demo';
 import Configuration from './Configuration';
 import { roleNames } from './roles';
@@ -17,6 +17,7 @@ import { Calendar, CardPrint, Operations, ProxyForm, StartContact, championshipG
 import { Results } from './Leaderboard';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
+import DisciplineGuide from './DisciplineGuide';
 
 const navigation = [
   { id: 'overview', label: 'Übersicht', icon: LayoutDashboard },
@@ -79,7 +80,7 @@ function EntryTable({ entries, config, updateTeam }) {
           {entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, weapon, teamRequested, team }) => (
             <tr key={slot.id}>
               <td><strong>{discipline.name}</strong><small>{category}</small>{weapon && <small>Geteilt: {weapon}</small>}</td>
-              <td>{formatTime(slot.minutes)} Uhr<small>Kontrolle {formatTime(slot.minutes - 30)} Uhr</small></td>
+              <td>{formatTime(slot.minutes)} Uhr<small>Kontrolle {formatTime(controlTime(slot, config.event))} Uhr</small></td>
               <td><strong>Stand {lane}</strong><small>{discipline.range}</small></td>
               <td data-label="Mannschaft">
                 {updateTeam ? (
@@ -255,9 +256,10 @@ function Registration({ demo: portal, member, command, navigate }) {
   const [editVersion, setEditVersion] = useState(saved?.editVersion);
   const [custom, setCustom] = useState(false);
   const original = rows.find((r) => r.startNumber === editing);
+  const championship = portal.championships.find((c) => c.id === portal.series);
   const demo = { ...current, external: [...(current.external ?? []), ...rows.filter((r) =>
     r.day !== current && r.startNumber !== editing && r.day.config.event.date === config.event.date).map((r) => ({
-    own: true, minutes: r.slot.minutes, duration: r.discipline.duration, weapon: r.weapon, buffer: r.day.config.event.buffer,
+    ...startTiming(r, r.day.config.event), own: true, weapon: r.weapon,
   }))] };
   const weapon = weaponChoice === '+' ? weaponKey(newCode) : weaponChoice;
   const codes = [...new Set([...days.flatMap((d) => d.weaponBookings), ...rows].map((entry) => entry.weapon).filter(Boolean))];
@@ -350,7 +352,7 @@ function Registration({ demo: portal, member, command, navigate }) {
 
   return (
     <>
-      <div className="registration-title"><strong>{portal.championships.find((c) => c.id === portal.series)?.name ?? config.event.title}</strong>
+      <div className="registration-title"><strong>{championship?.name ?? config.event.title}</strong>
         {(step === 3 || days.length === 1) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
       {days.map((d) => <RuleNotes key={d.eventId} demo={d} />)}
       {days.filter((d) => reg(d).question).map((d) => <div key={d.eventId} className="notice"><strong>Rückfrage deines Vereins · {formatDate(d.config.event.date)}</strong>
@@ -373,7 +375,7 @@ function Registration({ demo: portal, member, command, navigate }) {
               const choices = options(id);
               const first = choices.find((d) => d.qualifications[id].passed) ?? choices[0];
               const q = first.qualifications[id];
-              return <button className="lane-tile" key={id} disabled={!q.passed} onClick={() => {
+              return <div key={id}><button className="lane-tile" disabled={!q.passed} onClick={() => {
                 if (selectedId !== id) { setWeaponChoice(''); setNewCode(''); setTeamRequested(false); }
                 setDayId(first.eventId); setDisciplineId(id); clearTime(); go(2);
               }}>
@@ -386,14 +388,21 @@ function Registration({ demo: portal, member, command, navigate }) {
                   {' · '}Limit {formatRings(q.teamMinimum, q.program)}{q.teamOnly && ' · Nur mit diesem Team'}</span>}
                 {q.blocked ? <span>Die Wettkampfleitung prüft noch die Regeln.</span> :
                   !q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
-              </button>;
+              </button>
+                <DisciplineGuide discipline={first.config.disciplines.find((d) => d.id === id)} championship={championship}
+                  note={choices.length > 1 ? `Angaben für ${longDate(first.config.event.date)} · ${first.config.event.place}` : undefined} />
+              </div>;
             })}</div>
             {portal.requireLmQualification && !selectable.length && <p className="notice">Für dich sind derzeit keine weiteren Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
             {portal.requireLmQualification && selectable.length < available.length && <details>
               <summary>Warum fehlen Disziplinen?</summary>
               <ul>{available.filter((item) => !selectable.includes(item)).map(({ id, name }) => {
-                const { reason, blocked } = options(id)[0].qualifications[id];
-                return <li key={id}><strong>{name}:</strong> {blocked ? 'Die Wettkampfleitung prüft noch die Regeln.' : reason}</li>;
+                const first = options(id)[0];
+                const { reason, blocked } = first.qualifications[id];
+                return <li key={id}><strong>{name}:</strong> {blocked ? 'Die Wettkampfleitung prüft noch die Regeln.' : reason}
+                  <DisciplineGuide discipline={first.config.disciplines.find((d) => d.id === id)} championship={championship}
+                    note={`Angaben für ${longDate(first.config.event.date)} · ${first.config.event.place}`} />
+                </li>;
               })}</ul>
             </details>}
             {!!booked.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
@@ -413,6 +422,7 @@ function Registration({ demo: portal, member, command, navigate }) {
                 {longDate(d.config.event.date)} · {d.config.event.place} · {formatFee(d.qualifications[disciplineId].fee)}
                 {!d.qualifications[disciplineId].passed && (d.qualifications[disciplineId].blocked ? ' · Regeln in Prüfung' : ' · Nachweis fehlt')}</button>)}
             </fieldset>
+            <DisciplineGuide key={current.eventId} discipline={discipline} championship={championship} open />
             {qualification.age != null && <details className="office-row">
               <summary>Warum starte ich in dieser Klasse?</summary>
               <p>{current.eligibleClasses[disciplineId]} · {qualification.age} Jahre im Wettkampfjahr · ab {qualification.min} Jahren
@@ -453,7 +463,7 @@ function Registration({ demo: portal, member, command, navigate }) {
             {slot && lane && !conflict && !occupied.has(lane) ? <div className="suggestion" role="status">
               <strong>{formatTime(slot.minutes)} Uhr · Stand {lane}</strong>
               <div>{discipline.range}</div>
-              <div>Waffenkontrolle: {formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' am Vortag'}</div>
+              <div>Waffenkontrolle: {formatTime(controlTime(slot, config.event))} Uhr{controlTime(slot, config.event) < 0 && ' am Vortag'}</div>
             </div> : <button className="button" type="button" onClick={suggest}>Freien Stand suchen</button>}
             <button type="button" className="text-button" aria-expanded={custom} onClick={() => setCustom(!custom)}>
               {custom ? 'Auswahl schließen' : 'Andere Zeit oder anderen Stand wählen'}</button>
@@ -758,7 +768,7 @@ function StartCards({ entries, member, demo }) {
       </dl>
       <p>{category} · {discipline.range}{team && ` · Mannschaft ${team}`}</p>
       <p>{programLabel(program)}</p>
-      <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(slot.minutes - 30)} Uhr{slot.minutes < 30 && ' (Vortag)'}</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div><div><dt>Gebuchter Stand</dt><dd>Stand {lane}</dd></div></dl>
+      <dl><div><dt>Kontrollzeit</dt><dd>{formatTime(controlTime(slot, config.event))} Uhr{controlTime(slot, config.event) < 0 && ' (Vortag)'}</dd></div><div><dt>Startzeit</dt><dd>{formatTime(slot.minutes)} Uhr</dd></div><div><dt>Gebuchter Stand</dt><dd>Stand {lane}</dd></div></dl>
       <CardPrint demo={demo} start={startNumber} />
     </article>
   ));

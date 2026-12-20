@@ -1,13 +1,12 @@
-import { kyffhaeuserTemplates } from './kyffhaeuser-rules.js';
+import { kyffhaeuserTemplates, regionalOrdonnanzSections } from './kyffhaeuser-rules.js';
 import { withLimits } from './limits.js';
 import { programFor, sameProgram } from './scoring.js';
+import { disciplineGuide } from './discipline-guide.js';
 
 // Local entry fees in cents, not the federal share. Missing prices need a decision.
 const prices = { lg: 900, lp: 900, lipu: 500, kk: 1000, em: 1000, fp: 1000,
   'sp-kk': 1000, 'sp-gk': 1000, 'gk-k1a': 1000, 'gk-k2a': 1000, 'gk-k1a-su': 1000,
   'gk-l2': 1400, 'gk-l3': 1400, 'gk-l4': 1400, 'gk-l3-su': 1400 };
-const regionalSections = { 'gk-k1a': '8.1.1', 'gk-k2a': '8.1.2', 'gk-k1a-su': '8.1.3',
-  'gk-l2': '8.2.1', 'gk-l3': '8.2.2', 'gk-l4': '8.2.3', 'gk-l3-su': '8.2.4' };
 
 export function ruleProfile(championship) {
   const { kind, year } = championship;
@@ -18,12 +17,12 @@ export function ruleProfile(championship) {
   };
   const title = regional ? 'LM Westfalen-Lippe 2026' : 'BM 2026';
   const templates = kyffhaeuserTemplates.filter(({ id }) =>
-    !regional || !/^(gk-|uhr)/.test(id) || regionalSections[id]).map((base) => {
+    !regional || !/^(gk-|uhr)/.test(id) || regionalOrdonnanzSections[id]).map((base) => {
     const { id } = base;
     const program = { ...base.program };
     if (regional) Object.assign(program, { version: `KB 28.02.2023 · ${title}`, mode: 'whole' });
     if (!regional && ['lg-su-auflage', 'kk-su-auflage'].includes(id)) program.mode = 'tenth';
-    const reference = !regional ? base.reference : regionalSections[id] ? `${title} § ${regionalSections[id]}`
+    const reference = !regional ? base.reference : regionalOrdonnanzSections[id] ? `${title} § ${regionalOrdonnanzSections[id]}`
       : id === 'fp' ? `${title} § 7.8 und Altersliste S. 12` : base.reference.replace('BM 2026', title);
     let classes = regional ? base.classes : withLimits(id, base.classes);
     if (regional && id === 'lipu') classes = [
@@ -74,7 +73,9 @@ export function inspectDiscipline(profile, d) {
   const t = profile.templates.find((item) => item.id === d.id);
   const issues = new Set();
   const conditions = [];
-  if (!t) return { issues: ['Eigene Disziplin: Fundstelle und Bedingungen festhalten.'], conditions };
+  if (!t) return { issues: [disciplineGuide(d, profile)
+    ? 'Eigene Disziplin: Fundstelle und Bedingungen bestätigen.'
+    : 'Eigene Disziplin: Kurzfassung und Originaltext mit Fundstelle fehlen.'], conditions };
   if (d.id === 'fp') issues.add('Freie Pistole: 15 oder 18 Jahre? Altersliste und § 7.8 widersprechen sich.');
   if (profile.regional && d.id === 'lipu') issues.add('Lichtpunkt: § 2, § 7.3 und Altersliste nennen unterschiedliche Schülerklassen.');
   if (profile.federal && /^(gk-|uhr)/.test(d.id)) issues.add('§ 6: Ordonnanz-Jahrgänge weichen von den Altersgrenzen ab.');

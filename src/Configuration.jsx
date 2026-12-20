@@ -6,6 +6,7 @@ import { standplans } from './standplans';
 import { withLimits } from './limits';
 import { maxBlock, modes, programFor, programLabel, standardProgram } from './scoring';
 import { inspectRules, ruleProfile } from './rulebook';
+import { disciplineGuide, guideFields } from './discipline-guide';
 import { ReviewRecord, RuleAmendment, RuleNotes, RuleReview } from './RuleReview';
 
 const memberColumns = {
@@ -214,6 +215,10 @@ function readConfig(form, config, rows, ranges, blocks) {
   const disciplines = [];
   Object.assign(event, group('event', ['reportUntil', 'reviewUntil', 'submitUntil', 'resultsUntil']));
   event.buffer = Number(value('event.buffer'));
+  for (const key of ['controlLead', 'travel']) {
+    const minutes = value(`event.${key}`);
+    if (minutes !== '') event[key] = Number(minutes);
+  }
   const slots = [];
   if (new Set(ranges.map(({ name }) => rangeKey(name))).size !== ranges.length) {
     throw new Error('Stände: Bitte jeden Standbereich nur einmal anlegen.');
@@ -221,7 +226,7 @@ function readConfig(form, config, rows, ranges, blocks) {
   for (const area of ranges) {
     if (!rows.some((row) => row.area === area.id)) throw new Error(`${area.name}: Bitte eine Disziplin zuordnen oder den leeren Bereich entfernen.`);
   }
-  for (const { id, reference, note, area, classes, times, program } of rows) {
+  for (const { id, reference, note, area, classes, times, program, definition } of rows) {
     const values = group(id, ['name', 'duration', 'fee']);
     const { name } = values;
     const selected = ranges.find((item) => item.id === area);
@@ -237,9 +242,12 @@ function readConfig(form, config, rows, ranges, blocks) {
       manual: !!manual, teamMinimum: Number(teamMinimum || 0),
       division: division ?? 'offen', minAgeOnDate: minAgeOnDate === '' || minAgeOnDate == null ? null : Number(minAgeOnDate),
     }));
-    disciplines.push({ id, name, range, classes: rules, program, firstLane, capacity, duration, fee: Math.round(Number(values.fee) * 100), reference, note });
+    disciplines.push({ id, name, range, classes: rules, program, firstLane, capacity, duration,
+      fee: Math.round(Number(values.fee) * 100), reference, note,
+      ...(definition && { definition: Object.fromEntries(guideFields.map(([key]) => [key, definition[key]?.trim() ?? ''])) }) });
     for (const time of times) {
       const minutes = parseTime(time);
+      if (minutes < (event.controlLead ?? 0)) throw new Error(`${name}: Die Kontrolle muss am Wettkampftag liegen.`);
       if (minutes + duration > 1440) throw new Error(`${name}: Ein Durchgang reicht über das Ende des Wettkampftags hinaus.`);
       const previous = config.slots.find((slot) => slot.disciplineId === id && slot.minutes === minutes);
       slots.push({
@@ -349,7 +357,8 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
   const [configVersion] = useState(demo.configVersion);
   const changed = configVersion !== demo.configVersion;
   const locked = demo.configurationLocked;
-  const profile = ruleProfile(demo.championships.find((c) => c.id === demo.series));
+  const championship = demo.championships.find((c) => c.id === demo.series);
+  const profile = ruleProfile(championship);
   const templates = profile.templates;
   const key = `setup:${demo.session.number}:${demo.eventId}`;
   const [saved] = useState(() => {
@@ -400,7 +409,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
       setPreview(config);
       return go(sections[step + 1]);
     }
-    const field = form.current.querySelector(`${step === 5 ? '' : `section[data-section="${section}"] `}:is(input, select):invalid`);
+    const field = form.current.querySelector(`${step === 5 ? '' : `section[data-section="${section}"] `}:is(input, select, textarea):invalid`);
     if (field) {
       go(field.closest('section').dataset.section);
       const details = field.closest('details');
@@ -545,8 +554,19 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
               </select></label>)}</div>
           </section>
           <section className="panel spaced" data-section="Startzeiten" hidden={section !== 'Startzeiten'}>
-            <h2>Pausen und gemeinsame Waffen</h2>
-            <label>Wie viele Minuten braucht die Waffenübergabe? <input type="number" min="0" max="240" name="event.buffer" defaultValue={values['event.buffer'] ?? config.event.buffer ?? 0} /></label>
+             <h2>Kontrolle, Wege und Pausen</h2>
+             <div className="fields">
+               <label>Kontrolle: Minuten vor dem Start
+                 <input type="number" min="0" max="240" name="event.controlLead"
+                   defaultValue={values['event.controlLead'] ?? config.event.controlLead ?? ''} placeholder="30 (wie bisher)" />
+               </label>
+               <label>Wegezeit zwischen Bereichen oder Orten (Minuten)
+                 <input type="number" min="0" max="240" name="event.travel"
+                   defaultValue={values['event.travel'] ?? config.event.travel ?? ''} placeholder="0" />
+               </label>
+             </div>
+             <p>Trägst du eine Kontrollzeit ein, hält das Portal diese Zeit bei eigenen Starts und gemeinsam genutzten Waffen frei. Ohne Eintrag bleibt die bisherige Planung mit 30 Minuten auf der Startkarte erhalten.</p>
+             <label>Wie viele Minuten braucht die Waffenübergabe? <input type="number" min="0" max="240" name="event.buffer" defaultValue={values['event.buffer'] ?? config.event.buffer ?? 0} /></label>
             {blocks.map((block, index) => {
               const edit = (key) => (e) => setBlocks(blocks.map((b, i) => i === index ? { ...b, [key]: e.target.value } : b));
               return <div key={index} className="fields">
@@ -625,6 +645,24 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
                 <div className="fields">
                   <label>Disziplin<input name={`${row.id}.name`} required value={row.name} onChange={(e) => updateRow(row.id, { name: e.target.value })} /></label>
                 </div>
+                <details className="discipline-guide">
+                  <summary>Beschreibung für Teilnehmende</summary>
+                  {row.definition ? <>
+                    {guideFields.map(([key, label, maxLength]) => <label key={key}>{label}
+                      <textarea required maxLength={maxLength} rows={key === 'excerpt' ? 6 : 2}
+                        value={row.definition[key] ?? ''} onChange={(e) =>
+                          updateRow(row.id, { definition: { ...row.definition, [key]: e.target.value } })} />
+                    </label>)}
+                    <button type="button" className="text-button" onClick={() => updateRow(row.id, { definition: undefined })}>Eigene Beschreibung entfernen</button>
+                  </> : <>
+                    <p>{disciplineGuide(row, championship) ? 'Die Kurzfassung und der Originalauszug der Vorlage werden angezeigt.' :
+                      'Bitte die Kurzfassung und einen wörtlichen Auszug mit Fundstelle aus der gültigen Regelquelle hinterlegen.'}</p>
+                    <button type="button" className="secondary" onClick={() => {
+                      const guide = disciplineGuide(row, championship);
+                      updateRow(row.id, { definition: Object.fromEntries(guideFields.map(([key]) => [key, guide?.[key] ?? ''])) });
+                    }}>Beschreibung bearbeiten</button>
+                  </>}
+                </details>
                 <ProgramEditor program={row.program} change={(program) => updateRow(row.id, { program })} />
                 <ClassEditor rules={row.classes} change={(classes) => updateRow(row.id, { classes })} />
                 <button className="text-button" type="button" disabled={rows.length === 1} onClick={() => {
@@ -676,7 +714,8 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
             <p>Starts: {preview.slots.filter((s) => s.disciplineId === d.id).map((s) => formatTime(s.minutes)).sort().join(', ')} Uhr</p>
           </div>)}
           {preview.blocks?.map((b, i) => <p key={i}>Pause: {b.range} · {b.lane ? `Stand ${b.lane}` : 'alle Stände'} · {formatTime(b.start)} bis {formatTime(b.end)} Uhr</p>)}
-          <p>Waffenübergabe: {preview.event.buffer ?? 0} Minuten</p>
+           <p>Kontrolle: {preview.event.controlLead ?? 30} Minuten vor dem Start{preview.event.controlLead == null && ' (nur auf der Startkarte)'}
+             {' · '}Wegezeit: {preview.event.travel ?? 0} Minuten · Waffenübergabe: {preview.event.buffer ?? 0} Minuten</p>
           <p>Rechnung: {preview.issuer.name} · Zahlungsziel: {preview.issuer.paymentDays} Tage</p>
           <p>Meldeschluss: {preview.event.reportUntil ? formatDate(preview.event.reportUntil) : 'ohne Frist'} · Vereinsprüfung: {preview.event.reviewUntil ? formatDate(preview.event.reviewUntil) : 'ohne Frist'}</p>
           <p>Offizielle Abgabe: {preview.event.submitUntil ? formatDate(preview.event.submitUntil) : 'ohne Frist'} · Ergebnisabgabe: {preview.event.resultsUntil ? formatDate(preview.event.resultsUntil) : 'ohne Frist'}</p>
