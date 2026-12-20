@@ -63,6 +63,7 @@ export function newSeason(seed, full) {
 export function prepareSeason(data) {
   const root = data.events ? data : newSeason(data, false);
   for (const member of root.members) member.roles ??= [member.role ?? 'member'];
+  root.organizations ??= [{ id: 'bund', kind: 'bund', name: 'Kyffhäuserbund' }];
   root.championships ??= [];
   root.startSequence ??= 0;
   const used = new Set();
@@ -72,6 +73,10 @@ export function prepareSeason(data) {
       if (reg.status === 'released' && !reg.identity && people.has(number)) {
         const { name, club } = people.get(number);
         reg.identity = { name, club };
+      }
+      if (reg.invoice && !reg.invoice.recipient && people.has(number)) {
+        const { street, postalCode, city } = people.get(number);
+        reg.invoice.recipient = { street, postalCode, city };
       }
       for (const { startNumber } of reg.entries) {
         if (startNumber == null) continue;
@@ -145,7 +150,7 @@ export function conflictsElsewhere(days, current, member, entries) {
     for (const [number, registration] of Object.entries(day.registrations)) {
       if (registration.status === 'draft') continue;
       const own = member.number === number;
-      const sameClub = current.members.find((m) => m.number === number)?.club === member.club;
+      const sameClub = (registration.identity?.club ?? current.members.find((m) => m.number === number)?.club) === member.club;
       for (const other of registration.entries.map((entry) => resolveEntry(entry, day.config))) {
         for (const start of entries.map((entry) => resolveEntry(entry, current.config))) {
           if (sameSeries && own && start.discipline.id === other.discipline.id) return `${start.discipline.name} ist bereits an einem anderen Wettkampftag gemeldet.`;

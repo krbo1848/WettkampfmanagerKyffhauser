@@ -179,24 +179,37 @@ function reviewedRules(championship, config, review, user) {
 
 function addMembers(demo, additions, organizers, mail) {
   requireRule(Array.isArray(additions) && additions.length > 0 && additions.length <= 1000, 'Bitte bis zu 1.000 Mitglieder pro Datei importieren.');
-  const numbers = new Set([...demo.members, ...organizers].map(({ number }) => number));
+  const numbers = new Map([...demo.members, ...organizers].map((member) => [member.number, member]));
+  const seen = new Set();
   const keys = ['name', 'street', 'postalCode', 'city', 'club'];
   for (const member of additions) {
     requireRule(typeof member?.number === 'string' && /^\d{1,20}$/.test(member.number) &&
       isDate(member.birthDate) && keys.every((key) => isText(member[key])) &&
+      (member.email == null || typeof member.email === 'string') &&
       [undefined, '', 'w', 'm', 'd'].includes(member.division), 'Ungültige Mitgliedsdaten.');
-    requireRule(!numbers.has(member.number), `Mitgliedsnummer ${member.number} ist bereits vergeben.`, 409);
-    requireRule((!mail && !member.email) || validEmail(member.email), 'Gültige E-Mail-Adresse erforderlich.');
-    numbers.add(member.number);
+    requireRule(!seen.has(member.number), `Mitgliedsnummer ${member.number} steht mehrfach in der Datei.`, 409);
+    seen.add(member.number);
+    const previous = numbers.get(member.number);
+    const email = member.email?.trim() || (member.update ? previous?.email : '') || '';
+    requireRule((!mail && !email) || validEmail(email), 'Gültige E-Mail-Adresse erforderlich.');
+    if (member.update === true) {
+      requireRule(previous && demo.members.includes(previous) && previous.birthDate === member.birthDate &&
+        previous.club === member.club.trim() && (previous.profileVersion ?? 0) === member.profileVersion,
+      `Mitglied ${member.number}: Geburtsdatum, Kameradschaft oder Datenstand prüfen. Wechsel separat erfassen.`, 409);
+      Object.assign(previous, Object.fromEntries(keys.filter((key) => key !== 'club').map((key) => [key, member[key].trim()])),
+        { email, profileVersion: (previous.profileVersion ?? 0) + 1 });
+      continue;
+    }
+    requireRule(!previous, `Mitgliedsnummer ${member.number} ist bereits vergeben.`, 409);
     demo.members.push({ ...Object.fromEntries(['number', 'birthDate', ...keys].map((key) => [key, member[key].trim()])),
-      division: member.division || '', email: member.email || '', roles: ['member'] });
+      division: member.division || '', email, roles: ['member'] });
   }
 }
 
 function clubWeaponBookings(demo, member) {
-  return demo.members.filter((other) => other.club === member.club).flatMap(({ number }) => {
+  return demo.members.flatMap(({ number, club }) => {
     const registration = demo.registrations[number];
-    if (!registration || registration.status === 'draft') return [];
+    if (!registration || registration.status === 'draft' || (registration.identity?.club ?? club) !== member.club) return [];
     return registration.entries.filter(({ weapon }) => weapon).map(({ weapon, slotId }) => ({ weapon, slotId }));
   });
 }
@@ -207,11 +220,42 @@ function classFor(demo, member, discipline) {
   return eligibleClass(rule ? { classes: [{ ...rule, manual: false }] } : discipline, demo.config.event.date, member);
 }
 
+function federalSources(demo, root) {
+  const first = root.events.filter((day) => day.series === demo.series)
+    .reduce((date, day) => day.config.event.date < date ? day.config.event.date : date, demo.config.event.date);
+  const sources = new Map();
+  for (const day of root.events) {
+    if (day.unpublished || day.config.event.date >= first || day.config.event.date.slice(0, 4) !== first.slice(0, 4)) continue;
+    if (!sources.has(day.series) && root.championships.some((c) => c.id === day.series && c.kind === 'Landesmeisterschaft') &&
+      !root.events.some((d) => d.series === day.series && !d.unpublished && d.config.event.date >= first)) {
+      sources.set(day.series, day);
+    }
+  }
+  return [...sources.values()];
+}
+
+function federalQualification(day, root) {
+  return root && isFederal(day, root) && (root.mailLogin || root.events.some((d) =>
+    d.series === day.series && (d.requireLmQualification || d.source)));
+}
+
+function qualificationSource(demo, root) {
+  if (!federalQualification(demo, root)) return root?.events.find((day) => day.id === demo.source);
+  const candidates = federalSources(demo, root);
+  const configured = root.events.find((d) => d.series === demo.series && d.source)?.source;
+  const configuredDay = root.events.find((d) => d.id === configured);
+  return configured ? candidates.find((d) => d.series === configuredDay?.series) : candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function qualificationDays(demo, root) {
-  const source = root?.events.find((day) => day.id === demo.source);
+  const source = qualificationSource(demo, root);
   if (!source || source.series === demo.series) return [];
   const days = resultDays(source, root);
   return days.every((d) => d.publication === 'final' && d.config.event.date < demo.config.event.date) ? days : [];
+}
+
+function portalChampionship(day, root) {
+  return root.championships.some((c) => c.id === day.series && ['Landesmeisterschaft', 'Bundesmeisterschaft'].includes(c.kind));
 }
 
 function priorTeams(days, root, discipline, category, program) {
@@ -228,10 +272,10 @@ function qualification(demo, member, discipline, category, root) {
   const minimum = rule?.minimum ?? 0;
   const exception = demo.exceptions?.[member.number]?.[discipline.id];
   const previous = qualificationDays(demo, root);
-  const scores = previous.flatMap((day) => (day.registrations[member.number]?.status === 'released' ? day.registrations[member.number].entries : [])
-    .filter((entry) => complete(entry) && sameProgram(entry.program, program) &&
-      entry.program.version !== 'Altbestand' && resolveEntry(entry, day.config).discipline.id === discipline.id)
-    .map((entry) => sum(entry.series)));
+  const performances = previous.flatMap((day) => (day.registrations[member.number]?.status === 'released' ? day.registrations[member.number].entries : [])
+    .filter((entry) => complete(entry) && resolveEntry(entry, day.config).discipline.id === discipline.id));
+  const scores = performances.filter((entry) => sameProgram(entry.program, program) && entry.program.version !== 'Altbestand')
+    .map((entry) => sum(entry.series));
   const score = scores.length ? Math.max(...scores) : null;
   const compatible = exception?.program && sameProgram(exception.program, program);
   const manual = compatible ? exception.score : null;
@@ -239,20 +283,29 @@ function qualification(demo, member, discipline, category, root) {
   const team = teamMinimum && priorTeams(previous, root, discipline, category, program)
     .find((group) => group.some((r) => r.member.number === member.number));
   const teamScore = team ? sum(team.map((r) => sum(r.series))) : null;
-  const individual = !minimum || (manual ?? score ?? -1) >= minimum || !!(compatible && exception.approved);
+  const requireLm = federalQualification(demo, root);
+  const individualScore = requireLm ? Math.max(score ?? -1, manual ?? -1) : manual ?? score ?? -1;
+  const individual = individualScore >= minimum || (!requireLm && !minimum) || !!(compatible && exception.approved);
   const teamOnly = !individual && teamScore !== null && teamScore >= teamMinimum;
-  const proof = compatible && exception.approved ? 'Sonderzulassung' : manual != null ? 'Externer Nachweis' :
+  const useManual = manual != null && (!requireLm || score === null || (score < minimum && manual >= minimum));
+  const proof = compatible && exception.approved ? 'Sonderzulassung' : useManual ? 'Externer Nachweis' :
     score != null ? 'Endgültiges Ergebnis' : minimum ? 'Nachweis fehlt' : 'Kein Einzellimit';
   const review = demo.ruleReview?.disciplines.find((d) => d.id === discipline.id);
   const condition = review?.conditions.find((c) => c.name === category);
-  return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum, score: manual ?? score,
-    proof, teamScore, teamOnly, passed: !review?.blocked && (individual || teamOnly),
+  const reason = requireLm && (!previous.length ? 'Es liegen noch keine endgültigen Ergebnisse der zugeordneten Landesmeisterschaft vor.'
+    : !performances.length ? 'Für dich liegt in dieser Disziplin kein gültiges LM-Ergebnis vor.'
+      : !individual && !teamOnly ? (score === null && manual == null ? 'Die LM-Wertung passt nicht zum Programm der Bundesmeisterschaft.'
+        : 'Das Ergebnis reicht für die Bundesqualifikation nicht aus.') : '');
+  return { program, fee: rule?.fee ?? discipline.fee, minimum, teamMinimum, score: useManual ? manual : score,
+    proof, teamScore, teamOnly, reason, passed: !review?.blocked && !reason && (individual || teamOnly),
     ...(review && { blocked: review.blocked, reference: review.reference, condition,
       age: Number(demo.config.event.date.slice(0, 4)) - Number(member.birthDate.slice(0, 4)),
       min: rule?.min, max: rule?.max, manual: rule?.manual, minAgeOnDate: rule?.minAgeOnDate }) };
 }
 
 function saveRegistration(demo, member, payload, root, late = false) {
+  requireRule(!root?.mailLogin || portalChampionship(demo, root), 'Anmeldungen gibt es nur für Landes- und Bundesmeisterschaften.', 409);
+  requireRule(!member.membership?.at(-1)?.until, 'Dieses Mitglied ist ausgetreten.', 409);
   requireRule(!root?.events.some((d) => d.series === demo.series && d.publication === 'final'),
     'Die Meisterschaft ist bereits abgeschlossen.', 409);
   const previous = demo.registrations[member.number] ?? emptyRegistration;
@@ -277,7 +330,7 @@ function saveRegistration(demo, member, payload, root, late = false) {
     requireRule(category, `${discipline.name}: Für dieses Mitglied ist keine Klasse zugeordnet.`);
     const check = qualification(demo, member, discipline, category, root);
     requireRule(!check.blocked, `${discipline.name}: Die Wettkampfleitung prüft noch die Regeln.`, 409);
-    requireRule(removingOnly || check.passed, `${discipline.name}: Qualifikation fehlt (${check.minimum} Ringe).`, 409);
+     requireRule(removingOnly || check.passed, `${discipline.name}: ${check.reason || `Qualifikation fehlt (${check.minimum} Ringe).`}`, 409);
     requireRule(removingOnly || !check.teamOnly || entry.teamRequested, 'Nur mit der qualifizierten Mannschaft möglich.', 409);
     const code = entry.weapon ?? '';
     requireRule(typeof code === 'string' && /^[a-zA-Z0-9-]{0,24}$/.test(code.trim()),
@@ -294,6 +347,9 @@ function saveRegistration(demo, member, payload, root, late = false) {
   }
   demo.registrations[member.number] = { status: payload.status, entries, version: (previous.version ?? 0) + 1,
     question: payload.status === 'draft' ? previous.question : undefined };
+  if (entries.length && payload.status === 'submitted' && federalQualification(demo, root)) {
+    demo.source = qualificationSource(demo, root)?.id;
+  }
 }
 
 function saveSelection(current, member, { days, status }, root) {
@@ -429,6 +485,12 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
   if (confirm === true) {
     requireRule(!registration.ruleCheck || registration.ruleCheck === ruleCheck,
       'Bitte zuerst den aktuellen Regelnachtrag lesen und einzeln bestätigen.', 409);
+    if (federalQualification(demo, root)) {
+      requireRule(registration.entries.every((entry) => {
+        const { discipline } = resolveEntry(entry, demo.config);
+        return qualification(demo, member, discipline, entry.category, root).passed;
+      }), 'Die Bundesqualifikation ist nicht mehr nachgewiesen. Bitte die Meldung prüfen.', 409);
+    }
     delete registration.ruleCheck;
     registration.status = 'confirmed';
     return;
@@ -618,7 +680,8 @@ function snapshot(demo, user, root) {
   };
   const registrations = Object.fromEntries(members.flatMap(({ number }) => {
     const registration = demo.registrations[number];
-    if (!registration || (role !== 'member' && registration.status === 'draft')) return [];
+    if (!registration || (role !== 'member' && registration.status === 'draft') ||
+      (role === 'club' && registration.identity && registration.identity.club !== user.club)) return [];
     if (internal) return [[number, { ...registration, invoice: admin ? registration.invoice : undefined, entries: registration.entries.map(officeEntry) }]];
     if (office) return [[number, { status: registration.status, identity: registration.identity, invoice: role === 'cashier' ? registration.invoice : undefined,
       entries: registration.entries.map((entry) => role === 'scorer' ? officeEntry(entry) : ({
@@ -626,17 +689,18 @@ function snapshot(demo, user, root) {
           targets: entry.targets, handedOver: entry.handedOver, evaluated: !!entry.series?.length || !!entry.scoringStarted }),
       })) }]];
     const invoice = registration.invoice;
-    return [[number, { status: registration.status, version: registration.version ?? 0, question: registration.question, ruleCheck: registration.ruleCheck,
+     return [[number, { status: registration.status, identity: registration.identity, version: registration.version ?? 0, question: registration.question, ruleCheck: registration.ruleCheck,
       invoice: role === 'member' && invoice ? { number: invoice.number, date: invoice.date, due: invoice.due, paid: invoice.paid,
         cancelled: invoice.cancelled && { number: invoice.cancelled.number, date: invoice.cancelled.date, reason: invoice.cancelled.reason },
-        ...balance(registration, demo.config) } : undefined,
+         recipient: invoice.recipient, ...balance(registration, demo.config) } : undefined,
       entries: registration.entries.map(publicEntry) }]];
   }));
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
     [discipline.id, classFor(demo, user, discipline)])) : {};
   const allRegistrations = Object.values(demo.registrations);
   const finalSeries = new Set(root.events.filter((d) => d.publication === 'final').map((d) => d.series));
-  const visibleDays = root.events.filter((day) => admin || !day.unpublished);
+  const visibleDays = root.events.filter((day) => admin || (!day.unpublished &&
+    (!root.mailLogin || portalChampionship(day, root) || !!day.publication)));
   const finances = admin || role === 'cashier' ? visibleDays.filter((d) => d.series === demo.series).flatMap((d) =>
     Object.values(d.registrations).filter((r) => r.invoice).map((r) => balance(r, d.config))) : null;
   return {
@@ -660,7 +724,14 @@ function snapshot(demo, user, root) {
       a.action === '/result' && a.actor === user.number).reverse().map((a) => a.startNumber))].slice(0, 5) : undefined,
     mailLogin: !!root.mailLogin,
     privacy,
-    eventId: demo.id, series: demo.series, source: demo.source, archived: !!demo.archived, announcement: demo.announcement,
+    eventId: demo.id, series: demo.series, source: admin ? qualificationSource(demo, root)?.id : undefined,
+    federal: isFederal(demo, root), requireLmQualification: !!federalQualification(demo, root),
+    lmSources: admin && isFederal(demo, root) ? federalSources(demo, root).map((d) => ({
+      id: d.id, name: root.championships.find((c) => c.id === d.series).name,
+    })) : undefined,
+    sourceLocked: root.events.some((d) => d.series === demo.series && d.source &&
+      Object.values(d.registrations).some((r) => r.status !== 'draft' && r.entries.length)),
+    archived: !!demo.archived, announcement: demo.announcement,
     events: visibleDays.map((day) => ({
       ...day.config.event, id: day.id, unpublished: !!day.unpublished, archived: !!day.archived, series: day.series,
       closed: day.archived || finalSeries.has(day.series) || expired(day.config.event.reportUntil) || expired(day.config.event.reviewUntil) ||
@@ -687,12 +758,16 @@ function snapshot(demo, user, root) {
     config, configVersion: demo.configVersion ?? 0, registrations, eligibleClasses,
     weaponBookings: role === 'member' ? clubWeaponBookings(demo, user) : [],
     session: user ? { number: user.number, role, roles: user.roles ?? [role], name: user.name, club: user.club } : null,
-    members: members.map(({ number, name, club, street, postalCode, city, division, email, role: access, roles }) => {
+    organizations: admin ? root.organizations : undefined,
+    startContact: user ? demo.startContact : undefined,
+    members: members.map(({ number, name, club, street, postalCode, city, division, email, role: access, roles, membership, profileVersion }) => {
       if (role === 'member') return { number, name, club, street, postalCode, city, year: user.birthDate.slice(0, 4) };
-      return admin ? { number, name, club, division, street, postalCode, city, email, access, roles } : { number, name, club };
+      return admin ? { number, name, club, division, street, postalCode, city, email, access, roles, membership, profileVersion } :
+        { number, name, club, ...(role !== 'club' && demo.registrations[number]?.identity), inactive: !!membership?.at(-1)?.until };
     }),
     configurationLocked: !!demo.archived || allRegistrations.some(({ entries }) => entries.length > 0),
-    closed: !!demo.archived || allRegistrations.some(({ status }) => status === 'released'),
+    closed: !!demo.archived || (!!root.mailLogin && !portalChampionship(demo, root)) ||
+      allRegistrations.some(({ status }) => status === 'released'),
     pending: role === 'state' ? allRegistrations.filter(({ status }) => status === 'submitted').length : 0,
     occupiedBySlot: lanePlan(demo),
   };
@@ -784,7 +859,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         let { root, demo } = load(req, data);
         const user = userFor(req, demo);
         requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
-        requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/statement', '/members', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
+        requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/statement', '/members', '/membership', '/organization', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
         const previous = ['/result', '/control', '/move'].includes(req.path)
           ? demo.registrations[req.body.number]?.entries.find((e) => e.slotId === req.body.slotId) : null;
         const before = previous && { lane: previous.lane, targets: previous.targets, handedOver: previous.handedOver, series: previous.series,
@@ -811,7 +886,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
               district: req.body.team.startsWith('K') ? req.body.district.trim() : undefined }) } : undefined,
           reason: ['/result', '/publish', '/result-period', '/payment', '/invoice-sequence'].includes(req.path) && isText(req.body.reason) ? req.body.reason.trim() : undefined,
           sequence: req.path === '/invoice-sequence' ? { from: req.body.previous, to: req.body.next } : undefined,
-          publication: req.publicationChange,
+           publication: req.publicationChange,
+           membership: req.membershipChange,
           device: req.deviceAudit,
           targetsVerified: req.path === '/result' && req.body.targetsVerified === true ? true : undefined,
           after: before && entry ? { lane: entry.lane, targets: entry.targets, handedOver: entry.handedOver, series: entry.series,
@@ -831,9 +907,11 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       reading = undefined;
       const { result, root, demo, user } = saved;
       if (req.path === '/reset') for (const token of sessions.keys()) if (token !== req.sessionToken) sessions.delete(token);
-      if (req.path === '/access') {
-        codes.revoke(req.body.number);
-        for (const [token, session] of sessions) if (session.number === req.body.number) sessions.delete(token);
+      const changedAccounts = req.path === '/members' ? req.body.filter((m) => m.update).map((m) => m.number)
+        : ['/access', '/membership'].includes(req.path) ? [req.body.number] : [];
+      for (const number of changedAccounts) {
+        codes.revoke(number);
+        for (const [token, session] of sessions) if (session.number === number) sessions.delete(token);
       }
       const joint = req.publicationChange?.events?.length > 1;
       const event = req.path === '/selection' || joint ? { title: root.championships.find((c) => c.id === demo.series).name } : demo.config.event;
@@ -857,6 +935,23 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.get('/state', async (req, res) => {
     const { demo, root } = load(req, await readTogether());
     res.json(snapshot(demo, userFor(req, demo), root));
+  });
+  app.get('/proxy-disciplines', async (req, res) => {
+    const { demo, root } = load(req, await readTogether());
+    const user = userFor(req, demo);
+    const member = demo.members.find((m) => m.number === req.query.number);
+    requireRule(member && (user?.role === 'state' || user?.role === 'club' && member.club === user.club), 'Fremder Verein.', 403);
+    const disciplines = demo.config.disciplines.filter((d) => {
+      const category = classFor(demo, member, d);
+      return category && !member.membership?.at(-1)?.until && qualification(demo, member, d, category, root).passed;
+    }).map((d) => d.id);
+    res.json(disciplines);
+  });
+  app.post('/members/preview', async (req, res) => {
+    const { demo } = load(req, await store.read());
+    requireRule(userFor(req, demo)?.role === 'admin', 'Für diese Aktion fehlt die Berechtigung.', 403);
+    addMembers(demo, req.body, organizers, mail);
+    res.json({ valid: true });
   });
   app.get('/download/:kind', async (req, res) => {
     const { demo, root } = load(req, await store.read());
@@ -943,7 +1038,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(entry && reg.status !== 'draft' && next && next.disciplineId === resolveEntry(entry, day.config).discipline.id &&
       !reserved(entry) && !entry.present && !entry.targets && !entry.handedOver && !entry.series?.length && !entry.scoringStarted &&
       !entry.absent && !day.publication, 'Dieser Start kann nicht verschoben werden.', 409);
-    const member = day.members.find((item) => item.number === body.number);
+    const member = { ...day.members.find((item) => item.number === body.number), ...reg.identity };
     delete day.registrations[body.number];
     Object.assign(entry, { slotId: next.id, lane: body.lane });
     const problem = submissionError(reg.entries, { ...day, weaponBookings: clubWeaponBookings(day, member) }) ||
@@ -1075,6 +1170,53 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     }
   }));
   app.post('/members', mutate('admin', (demo, user, members) => addMembers(demo, members, organizers, mail)));
+  app.post('/organization', mutate('admin', (day, user, { kind, name, parent }, root) => {
+    const parentKinds = { land: ['bund'], district: ['land'], club: ['land', 'district'] };
+    const parentOrg = root.organizations.find((org) => org.id === parent);
+    requireRule(isText(name) && typeof kind === 'string' && Object.hasOwn(parentKinds, kind) &&
+      parentKinds[kind].includes(parentOrg?.kind), 'Bitte Name und übergeordneten Verband prüfen.');
+    requireRule(!root.organizations.some((org) => org.kind === kind && org.name.toLowerCase() === name.trim().toLowerCase() &&
+      (kind === 'club' || org.parent === parent)), 'Diese Organisation ist bereits hinterlegt.', 409);
+    const club = kind === 'club' ? root.members.find((m) => m.club.toLowerCase() === name.trim().toLowerCase())?.club : undefined;
+    root.organizations.push({ id: randomUUID(), kind, name: club ?? name.trim(), parent });
+  }));
+  app.post('/membership', mutate('admin', (day, user, { number, organization, date, reason, profileVersion }, root, req) => {
+    const member = root.members.find((m) => m.number === number);
+    const target = root.organizations.find((org) => org.id === organization && org.kind === 'club');
+    requireRule(member && member.number !== user.number && (member.profileVersion ?? 0) === profileVersion &&
+      isDate(date) && date <= today() && isText(reason) &&
+      (organization === '' || target && (target.name !== member.club || member.membership?.at(-1)?.until)),
+    'Bitte Mitglied, Kameradschaft, Wirksamkeitsdatum und Begründung prüfen.');
+    requireRule(!root.events.some((d) => ['submitted', 'confirmed'].includes(d.registrations[number]?.status)),
+      'Vor einem Wechsel oder Austritt bitte laufende Meldungen zurücknehmen oder den Startplan freigeben.', 409);
+    const currentOrganization = root.organizations.find((org) => org.kind === 'club' && org.name === member.club);
+    const history = member.membership ?? [{ club: member.club, organization: currentOrganization?.id }];
+    const last = history.at(-1);
+    requireRule(date > (last.until ?? last.from ?? '') && (target || !last.until), 'Das Datum muss nach der letzten Änderung liegen.');
+    if (!last.until) last.until = date;
+    if (target) {
+      history.push({ club: target.name, organization: target.id, from: date });
+      member.club = target.name;
+    }
+    member.membership = history;
+    member.profileVersion = (member.profileVersion ?? 0) + 1;
+    member.roles = target ? member.roles.filter((role) => !['club', 'disabled'].includes(role)) : ['disabled'];
+    if (!member.roles.length) member.roles = ['member'];
+    member.role = member.roles[0];
+    for (const d of root.events) {
+      const draft = d.registrations[number];
+      if (draft?.status !== 'draft') continue;
+      for (const entry of draft.entries) delete entry.weapon;
+      delete draft.question;
+      draft.version = (draft.version ?? 0) + 1;
+    }
+    req.membershipChange = { from: last.club, to: target?.name, effective: date, reason: reason.trim() };
+  }));
+  app.post('/start-contact', mutate(['admin', 'state'], (day, user, { name, phone, email }) => {
+    requireRule(isText(name) && isText(phone) && /^[+\d ()/-]{5,40}$/.test(phone) && validEmail(email),
+      'Bitte Name, Telefonnummer und E-Mail für Rückfragen angeben.');
+    day.startContact = { name: name.trim(), phone: phone.trim(), email: email.trim() };
+  }));
   app.post('/access', mutate('admin', (demo, user, { number, role, email, roles = [role] }, root) => {
     const member = demo.members.find((m) => m.number === number);
     requireRule(member && number !== user.number && typeof role === 'string', 'Ungültiges Benutzerkonto.');
@@ -1088,9 +1230,10 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       return;
     }
     requireRule((!mail && !email) || validEmail(email), 'Gültige E-Mail-Adresse erforderlich.');
+    requireRule(!member.membership?.at(-1)?.until || role === 'disabled', 'Für dieses Mitglied zuerst einen Wiedereintritt erfassen.');
     requireRule(Array.isArray(roles) && roles[0] === role && new Set(roles).size === roles.length &&
       (role === 'disabled' ? roles.length === 1 : roles.every((r) => ['member', 'club', 'state', 'admin', 'scorer', 'control', 'range', 'cashier'].includes(r))), 'Bitte gültige Aufgaben wählen.');
-    Object.assign(member, { role, roles, email });
+    Object.assign(member, { role, roles, email, profileVersion: (member.profileVersion ?? 0) + 1 });
   }));
   app.patch('/member-division', mutate('admin', (demo, user, { number, division } = {}, root) => {
     const member = demo.members.find((entry) => entry.number === number);
@@ -1114,18 +1257,22 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     if (target) {
       const championship = root.championships.find((c) => c.id === target);
       requireRule(championship && championship.year === year, 'Bitte wähle eine Meisterschaft aus dem Jahr des neuen Termins.');
+      requireRule(!mail || ['Landesmeisterschaft', 'Bundesmeisterschaft'].includes(championship.kind),
+        'Bitte eine Landes- oder Bundesmeisterschaft auswählen.');
       requireRule(root.events.some((d) => d.series === target && !d.archived) &&
         !root.events.some((d) => d.series === target && d.publication === 'final'),
       'Diese Meisterschaft ist archiviert oder bereits endgültig gewertet.', 409);
     } else {
-      const { name = title, kind = 'Sonstiger Wettkampf' } = body;
-      requireRule(isText(name) && ['Landesmeisterschaft', 'Bundesmeisterschaft', 'Sonstiger Wettkampf'].includes(kind),
+      const { name = title, kind } = body;
+      requireRule(isText(name) && (['Landesmeisterschaft', 'Bundesmeisterschaft'].includes(kind) || (!mail && kind === undefined)),
         'Bitte Name und Art der Meisterschaft angeben.');
       requireRule(!root.championships.some((c) => c.year === year && c.name.trim().toLowerCase() === name.trim().toLowerCase()),
         'Diese Meisterschaft gibt es bereits. Bitte wähle sie unter „Gehört zu“ aus.', 409);
-      root.championships.push({ id, name: name.trim(), kind, year });
+      root.championships.push({ id, name: name.trim(), kind: kind ?? 'Sonstiger Wettkampf', year });
     }
     const next = { id, series: target || id, config, registrations: {}, unpublished: true };
+    if (isFederal(next, root) && (!target ||
+      root.events.some((d) => d.series === target && federalQualification(d, root)))) next.requireLmQualification = true;
     root.events.push(next);
     return next;
   }));
@@ -1156,6 +1303,17 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   }));
   app.post('/qualification', mutate('admin', (day, user, body, root) => {
     if (body.source !== undefined) {
+      if (isFederal(day, root)) {
+        const source = federalSources(day, root).find((d) => d.id === body.source);
+        const days = root.events.filter((d) => d.series === day.series);
+        const locked = days.some((d) => d.source && Object.values(d.registrations).some((r) => r.status !== 'draft' && r.entries.length));
+        requireRule(source && !locked, 'Bitte eine frühere Landesmeisterschaft derselben Saison wählen. Eine verwendete Quelle kann nicht gewechselt werden.');
+        for (const d of days) {
+          d.source = source.id;
+          d.requireLmQualification = true;
+        }
+        return;
+      }
       requireRule(!Object.values(day.registrations).some((r) => r.entries.length) &&
         (!body.source || root.events.some((d) => d.id === body.source && !d.unpublished && d.series !== day.series &&
           d.config.event.date < day.config.event.date)), 'Quelle nicht zulässig oder bereits Starts vorhanden.');

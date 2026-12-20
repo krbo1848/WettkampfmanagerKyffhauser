@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { decisions, modes, programLabel } from './scoring';
 import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
@@ -75,13 +75,13 @@ export function Calendar({ demo, command, selectDay }) {
         }}>
           <label>Gehört zu <select name="championshipId" value={target} onChange={(e) => setTarget(e.target.value)}>
             <option value="">Neue Meisterschaft</option>
-            {groups.map((c) => <option key={c.id} value={c.id} disabled={c.days.every((d) => d.archived) || c.days.some((d) => d.publication === 'final')}>
+            {groups.filter((c) => c.kind !== 'Sonstiger Wettkampf').map((c) => <option key={c.id} value={c.id} disabled={c.days.every((d) => d.archived) || c.days.some((d) => d.publication === 'final')}>
               {c.year} · {c.name}</option>)}
           </select></label>
           {!selected ? <div className="fields">
             <label>Name der Meisterschaft<input name="name" required maxLength={250} placeholder="z. B. Landesmeisterschaft 2027" /></label>
             <label>Art<select name="kind" defaultValue={active?.kind}>
-              {['Landesmeisterschaft', 'Bundesmeisterschaft', 'Sonstiger Wettkampf'].map((kind) => <option key={kind}>{kind}</option>)}
+              {['Landesmeisterschaft', 'Bundesmeisterschaft'].map((kind) => <option key={kind}>{kind}</option>)}
             </select></label>
           </div> : <p className="notice">Gemeinsame Wertung mit {selected.days.length} weiteren Terminen. Pro Person und Disziplin ist ein Start möglich.</p>}
           <div className="fields">
@@ -100,6 +100,7 @@ export function Calendar({ demo, command, selectDay }) {
             {day.unpublished ? 'Entwurf fortsetzen' : 'Einstellungen ansehen'}</button>
         </div>)}
       </details>)}
+      <StartContact demo={demo} command={command} />
       <details className="panel spaced">
         <summary>Ausschreibung und Archiv · {event.title} · {formatDate(event.date)}</summary>
         <form className="import-form" onSubmit={(e) => {
@@ -125,6 +126,7 @@ export function Calendar({ demo, command, selectDay }) {
           {item.device && <p>{item.device.label ?? demo.devices.find((d) => d.id === item.device.source)?.label}
             {item.device.source && ` · ${item.device.id} · ${item.device.manual ? 'Manuell zugeordnet' : 'Über Startnummer zugeordnet'}`}</p>}
           <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
+          {item.membership && <p>{item.membership.from} → {item.membership.to ?? 'Austritt'} · ab {formatDate(item.membership.effective)} · {item.membership.reason}</p>}
           {item.publication && <>
             {item.publication.stage && <p>{item.publication.stage === 'final' ? 'Endgültig freigegeben' :
               item.publication.stage === 'internal' ? 'Ausgeblendet' : item.publication.from === 'final' ? 'Wiedereröffnet' : 'Live veröffentlicht'}
@@ -145,6 +147,24 @@ export function Calendar({ demo, command, selectDay }) {
   </>;
 }
 
+export function StartContact({ demo, command }) {
+  const contact = demo.startContact;
+  if (!command) return contact && <p className="notice print-controls">
+    Rückfragen zum Startplan: {contact.name} · <a href={`tel:${contact.phone}`}>{contact.phone}</a> · <a href={`mailto:${contact.email}`}>{contact.email}</a>
+  </p>;
+  if (demo.archived) return null;
+  return <details className="panel spaced">
+    <summary>Rückfragen zum Startplan · {demo.config.event.title}</summary>
+    <p>Dieser Kontakt ist im Startplan für angemeldete Teilnehmer sichtbar.</p>
+    <form className="fields" key={JSON.stringify([demo.eventId, contact])} onSubmit={(e) => command('/start-contact', data(e))}>
+      <label>Name<input name="name" required maxLength={250} defaultValue={contact?.name} /></label>
+      <label>Telefon<input name="phone" type="tel" required maxLength={40} defaultValue={contact?.phone} /></label>
+      <label>E-Mail<input name="email" type="email" required defaultValue={contact?.email} /></label>
+      <button className="button">Rückkontakt speichern</button>
+    </form>
+  </details>;
+}
+
 const auditLabels = {
   '/device': 'Gerät eingetragen',
   '/invoice-sequence': 'Rechnungsnummernkreis geändert',
@@ -159,6 +179,7 @@ const auditLabels = {
   '/qualification': 'Qualifikation geändert', '/member-division': 'Wertungsgruppe geändert',
   '/suggest': 'Mannschaften vorgeschlagen', '/announcement': 'Ausschreibung gespeichert',
   '/rule-note': 'Regelnachtrag veröffentlicht', '/rule-clearance': 'Disziplin nach Prüfung freigegeben',
+  '/membership': 'Zugehörigkeit geändert', '/organization': 'Organisation hinzugefügt', '/start-contact': 'Rückkontakt gespeichert',
 };
 
 export function Qualifications({ demo, command }) {
@@ -167,10 +188,12 @@ export function Qualifications({ demo, command }) {
   const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
   return <section className="panel spaced">
     <h2>Qualifikation und Sonderfreigaben</h2>
-    <p>Wähle einen Tag der Landesmeisterschaft. Alle endgültig gewerteten Tage zählen. Disziplin, Serien und Ringwertung müssen passen. Für ein Mannschaftslimit ist dieselbe gewertete Dreiergruppe erforderlich.</p>
-    <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
-      <option value="">Nur manuelle Nachweise</option>
-      {demo.events.filter((day) => !day.unpublished && day.series !== demo.series && day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
+    <p>{demo.federal ? 'Für die Bundesmeisterschaft zählen Teilnahme und Qualifikation in derselben Disziplin. Ist genau eine frühere Landesmeisterschaft dieser Saison vorhanden, wird sie automatisch verwendet. Bei mehreren bitte die passende auswählen.'
+      : 'Für externe Nachweise oder Klassenfreigaben bitte die Begründung hinterlegen.'} Für ein Mannschaftslimit ist dieselbe gewertete Dreiergruppe erforderlich.</p>
+    <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.federal ? demo.sourceLocked : demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
+      <option value="" disabled={demo.federal}>{demo.federal ? 'Landesmeisterschaft auswählen' : 'Nur manuelle Nachweise'}</option>
+      {demo.federal ? demo.lmSources.map((source) => <option value={source.id} key={source.id}>{source.name}</option>) :
+        demo.events.filter((day) => !day.unpublished && day.series !== demo.series && day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
     </select></label></div>
     <form onSubmit={async (e) => {
       const v = data(e);
@@ -197,8 +220,25 @@ export function Qualifications({ demo, command }) {
 export function ProxyForm({ demo, command }) {
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
-  const available = demo.members.filter((member) => !demo.registrations[member.number]);
+  const [number, setNumber] = useState('');
+  const [qualified, setQualified] = useState(null);
+  const federal = demo.requireLmQualification;
+  const available = demo.members.filter((member) => !member.inactive && !demo.registrations[member.number]);
+  const selectedNumber = available.some((m) => m.number === number) ? number : available[0]?.number;
+  useEffect(() => {
+    if (!federal || !number || number !== selectedNumber) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ event: demo.eventId, number });
+    fetch(`/api/proxy-disciplines?${params}`, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error('Die Startberechtigung konnte nicht geprüft werden.');
+      setQualified({ number, event: demo.eventId, ids: await response.json() });
+    }).catch((error) => {
+      if (!controller.signal.aborted) setNotice(error.message);
+    });
+    return () => controller.abort();
+  }, [demo.eventId, federal, number, selectedNumber]);
   if (!available.length || demo.closed) return null;
+  const eligible = qualified?.number === number && qualified.event === demo.eventId ? qualified.ids : [];
   return <details className="panel spaced">
     <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
     <form onSubmit={async (e) => {
@@ -209,9 +249,15 @@ export function ProxyForm({ demo, command }) {
         setNotice('Meldung zur Vereinsprüfung eingereicht.');
       }
     }}>
-      <label>Mitglied <select required name="number">{available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}</select></label>
+      <label>Mitglied <select required name="number" value={federal ? number : selectedNumber} onChange={(e) => {
+        setNumber(e.target.value); setEntries([]); setQualified(null); setNotice('');
+      }}>
+        {federal && <option value="">Bitte auswählen</option>}
+        {available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}
+      </select></label>
+      {federal && number && qualified && !eligible.length && <p>Für dieses Mitglied sind keine Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
       {entries.map((key, i) => <div className="fields" key={key}>
-        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.map((slot) => {
+        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.filter((slot) => !federal || eligible.includes(slot.disciplineId)).map((slot) => {
           const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
           if (demo.blockedDisciplines?.includes(d.id)) return <option key={slot.id} disabled>{d.name} · Regeln in Prüfung</option>;
           const free = Array.from({ length: d.capacity }, (_, j) => j + (d.firstLane ?? 1)).filter((lane) => !demo.occupiedBySlot[slot.id].includes(lane));
@@ -223,7 +269,7 @@ export function ProxyForm({ demo, command }) {
         <button type="button" className="text-button" onClick={() => setEntries(entries.filter((k) => k !== key))}>Entfernen</button>
       </div>)}
       <div className="import-form">
-        <button type="button" className="text-button" onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
+        <button type="button" className="text-button" disabled={federal && !eligible.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
         <button className="button" disabled={!entries.length}>Einreichen</button>
       </div>
       <p role="status">{notice}</p>
@@ -327,7 +373,7 @@ export function Operations({ demo, command, offline }) {
   const station = role === 'control' || role === 'range';
   const rows = demo.members.flatMap((member) => {
     const reg = demo.registrations[member.number];
-    return (reg?.entries ?? []).map((entry) => ({ member, reg, ...resolveEntry(entry, demo.config) }));
+    return (reg?.entries ?? []).map((entry) => ({ member: { ...member, ...reg.identity }, reg, ...resolveEntry(entry, demo.config) }));
   }).sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
   const released = rows.filter(({ reg }) => reg.status === 'released');
   const open = (r) => !r.absent && !r.evaluated && !r.handedOver && (role === 'range' || !r.checked);

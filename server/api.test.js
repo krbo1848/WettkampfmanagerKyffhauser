@@ -1043,6 +1043,92 @@ test('two-day championship, automatic qualification from final scores, and archi
   assert.equal(limits[1].minimum, undefined);
 });
 
+test('a new BM requires final LM participation and qualification in each discipline', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), club = client(), lea = client(), tom = client(), alex = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(club, '9001'),
+    login(lea, '1003', '1994-01-01'), login(tom, '1004', '1990-01-01'), login(alex, '1001')]);
+  const body = { title: 'Neuer Bundestermin', place: 'Test', date: '2026-09-20' };
+  assert.equal((await admin('/copy', 'POST', { ...body, kind: 'Kreismeisterschaft' })).status, 400);
+  const copy = await admin('/copy', 'POST', { ...body, kind: 'Bundesmeisterschaft' });
+  assert.equal(copy.status, 200);
+  const day = `?event=${copy.data.eventId}`;
+  for (const rule of copy.data.config.disciplines[0].classes) {
+    rule.minimum = 184;
+    delete rule.teamMinimum;
+  }
+  for (const rule of copy.data.config.disciplines[2].classes) {
+    delete rule.minimum;
+    delete rule.teamMinimum;
+  }
+  assert.equal((await admin('/config' + day, 'PUT', reviewed(copy.data))).status, 200);
+  const registration = (account, slotId, lane = 1) => account('/registration' + day, 'PUT', {
+    status: 'submitted', entries: [{ slotId, lane, teamRequested: false }],
+  });
+  assert.equal((await registration(lea, 'gk-l2-0900')).status, 409);
+  assert.equal((await state.finish('?event=lm-siegen')).status, 200);
+  assert.equal((await lea('/state' + day)).data.qualifications['gk-l2'].score, 184);
+  assert.match((await registration(tom, 'gk-l2-0900')).data.error, /reicht/);
+  const otherDiscipline = (await lea('/state' + day)).data.config.slots.find((slot) => slot.disciplineId === 'gk-l4').id;
+  assert.match((await registration(lea, otherDiscipline, 4)).data.error, /kein gültiges LM-Ergebnis/);
+  assert.equal((await admin('/qualification' + day, 'POST', {
+    number: '1001', disciplineId: 'gk-l2', score: null, approved: true, reason: 'Ausnahme vom Limit',
+  })).status, 200);
+  assert.match((await registration(alex, 'gk-l2-0900')).data.error, /kein gültiges LM-Ergebnis/);
+  assert.deepEqual((await club('/proxy-disciplines' + day + '&number=1003')).data, ['gk-l2']);
+  assert.equal((await club('/proxy-disciplines' + day + '&number=1002')).status, 403);
+  assert.equal((await registration(lea, 'gk-l2-0900')).status, 200);
+  assert.equal((await admin('/state' + day)).data.source, 'lm-siegen');
+});
+
+test('club transfer preserves historical awards and redirects new registrations and club permissions', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), oldClub = client(), newClub = client(), lea = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(oldClub, '9001'), login(newClub, '9004'),
+    login(lea, '1003', '1994-01-01')]);
+  const lm = '?event=lm-siegen';
+  assert.equal((await state.finish(lm)).status, 200);
+  const historical = (await lea('/state' + lm)).data.archive;
+  assert.equal((await lea('/download/awards' + lm)).status, 200);
+  const add = async (kind, name, parent) => {
+    const result = await admin('/organization', 'POST', { kind, name, parent });
+    assert.equal(result.status, 200);
+    return result.data.organizations.find((org) => org.name === name).id;
+  };
+  const land = await add('land', 'Westfalen-Lippe', 'bund');
+  const district = await add('district', 'Testkreis', land);
+  await add('club', 'Muster-Kameradschaft', district);
+  const organization = await add('club', 'Beispiel-Schützenverein', land);
+  const update = { number: '1003', birthDate: '1994-01-01', name: 'Lea Neuername', club: 'Muster-Kameradschaft',
+    street: 'Neue Straße 1', postalCode: '33330', city: 'Gütersloh', update: true, profileVersion: 0 };
+  assert.equal((await admin('/members/preview', 'POST', [update, update])).status, 409);
+  assert.equal((await admin('/members/preview', 'POST', [update])).status, 200);
+  assert.equal((await admin('/members', 'POST', [update])).status, 200);
+  assert.equal((await admin('/members', 'POST', [update])).status, 409);
+  assert.equal((await admin('/membership', 'POST', {
+    number: '1003', organization, date: '2026-07-05', reason: 'Wechsel zur kreisfreien Kameradschaft', profileVersion: 1,
+  })).status, 200);
+  const current = (await login(lea, '1003', '1994-01-01')).data;
+  assert.deepEqual(current.archive, historical);
+  assert.equal(current.session.club, 'Beispiel-Schützenverein');
+  assert.deepEqual((await lea('/state' + lm)).data.registrations['1003'].identity, { name: 'Lea Muster', club: 'Muster-Kameradschaft' });
+  assert.equal((await newClub('/state' + lm)).data.registrations['1003'], undefined);
+  assert.equal((await newClub('/download/cards' + lm + '&number=1003')).status, 404);
+  assert.equal((await oldClub('/download/cards' + lm + '&number=1003')).status, 200);
+  const later = await admin('/copy', 'POST', { title: 'Neue LM', place: 'Test', kind: 'Landesmeisterschaft', date: '2027-07-04' });
+  const day = `?event=${later.data.eventId}`;
+  assert.equal((await admin('/config' + day, 'PUT', reviewed(later.data))).status, 200);
+  const contact = { name: 'Wettkampfbüro', phone: '+49 12345', email: 'buero@example.org' };
+  assert.equal((await lea('/start-contact' + day, 'POST', contact)).status, 403);
+  assert.equal((await state('/start-contact' + day, 'POST', contact)).status, 200);
+  assert.deepEqual((await lea('/state' + day)).data.startContact, contact);
+  assert.equal((await lea('/registration' + day, 'PUT', { status: 'submitted', entries: [
+    { slotId: 'gk-l2-0900', lane: 1, teamRequested: false },
+  ] })).status, 200);
+  assert.equal((await oldClub('/review' + day, 'POST', { number: '1003', confirm: true })).status, 403);
+  assert.equal((await newClub('/review' + day, 'POST', { number: '1003', confirm: true })).status, 200);
+});
+
 test('Siegen: a club weapon is reserved across lanes and disciplines, not by drafts or other clubs', async (t) => {
   const { client, login } = await setup(t, 'siegen');
   const lea = client();

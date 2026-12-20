@@ -6,6 +6,8 @@ Fortsetzung von `Plan.txt`, Phasen 1–10. Planungsgrundlage: Portalstand `d46f7
 
 Ein Mitglied wird einmal erfasst. Aus derselben Anmeldung entstehen Standplan, Mannschaft, Startkarte, Abrechnung, Ergebnis, Urkunde, Archiv und gegebenenfalls der Nachweis für die nächste Meisterschaft. Der Schütze entscheidet für jede nächste Stufe erneut über seine Teilnahme. Vereine müssen keine parallele Meldeliste führen.
 
+Der Portalbetrieb umfasst Landes- und Bundesmeisterschaften. Vereins- und Kreisverbände sind für Mitgliedschaften, Zuständigkeiten und externe Nachweise hinterlegt. Vereins- und Kreismeisterschaften werden nicht als eigene Wettkämpfe im Portal organisiert.
+
 | Betriebsart je Meisterschaft | Verantwortlich für den offiziellen Abschluss | Was funktionieren muss |
 |---|---|---|
 | Eigenständig | Zuständige Wettkampfleitung im Portal | Vom Anlegen bis zur nächsten Saison ohne installiertes Klub, ohne Excel und ohne Herstellergerät. Auch Papierauswertung genügt. |
@@ -21,7 +23,7 @@ Die Ausschreibung bestimmt, welche Betriebsart zulässig ist. Der Veranstalter l
 |---|---|
 | Mitglied | Eigene Daten prüfen, Disziplinen und Termin wählen, Mannschaftswunsch, gemeinsame Waffe und Königsschießen angeben, abschicken. Später Karte, Zahlung, Ergebnis und nächste Startberechtigung sehen. |
 | Vereinsschießwart | Stellvertretend melden, Nachweise prüfen, Rückfragen stellen, Mannschaften bilden, Vereinsmeldung bestätigen und Startpläne verteilen. |
-| Kreisschießwart | Zugehörigkeiten und Kreismannschaften prüfen, Kreismeisterschaft organisieren, Ergebnisse für die Landesebene freigeben. |
+| Kreisschießwart | Bei Bedarf Zugehörigkeiten, Kreismannschaften und externe Vorwettkampf-Nachweise für die Landesmeisterschaft bestätigen. |
 | Landes- bzw. Bundeswettkampfleitung | Ausschreiben, Ausnahmen entscheiden, Starts einteilen, freigeben, offizielle Übergaben und Abschluss verantworten. Bei der BM bleiben die Zuständigkeiten der Bundesstellen maßgeblich. |
 | Geschäftsstelle und Kasse | Meldestand abgleichen, abrechnen, Zahlungen und Erstattungen bearbeiten; keine Änderung sportlicher Ergebnisse. |
 | Waffenkontrolle und Standaufsicht | Vor Ort prüfen, Karte kennzeichnen, Scheiben ausgeben, zurücknehmen und mit der Karte übergeben. Papier genügt. |
@@ -56,10 +58,13 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 
 ### Phase 12 – Verbandsstruktur und Mitglieder
 
-- [ ] Kameradschaft → Kreis → Land → Bund einschließlich kreisfreier Vereine, Wechseln und zeitlich gültiger Zugehörigkeiten abbilden.
-- [ ] Mitgliederquelle mit Vorschau, Dublettenprüfung, Änderungen, Austritten und Zuordnung vorhandener Start- und Ergebnisdaten anbinden. Unklare Treffer manuell lösen.
-- [ ] Zuständigkeiten, Vertretungen und Rückkontakt für Startpläne mit Name, Telefon und E-Mail pflegen. Rollenwechsel und Zugriff auf fremde Vereine testen.
-- [ ] Neue Saison aus Vorlage anlegen; keine alten Meldungen, Rechnungen, Einwilligungen oder Entscheidungen ungeprüft übernehmen.
+- [x] Kameradschaft → Kreis → Land → Bund einschließlich kreisfreier Vereine, Wechseln und zeitlich gültiger Zugehörigkeiten abbilden.
+- [x] CSV-Mitgliederquelle mit Vorschau, Dublettenprüfung und Aktualisierung nach Mitgliedsnummer und Geburtsdatum. Austritte separat erfassen; vorhandene Starts und Ergebnisse bleiben der Mitgliedsnummer zugeordnet.
+- [x] Vereinsschießwart und Vertretung als getrennte Konten derselben Kameradschaft berechtigen; Rollenwechsel und Fremdvereinzugriff prüfen. Rückkontakt für den Startplan je Tag mit Name, Telefon und E-Mail pflegen.
+- [x] Neue LM-/BM-Saison aus Vorlage anlegen; keine alten Meldungen, Rechnungen oder Regelentscheidungen übernehmen.
+- [x] BM-Anmeldung auf Disziplinen beschränken, in denen ein endgültiges, gültiges LM-Ergebnis und ein Qualifikationsnachweis vorliegen. Peter meldet sich selbst an.
+
+**Noch offen:** Verbindliche Mitgliederquelle, Bestätigung der Zuständigkeiten für den Echtbetrieb und ggf. getrennte Berechtigungen für Landes- und Bundeswettkampfleitung. Das Portal prüft Qualifikationen derzeit auf Basis einer zugeordneten LM-Serie je BM. Vorläufige Ergebnisse und der externe Qualifikationsweg zur LM bleiben Teil von Phase 14.
 
 **Abnahme:** Ein Mitglied wechselt den Verein. Alte Urkunden bleiben korrekt, neue Meldungen erreichen den richtigen Verein. Eine kreisfreie Kameradschaft kann ihren zulässigen Qualifikationsweg nutzen.
 
@@ -78,7 +83,7 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 - [ ] Tatsächliche Waffenanzahl von der Zahl der Starts unterscheiden. Gemeinsam genutzte Waffen vereinsbezogen erfassen, ohne unnötige Waffendaten zu verlangen.
 - [ ] Vier einfache Schritte: „Was möchtest du schießen?“ → „Wann und wo?“ → „Mannschaft und gemeinsame Waffe“ → „Prüfen und abschicken“. Königsschießen einmal anbieten. Entwurf, Vertretung, Rückfrage und Rücknahme unterstützen.
 - [ ] Teilnahme am Vorwettkampf, Einzelgrenze, Mannschaftsgrenze und Sonderzulassung getrennt prüfen. Kein Ringlimit bedeutet nicht automatisch freie Teilnahme.
-- [ ] Verein → Kreis → Land → Bund mit erlaubten Abkürzungen und externen Nachweisen abdecken. Vorläufige Einzelwerte nur nach ausdrücklicher Freigabe verwenden; bei Änderungen abhängige Meldungen erneut prüfen und Betroffene informieren.
+- [ ] Externe Vorwettkampf-Nachweise für die LM mit erlaubten Abkürzungen abdecken; kreisfreie Kameradschaften berücksichtigen. Vorläufige LM-Einzelwerte nur nach ausdrücklicher Freigabe für die BM verwenden; bei Änderungen abhängige Meldungen erneut prüfen und Betroffene informieren.
 
 **Abnahme:** Für Gütersloh und Siegen lassen sich alle verlangten Angaben aus dem Portal nachvollziehen. Peter meldet sich selbst an, ein Vereinswart meldet ein zweites Mitglied stellvertretend. Die nächste Meisterschaft wird angeboten, aber nicht automatisch gebucht.
 

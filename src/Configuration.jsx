@@ -19,7 +19,8 @@ function importMembers(text, existing) {
   if (Object.keys(memberColumns).some((column) => !parsed.meta.fields?.includes(column))) {
     throw new Error('Die CSV-Spalten stimmen nicht mit der Vorlage überein.');
   }
-  const numbers = new Set(existing.map(({ number }) => number));
+  const people = new Map(existing.map((member) => [member.number, member]));
+  const numbers = new Set();
   if (!parsed.data.length) throw new Error('Die Datei enthält keine Mitglieder.');
   return parsed.data.map((row, index) => {
     const member = Object.fromEntries(Object.entries(memberColumns).map(([column, key]) => [key, row[column].trim()]));
@@ -31,21 +32,87 @@ function importMembers(text, existing) {
     if (Object.values(member).some((value) => !value) || invalidDate) {
       throw new Error(`Datenzeile ${index + 1}: Bitte alle Felder und das Geburtsdatum als JJJJ-MM-TT oder TT.MM.JJJJ angeben.`);
     }
-    if (numbers.has(member.number)) throw new Error(`Die Mitgliedsnummer ${member.number} ist bereits vorhanden oder doppelt angegeben.`);
+    if (!/^\d{1,20}$/.test(member.number) || numbers.has(member.number)) {
+      throw new Error(`Datenzeile ${index + 1}: Die Mitgliedsnummer ist ungültig oder doppelt angegeben.`);
+    }
     const division = (row.Geschlecht ?? '').trim().toLowerCase();
     member.email = (row['E-Mail'] ?? '').trim();
     member.division = ({ weiblich: 'w', männlich: 'm', divers: 'd' })[division] ?? division;
     if (!['', 'w', 'm', 'd'].includes(member.division)) {
       throw new Error(`Datenzeile ${index + 1}: Für Geschlecht bitte w, m, d oder leer verwenden.`);
     }
+    const previous = people.get(member.number);
+    if (previous) {
+      if (row.Aktion?.trim().toLowerCase() !== 'aktualisieren' || previous.club !== member.club) {
+        throw new Error(`Mitglied ${member.number}: Für Änderungen „Aktualisieren“ angeben. Kameradschaftswechsel separat erfassen.`);
+      }
+      member.update = true;
+      member.profileVersion = previous.profileVersion ?? 0;
+    } else if (row.Aktion?.trim() && row.Aktion.trim().toLowerCase() !== 'neu') {
+      throw new Error(`Mitglied ${member.number}: Keine vorhandene Mitgliedsnummer für die Änderung gefunden.`);
+    }
     numbers.add(member.number);
     return member;
   });
 }
 
-function Members({ demo, save, changeDivision, command }) {
+const organizationNames = { bund: 'Bund', land: 'Landesverband', district: 'Kreisverband', club: 'Kameradschaft' };
+
+function Organizations({ demo, command }) {
+  const [kind, setKind] = useState('land');
+  const parents = { land: ['bund'], district: ['land'], club: ['land', 'district'] }[kind];
+  return <details className="panel spaced">
+    <summary>Verbandsstruktur pflegen</summary>
+    <p>Für eine kreisfreie Kameradschaft den Landesverband direkt auswählen. Bestehende Kameradschaften mit ihrem bisherigen Namen hinterlegen.</p>
+    <form className="fields" onSubmit={(event) => {
+      event.preventDefault();
+      command('/organization', { ...Object.fromEntries(new FormData(event.currentTarget)), kind });
+    }}>
+      <label>Ebene<select value={kind} onChange={(e) => setKind(e.target.value)}>
+        {Object.keys(organizationNames).filter((key) => key !== 'bund').map((key) => <option key={key} value={key}>{organizationNames[key]}</option>)}
+      </select></label>
+      <label>Name<input name="name" required maxLength={250} /></label>
+      <label>Gehört zu<select name="parent" key={kind} required defaultValue="">
+        <option value="">Bitte auswählen</option>
+        {demo.organizations.filter((org) => parents.includes(org.kind)).map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}
+      </select></label>
+      <button className="button">Organisation hinzufügen</button>
+    </form>
+    <ul>{demo.organizations.filter((org) => org.parent).map((org) => <li key={org.id}>
+      {org.name} ({organizationNames[org.kind]}) → {demo.organizations.find((parent) => parent.id === org.parent)?.name}
+    </li>)}</ul>
+  </details>;
+}
+
+function Membership({ demo, member, command }) {
+  return <details>
+    <summary>{member.membership?.at(-1)?.until ? 'Ausgetreten' : member.club} · Zugehörigkeit</summary>
+    <ul>{(member.membership ?? [{ club: member.club }]).map(({ club, from, until }) => <li key={`${club}:${from}`}>
+      {club}{from && ` · seit ${formatDate(from)}`}{until && ` · beendet am ${formatDate(until)}`}
+    </li>)}</ul>
+    {member.number !== demo.session.number && <form key={member.profileVersion} onSubmit={(event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.currentTarget));
+      command('/membership', { ...values, organization: values.organization === 'exit' ? '' : values.organization,
+        number: member.number, profileVersion: member.profileVersion ?? 0 });
+    }}>
+      <label>Neue Kameradschaft oder Austritt<select name="organization" required defaultValue="choose">
+        <option value="choose" disabled>Bitte auswählen</option>
+        {!member.membership?.at(-1)?.until && <option value="exit">Austritt</option>}
+        {demo.organizations.filter((org) => org.kind === 'club' && (org.name !== member.club || member.membership?.at(-1)?.until))
+          .map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}
+      </select></label>
+      <label>Wirksam ab<input name="date" type="date" required /></label>
+      <label>Begründung<input name="reason" required maxLength={250} /></label>
+      <button className="button">Zugehörigkeit ändern</button>
+    </form>}
+  </details>;
+}
+
+function Members({ demo, save, validate, changeDivision, command }) {
   const [notice, setNotice] = useState('');
   const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(event) {
@@ -53,8 +120,18 @@ function Members({ demo, save, changeDivision, command }) {
     if (!file || busy) return;
     setBusy(true);
     try {
-      const members = importMembers(await file.text(), demo.members);
-      if (await save(members)) setNotice(`${members.length} Mitglieder importiert.`);
+      if (!preview) {
+        const members = importMembers(await file.text(), demo.members);
+        if (members.length > 1000) throw new Error('Bitte bis zu 1.000 Mitglieder pro Datei importieren.');
+        await validate(members);
+        setPreview(members);
+        setNotice('');
+      } else if (await save(preview)) {
+        setNotice(`${preview.length} Mitgliederdatensätze gespeichert.`);
+        setPreview(null);
+        setFile(null);
+        event.target.reset();
+      }
     } catch (error) {
       setNotice(error.message);
     } finally {
@@ -63,20 +140,23 @@ function Members({ demo, save, changeDivision, command }) {
   }
 
   return (
-    <section className="panel spaced">
+    <><Organizations demo={demo} command={command} /><section className="panel spaced">
       <h2>Mitglieder importieren</h2>
-      <p>UTF-8-CSV mit Testdaten. Für getrennte Wertungen wird die Spalte „Geschlecht“ benötigt (w, m oder d). Ein fehlender Eintrag wird nicht aus dem Namen abgeleitet.</p>
-      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht;E-Mail\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w;test@example.org\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
+      <p>UTF-8-CSV. In „Aktion“ für vorhandene Nummern „Aktualisieren“ eintragen. Das aktualisiert Name, Anschrift und eine angegebene E-Mail. Wechsel und Austritt erfasst du in der Mitgliederliste.</p>
+      <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht;E-Mail;Aktion\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w;test@example.org;Neu\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
       <form className="import-form" onSubmit={submit}>
-        <label>Mitgliederdatei <input required type="file" accept=".csv,text/csv" onChange={(event) => { setFile(event.target.files[0]); setNotice(''); }} /></label>
-        <button className="button" disabled={!file || busy}>CSV importieren</button>
+        <label>Mitgliederdatei <input required type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { setFile(event.target.files[0]); setNotice(''); setPreview(null); }} /></label>
+        {preview && <details open><summary>{preview.length} Datensätze zur Prüfung</summary>
+          <ul>{preview.map((m) => <li key={m.number}>{m.update ? 'Aktualisieren' : 'Neu'} · {m.number} · {m.name} · {m.club}</li>)}</ul>
+        </details>}
+        <button className="button" disabled={!file || busy}>{preview ? 'Import bestätigen' : 'Datei prüfen'}</button>
       </form>
       {notice && <p role="status">{notice}</p>}
       <div className="table-scroll"><table>
         <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th><th>Geschlecht</th><th>Portalzugang</th></tr></thead>
         <tbody>{demo.members.map((member) => (
           <tr key={member.number}>
-            <td>{member.number}</td><td>{member.name}</td><td>{member.club}</td>
+            <td>{member.number}</td><td>{member.name}</td><td><Membership demo={demo} member={member} command={command} /></td>
             <td><select aria-label={`Geschlecht für ${member.name}`} value={member.division ?? ''}
               onChange={(event) => changeDivision({ number: member.number, division: event.target.value })}>
               <option value="">Nicht hinterlegt</option>
@@ -108,7 +188,7 @@ function Members({ demo, save, changeDivision, command }) {
           </tr>
         ))}</tbody>
       </table></div>
-    </section>
+    </section></>
   );
 }
 
@@ -264,7 +344,7 @@ function ClassEditor({ rules, change }) {
   </details>;
 }
 
-export default function Configuration({ demo, saveConfig, saveMembers, changeDivision, command, navigate, membersOnly }) {
+export default function Configuration({ demo, saveConfig, saveMembers, validateMembers, changeDivision, command, navigate, membersOnly }) {
   const [config] = useState(demo.config);
   const [configVersion] = useState(demo.configVersion);
   const changed = configVersion !== demo.configVersion;
@@ -379,7 +459,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, changeDiv
     ['taxNote', 'Steuerhinweis (bei fehlendem Steuersatz)', 'text', { required: false }],
   ];
 
-  if (membersOnly) return <Members demo={demo} save={saveMembers} changeDivision={changeDivision} command={command} />;
+  if (membersOnly) return <Members demo={demo} save={saveMembers} validate={validateMembers} changeDivision={changeDivision} command={command} />;
   return (
     <>
       <div className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{step < 0 ? section : 'Wettkampf einrichten'}</h1>

@@ -48,12 +48,13 @@ export function pdf(res, day, user, kind, query) {
     const invoices = new Map(rows.map((r) => [r.member.number, r]));
     for (const { member, registration } of invoices.values()) {
       const invoice = registration.invoice;
+      const { street, postalCode, city } = invoice.recipient ?? member;
       const credit = kind === 'credit' ? invoice.cancelled : null;
       const { open, received } = balance(registration, day.config);
       page(`${credit ? 'Stornorechnung' : kind === 'reminder' ? 'Zahlungserinnerung' : 'Rechnung'} ${credit?.number ?? invoice.number}`);
       doc.text('MUSTER · Keine Zahlung erforderlich').moveDown()
         .text(`${issuer.name} · ${issuer.street} · ${issuer.postalCode} ${issuer.city}`).text(`Steuer-Nr.: ${issuer.taxId}`).moveDown()
-        .text(`${member.name} · Mitglied ${member.number}`).text(member.street).text(`${member.postalCode} ${member.city}`).moveDown()
+        .text(`${member.name} · Mitglied ${member.number}`).text(street).text(`${postalCode} ${city}`).moveDown()
         .text(`Rechnungsdatum: ${formatDate(credit?.date ?? invoice.date)}`).moveDown();
       if (credit) doc.text(`Storno zu ${invoice.number}: ${credit.reason}`);
       const sign = credit ? -1 : 1;

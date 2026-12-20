@@ -13,7 +13,7 @@ import {
 import Configuration from './Configuration';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
-import { Calendar, CardPrint, Operations, ProxyForm, championshipGroups, download } from './Operations';
+import { Calendar, CardPrint, Operations, ProxyForm, StartContact, championshipGroups, download } from './Operations';
 import { Results } from './Leaderboard';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
@@ -231,6 +231,8 @@ function Registration({ demo: portal, member, command, navigate }) {
   const options = (id) => days.filter((d) => d.eligibleClasses[id]);
   const available = [...new Map(days.flatMap((d) => d.config.disciplines.filter(({ id }) =>
     d.eligibleClasses[id] && !chosen.includes(id) && !booked.includes(id)).map((item) => [item.id, item]))).values()];
+  const selectable = portal.requireLmQualification ? available.filter(({ id }) =>
+    options(id).some((day) => day.qualifications[id].passed)) : available;
   const [saved] = useState(() => {
     const item = JSON.parse(sessionStorage.getItem(key) || 'null');
     const day = days.find((d) => d.eventId === item?.dayId);
@@ -365,8 +367,9 @@ function Registration({ demo: portal, member, command, navigate }) {
         <section className="panel spaced">
           {step === 1 && <>
             <h2>Was möchtest du schießen?</h2>
-            <p>Wähle eine Disziplin. Weitere kannst du danach hinzufügen.</p>
-            <div className="discipline-list">{available.map(({ id, name }) => {
+            <p>{portal.requireLmQualification ? 'Du kannst nur Disziplinen auswählen, für die du ein gültiges LM-Ergebnis hast und qualifiziert bist.' :
+              'Wähle eine Disziplin. Weitere kannst du danach hinzufügen.'}</p>
+            <div className="discipline-list">{selectable.map(({ id, name }) => {
               const choices = options(id);
               const first = choices.find((d) => d.qualifications[id].passed) ?? choices[0];
               const q = first.qualifications[id];
@@ -385,6 +388,14 @@ function Registration({ demo: portal, member, command, navigate }) {
                   !q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>;
             })}</div>
+            {portal.requireLmQualification && !selectable.length && <p className="notice">Für dich sind derzeit keine weiteren Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
+            {portal.requireLmQualification && selectable.length < available.length && <details>
+              <summary>Warum fehlen Disziplinen?</summary>
+              <ul>{available.filter((item) => !selectable.includes(item)).map(({ id, name }) => {
+                const { reason, blocked } = options(id)[0].qualifications[id];
+                return <li key={id}><strong>{name}:</strong> {blocked ? 'Die Wettkampfleitung prüft noch die Regeln.' : reason}</li>;
+              })}</ul>
+            </details>}
             {!!booked.length && <p>Bereits an einem anderen Tag gemeldete Disziplinen sind ausgeblendet.</p>}
             {!available.length && <p>Für deine Wertungsklasse gibt es keine weiteren Disziplinen.</p>}
             {!!chosen.length && <button className="text-button" onClick={() => go(4)}>Zurück zu meiner Auswahl</button>}
@@ -690,6 +701,7 @@ function Review({ demo, release, navigate, command }) {
       <PageHeading section="LANDESSCHIESSWART" title="Meine Aufgaben" description={demo.config.event.title} />
       <ReviewRecord review={demo.ruleReview} />
       <RuleNotes demo={demo} />
+      <StartContact demo={demo} command={command} />
       <section className="panel spaced">
         <h2>{demo.closed ? 'Wettkampftag' : 'Startplan prüfen'}</h2>
         <p role="status">{advice}</p>
@@ -756,10 +768,12 @@ function Schedule({ demo, member, registration, invoice }) {
   const [document, setDocument] = useState(invoice ? 'invoice' : 'cards');
   const { config } = demo;
   const released = registration.status === 'released';
+  const participant = { ...member, ...registration.identity, ...registration.invoice?.recipient };
   const entries = [...registration.entries].sort((a, b) => resolveEntry(a, config).slot.minutes - resolveEntry(b, config).slot.minutes);
   return (
     <>
       <PageHeading section={config.event.title} title={released ? document === 'cards' ? 'Meine Startkarten' : 'Meine Rechnung' : 'Startplan'} description={`${config.event.place} · ${formatDate(config.event.date)}`} />
+      <StartContact demo={demo} />
       {!released && <section className="panel spaced">
         <h2>Geplante Durchgänge</h2>
             <p>Persönliche Startkarten sind nach der Freigabe verfügbar.</p>
@@ -786,8 +800,8 @@ function Schedule({ demo, member, registration, invoice }) {
           </div>
           {document === 'cards' ? <>
             <p className="print-controls">Auf A4 passen zwei Karten nebeneinander. Einseitig drucken und an der gestrichelten Linie trennen. Bitte bringe die Karten zur Waffenkontrolle mit.</p>
-            <div className="cards"><StartCards entries={entries} member={member} demo={demo} /></div></> :
-            <Invoice config={config} member={member} invoice={registration.invoice} entries={entries} />}
+            <div className="cards"><StartCards entries={entries} member={participant} demo={demo} /></div></> :
+            <Invoice config={config} member={participant} invoice={registration.invoice} entries={entries} />}
         </section>
       )}
     </>
@@ -1038,6 +1052,8 @@ function App() {
           {['schedule', 'invoice'].includes(currentPage) && <Schedule key={currentPage} invoice={currentPage === 'invoice'} demo={demo} member={member} registration={registration} />}
           {['configuration', 'members'].includes(currentPage) && <Configuration key={currentPage} membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
+            validateMembers={(members) => request('/members/preview', { method: 'POST', body: JSON.stringify(members),
+              headers: { 'Content-Type': 'application/json' } }, demo.eventId)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}
           <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>
             {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
