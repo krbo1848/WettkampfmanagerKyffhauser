@@ -4,8 +4,8 @@ import { board, starts, teams } from './results.js';
 import { today } from './season.js';
 
 export function resultDays(day, root) {
-  return root.events.filter((d) => !d.unpublished && d.series === day.series &&
-    Object.values(d.registrations).some((reg) => reg.status === 'released'))
+  return root.events.filter((d) => !d.unpublished && !d.cancelled && d.series === day.series &&
+    Object.values(d.registrations).some((reg) => reg.status === 'released' && reg.entries.length))
     .sort((a, b) => a.config.event.date.localeCompare(b.config.event.date));
 }
 
@@ -23,8 +23,8 @@ export function closingReview(day, root, days, overall) {
   const period = root.resultPeriods?.[day.series] ?? {};
   const federal = isFederal(day, root);
   const rows = days.flatMap((d) => starts({ ...d, members: root.members }));
-  const pending = root.events.filter((d) => d.series === day.series && !d.unpublished &&
-    Object.values(d.registrations).some((r) => ['submitted', 'confirmed'].includes(r.status)));
+  const pending = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.cancelled &&
+    (d.waitlist?.length || Object.values(d.registrations).some((r) => ['submitted', 'confirmed'].includes(r.status))));
   const groups = teams(rows);
   const invalid = groups.filter((g) => g.length !== 3 || new Set(g.map((r) => r.member.number)).size !== 3 ||
     g.some((r) => !sameProgram(r.program, g[0].program) || r.program.version !== g[0].program.version));
@@ -37,19 +37,21 @@ export function closingReview(day, root, days, overall) {
   const open = rows.filter((r) => !finished(r)).length;
   const active = rows.filter((r) => r.lease?.until > Date.now()).length;
   const hidden = days.filter((d) => !d.publication);
+  const qualificationPending = rows.filter((r) => r.qualificationPending).length;
   const archived = days.some((d) => d.archived);
   // Bind the confirmation to exactly the starts and deadlines displayed for review.
   const version = createHash('sha256').update(JSON.stringify([
     days.map((d) => [d.id, d.publication, d.publicationRevision, d.archived]), period.revision, pending.map((d) => d.id),
-    rows.map((r) => [r.startNumber, r.revision, r.team, r.teamClass, r.district, r.member.name, r.member.club]),
+    rows.map((r) => [r.startNumber, r.revision, r.team, r.teamClass, r.district, r.member.name, r.member.club, r.qualificationPending]),
   ])).digest('hex');
   return {
-    version, current, federal, missingDate, invalidDate, waiting, archived, ties, active, open,
+    version, current, federal, missingDate, invalidDate, waiting, archived, ties, active, open, qualificationPending,
     total: rows.length, scored: rows.filter(complete).length, absent: rows.filter((r) => r.absent).length,
     questions: rows.filter((r) => r.decision === 'review').length,
     teams: groups.length, invalid: invalid.length, unranked: groups.filter((g) => !g.every(complete)).length,
     pending: pending.map((d) => d.config.event.title), hidden: hidden.map((d) => d.config.event.title),
-    ready: !!rows.length && !pending.length && !hidden.length && !archived && !open && !active && !invalid.length && !waiting && !missingDate && !invalidDate,
+    ready: !!rows.length && !pending.length && !hidden.length && !archived && !open && !active && !invalid.length && !waiting &&
+      !missingDate && !invalidDate && !qualificationPending,
   };
 }
 

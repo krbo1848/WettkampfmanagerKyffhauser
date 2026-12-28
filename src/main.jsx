@@ -4,20 +4,27 @@ import { createRoot } from 'react-dom/client';
 import QRCode from 'qrcode';
 import {
   ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
-  Flag, LayoutDashboard, ListChecks, Moon, Printer, Settings, Sun, Trophy,
+  Archive as ArchiveIcon, CircleHelp, Flag, LayoutDashboard, ListChecks, Moon, Printer, Sun, Trophy,
 } from 'lucide-react';
 import {
-  bookingError, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
-  occupiedLanes, rangeKey, resolveEntry, startTiming, statusLabels, timeConflict, weaponKey,
+  bookingError, classAgeLabel, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
+  durationFor, occupiedLanes, rangeKey, registrationPeriod, resolveEntry, startOutage, startTiming, statusLabels, timeConflict, weaponKey,
 } from './demo';
 import Configuration from './Configuration';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
-import { Calendar, CardPrint, Operations, ProxyForm, StartContact, championshipGroups, download } from './Operations';
+import { AuditLog, Calendar, CardPrint, ClubReports, EventArchive, EventDocuments, InvoiceSequence, KingInterest,
+  Operations, ProxyForm, Qualifications, StartContact, championshipGroups, download, inEventArchive } from './Operations';
 import { Results } from './Leaderboard';
+import AwardEditor from './AwardEditor';
+import { DeviceSettings } from './DeviceImport';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
 import DisciplineGuide from './DisciplineGuide';
+import Login, { MailLogin } from './Login';
+import AccountManagement from './AccountManagement';
+import PortalHelp from './PortalHelp';
+import { PlanNotices } from './StandPlanning';
 
 const navigation = [
   { id: 'overview', label: 'Übersicht', icon: LayoutDashboard },
@@ -26,8 +33,26 @@ const navigation = [
   { id: 'schedule', label: 'Startplan', icon: CalendarDays },
   { id: 'office', label: 'Wettkampfbüro', icon: ClipboardList },
   { id: 'results', label: 'Ergebnisse', icon: Trophy },
-  { id: 'configuration', label: 'Wettkampf einrichten', icon: Settings },
 ];
+
+const setupSections = {
+  eventSettings: 'Wettkampf',
+  disciplineSettings: 'Disziplinen',
+  rangeSettings: 'Stände',
+  timeSettings: 'Startzeiten',
+  deadlineSettings: 'Fristen',
+  billingSettings: 'Abrechnung',
+};
+
+const administrationTools = {
+  qualificationSettings: { title: 'Qualifikation und Sonderfreigaben', Component: Qualifications },
+  documentSettings: { title: 'Ausschreibung, Kontakt und Archiv', Component: EventDocuments },
+  awardSettings: { title: 'Urkunden gestalten', Component: AwardEditor },
+  invoiceSettings: { title: 'Rechnungsnummern', Component: InvoiceSequence },
+  deviceSettings: { title: 'Geräteliste', Component: DeviceSettings },
+  accountSettings: { title: 'Kontoaktivierungen und E-Mail-Ausgang', Component: AccountManagement },
+  audit: { title: 'Änderungsprotokoll', Component: AuditLog },
+};
 
 function Tower({ className }) {
   return (
@@ -50,20 +75,68 @@ function sharedSchedule(demo) {
   return [...groups.values()].sort((a, b) => a.slot.minutes - b.slot.minutes);
 }
 
-function AdminHome({ demo, navigate }) {
-  const { event } = demo.config;
-  const tasks = [
-    ['calendar', 'Neuen Wettkampf anlegen', 'Wähle einen früheren Termin als Vorlage.'],
-    ['configuration', demo.unpublished ? 'Entwurf fortsetzen' : 'Wettkampf einrichten', demo.configurationLocked
-      ? 'Die Einstellungen sind gesperrt. Du kannst sie ansehen.' : 'In sieben Schritten bis zur Veröffentlichung.'],
-    ['members', 'Mitglieder verwalten', 'Mitglieder einlesen und Zugänge ändern.'],
-    ['office', 'Wettkampfbüro öffnen', demo.progress ? `Noch ${demo.progress.open} Starts ohne Ergebnis.` : 'Standplan, Qualifikation und Rechnungen.'],
-    ['results', 'Ergebnisse ansehen', 'Einzel- und Mannschaftswertungen.'],
+function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
+  const groups = [
+    { id: 'plan', title: 'Termin und Standplanung', info: 'Ort, Stände, Startzeiten, Fristen', items: [
+      ['eventSettings', 'Titel, Ort und Datum'],
+      ['rangeSettings', 'Stände und Sperrzeiten'],
+      ['timeSettings', 'Start- und Kontrollzeiten'],
+      ['deadlineSettings', 'Melde- und Prüffristen'],
+      ['schedule', 'Startplan ansehen'],
+      ['office', 'Stand- oder Tagesausfall melden'],
+    ] },
+    { id: 'rules', title: 'Disziplinen und Regeln', info: 'Klassen, Programme, Startgelder, Nachweise', items: [
+      ['disciplineSettings', 'Disziplinen und Klassen'],
+      ['qualificationSettings', 'Qualifikation, Sonderfreigaben und Königsschießen'],
+    ] },
+    { id: 'documents', title: 'Unterlagen und Abrechnung', info: 'Ausschreibung, Kontakt, Urkunden, Rechnungen', items: [
+      ['documentSettings', 'Ausschreibung, Kontakt und Archiv'],
+      ['awardSettings', 'Urkunden gestalten'],
+      ['billingSettings', 'Rechnung und Überweisung'],
+      ['invoiceSettings', 'Rechnungsnummern'],
+    ] },
+    { id: 'organization', title: 'Mitglieder und Organisation', info: 'Verbände, Zugänge, Geräte, Protokoll', items: [
+      ['members', 'Mitglieder, Verbände und Zugänge'],
+      ...(demo.mailLogin ? [['accountSettings', 'Kontoaktivierungen und E-Mail-Ausgang']] : []),
+      ['deviceSettings', 'Geräteliste'],
+      ['audit', 'Änderungsprotokoll'],
+    ] },
   ];
   return <>
-    <PageHeading section="VERWALTUNG" title="Was möchtest du tun?" description={`${event.title} · ${formatDate(event.date)}`} />
-    <div className="calendar-grid">{tasks.map(([id, name, info]) =>
-      <button key={id} className="panel day" onClick={() => navigate(id)}><strong>{name} →</strong><p>{info}</p></button>)}</div>
+    <div className="page-heading"><h1>Verwaltung</h1></div>
+    <section className="panel admin-context" aria-label="Wettkampftag und Schnellzugriff">
+      <p>Wähle hier den Tag, den du bearbeiten möchtest. Für eine neue Meisterschaft oder einen zusätzlichen Tag wähle <strong>Wettkampf anlegen</strong>.</p>
+      {dayPicker}
+      {demo.configurationLocked && <small className="admin-lock">{demo.archived ? 'Dieser Tag ist archiviert.' : demo.outages.length
+        ? 'Für diesen Tag ist eine Sperrung aktiv. Du kannst sie im Wettkampfbüro bearbeiten.'
+        : 'Für diesen Tag sind bereits Starts gespeichert. Deshalb kannst du die Grundeinstellungen nur ansehen.'}</small>}
+      <div className="admin-actions">
+        <button type="button" className="button" onClick={() => navigate('calendar')}>Wettkampf anlegen</button>
+        <button type="button" className="secondary" onClick={() => navigate('configuration')}>
+          {demo.configurationLocked ? 'Wettkampf ansehen' : 'Wettkampf bearbeiten'}
+        </button>
+      </div>
+    </section>
+    <details className="panel spaced task-help">
+      <summary>Wo finde ich welche Einstellung?</summary>
+      <ul>
+        <li><strong>Anmeldezeitraum:</strong> Termin und Standplanung → Melde- und Prüffristen.</li>
+        <li><strong>Wertungsklassen und Startgeld:</strong> Disziplinen und Regeln → Disziplinen und Klassen.</li>
+        <li><strong>Ausschreibung:</strong> Unterlagen und Abrechnung → Ausschreibung, Kontakt und Archiv.</li>
+      </ul>
+      <a href="/hilfe/#verwaltung" target="_blank" rel="noopener">Anleitung zur Verwaltung mit Bildern</a>
+    </details>
+    <div className="admin-settings">{groups.map(({ id, title, info, items }) => <details key={id} open={area === id}>
+      <summary onClick={(event) => {
+        event.preventDefault();
+        setArea(area === id ? '' : id);
+      }}><strong>{title}</strong><small>{info}</small></summary>
+      <ul>{items.map(([target, name]) => <li key={target}>
+        <button type="button" onClick={() => navigate(target)}>
+          <strong>{name}</strong><ChevronRight size={18} aria-hidden />
+        </button>
+      </li>)}</ul>
+    </details>)}</div>
   </>;
 }
 
@@ -120,12 +193,16 @@ function longDate(date) {
 function DayCard({ day, selectDay, results, featured }) {
   const released = day.status === 'released';
   const draft = day.status === 'draft';
-  const message = results ? day.publication === 'final' ? 'Endgültige Ergebnisse' : 'Unter Vorbehalt'
+  const period = registrationPeriod(day);
+  const message = day.cancelled && !results ? 'Dieser Wettkampftag wurde abgesagt.'
+    : results ? day.publication === 'final' ? 'Endgültige Ergebnisse' : 'Unter Vorbehalt'
+    : day.registrationUpcoming && !released ? 'Anmeldung noch nicht geöffnet.'
     : day.closed && !released ? 'Anmeldung geschlossen.'
     : day.question ? 'Dein Verein hat eine Rückfrage.'
     : day.unfinished ? 'Dein Stand ist noch nicht reserviert.'
-    : memberMessages[day.status] ?? (day.reportUntil ? `Anmelden bis ${formatDate(day.reportUntil)}` : 'Anmeldung geöffnet.');
+    : memberMessages[day.status] ?? 'Anmeldung geöffnet.';
   const action = day.question ? 'Rückfrage lesen' : draft && !day.closed ? 'Anmeldung fortsetzen'
+    : day.status && !day.closed ? 'Anmeldung ansehen oder ergänzen'
     : day.status ? 'Anmeldung ansehen' : day.closed ? 'Startplan ansehen' : 'Jetzt teilnehmen';
   return <article className={`panel event-card${featured ? ' featured' : ''}`}>
     <div>
@@ -133,17 +210,21 @@ function DayCard({ day, selectDay, results, featured }) {
       <h3>{day.title}</h3>
       <div className="day-date"><MapPin size={21} />{day.place}</div>
       <p>{message}</p>
+      {!results && !day.cancelled && period && <small>{period}</small>}
       {day.hasRuleNote && !results && <p className="notice">Bitte den Nachtrag in deiner Anmeldung lesen.</p>}
-      {!results && day.count > 0 && <div className="day-summary">
+      {day.hasOutage && !results && <p className="notice">Ein Start ist vom Ausfall betroffen. Bitte den aktuellen Plan prüfen.</p>}
+      {day.replacedCard && !results && <p className="notice">Neue Startkarte verfügbar. Bitte ältere Karten ersetzen.</p>}
+      {day.qualificationPending && !results && <p className="notice">Ein LM-Nachweis muss erneut geprüft werden. Bitte wende dich an deinen Verein.</p>}
+      {!results && !day.cancelled && day.count > 0 && <div className="day-summary">
         <strong>{day.count} {day.count === 1 ? 'Start' : 'Starts'} · {formatFee(day.amount)}</strong>
-        <div><Clock3 size={19} />{day.count > 1 ? 'Erster Start' : 'Start'}: {formatTime(day.firstStart)} Uhr</div>
-        {released && <div>Waffenkontrolle: {formatTime(day.firstStart - 30)} Uhr{day.firstStart < 30 && ' am Vortag'}</div>}
+        {!day.hasOutage && <div><Clock3 size={19} />{day.count > 1 ? 'Erster Start' : 'Start'}: {formatTime(day.firstStart)} Uhr</div>}
+        {released && !day.hasOutage && <div>Waffenkontrolle: {formatTime(day.firstStart - 30)} Uhr{day.firstStart < 30 && ' am Vortag'}</div>}
       </div>}
     </div>
     <div className="day-actions">
       {!results && (released ? <>
-        <button className="button" onClick={() => selectDay(day.id, 'schedule')}>Meine Startkarten</button>
-        <button className="secondary" onClick={() => selectDay(day.id, 'invoice')}><FileText size={20} />Rechnung ansehen</button>
+         {day.count > 0 && !day.cancelled && <button className="button" onClick={() => selectDay(day.id, 'schedule')}>Meine Startkarten</button>}
+         {day.hasInvoice && <button className="secondary" onClick={() => selectDay(day.id, 'invoice')}><FileText size={20} />Rechnung ansehen</button>}
       </> : <button className="button" onClick={() => selectDay(day.id, !day.status && day.closed ? 'schedule' : 'registration')}>{action} <ArrowRight size={20} /></button>)}
       {day.publication && <button className={results ? 'button' : 'text-button'} onClick={() => selectDay(day.id, 'results')}>
         {day.publication === 'final' ? 'Ergebnisse ansehen' : 'Live-Ergebnisse ansehen'}</button>}
@@ -168,7 +249,8 @@ function Archive({ demo }) {
 }
 
 function MemberHome({ demo, selectDay, page, navigate }) {
-  const days = demo.events.map((day) => !day.closed && !day.status && sessionStorage.getItem(selectionKey(demo.session.number, day.id))
+  const days = demo.events.filter((day) => !inEventArchive(day))
+    .map((day) => !day.closed && !day.status && sessionStorage.getItem(selectionKey(demo.session.number, day.id))
     ? { ...day, status: 'draft', unfinished: true } : day).sort((a, b) => a.date.localeCompare(b.date));
   const mine = days.filter((d) => d.status && !d.archived && !(d.closed && d.status === 'draft'));
   const open = days.filter((d) => !d.status && !d.closed);
@@ -190,7 +272,7 @@ function MemberHome({ demo, selectDay, page, navigate }) {
       </details>}
     </section> : <section className="panel first-task">
       <h2>{open.length ? 'Du möchtest teilnehmen?' : 'Keine offene Anmeldung'}</h2>
-      <p>{open.length ? 'Wähle zuerst die Meisterschaft. Danach helfen wir dir bei jedem Schritt.' : 'Im Kalender findest du alle Termine und deine bisherigen Starts.'}</p>
+      <p>{open.length ? 'Wähle zuerst die Meisterschaft. Danach helfen wir dir bei jedem Schritt.' : 'Laufende Termine stehen unter Wettkämpfe. Abgeschlossene Termine findest du im Archiv.'}</p>
     </section>}
     <div className="home-actions">
       <button className={next ? 'secondary' : 'button'} onClick={() => navigate('calendar')}><CalendarDays />{open.length ? 'Wettkampf auswählen' : 'Alle Wettkämpfe'}</button>
@@ -201,13 +283,15 @@ function MemberHome({ demo, selectDay, page, navigate }) {
   return <div className="member-home">
     <h1>{results ? 'Ergebnisse' : 'Wähle deine Meisterschaft'}</h1>
     {results && <Archive demo={demo} />}
-    <p>{results ? 'Hier findest du alle veröffentlichten Wertungen.' : 'Du kannst mehrere Tage und Orte zusammen anmelden.'}</p>
-    {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Es sind noch keine Ergebnisse veröffentlicht.' : 'Zurzeit gibt es keine offenen Anmeldungen.'}</p>}
+    <p>{results ? 'Hier findest du veröffentlichte Wertungen laufender Meisterschaften.' :
+      'Wähle eine Meisterschaft und drücke „Jetzt teilnehmen“. Im nächsten Schritt wählst du zuerst die Disziplin, danach den Termin.'}</p>
+    {demo.events.some(inEventArchive) && <button className="secondary" onClick={() => navigate('archive')}>Wettkampfarchiv öffnen</button>}
+    {!groups.some(([, events]) => events.length) && <p className="notice">{results ? 'Keine veröffentlichten Wertungen für laufende Meisterschaften.' : 'Zurzeit gibt es keine laufenden Wettkämpfe.'}</p>}
     {groups.map(([label, events]) => events.length > 0 && <section key={events[0].id}>
       {!results && <h2>{label}</h2>}
       {!results && events.some((d) => !d.closed && (!d.status || d.status === 'draft')) && <div className="panel">
         {events.filter((d) => !d.closed && (!d.status || d.status === 'draft')).map((d) =>
-          <p key={d.id}>{formatDate(d.date)} · {d.place}{d.reportUntil && ` · Meldeschluss ${formatDate(d.reportUntil)}`}</p>)}
+          <p key={d.id}>{formatDate(d.date)} · {d.place}{registrationPeriod(d) && ` · ${registrationPeriod(d)}`}</p>)}
         <button className="button" onClick={() => selectDay((events.find((d) => !d.closed && d.status === 'draft') ??
           events.find((d) => !d.closed && !d.status)).id, 'registration')}>
           {events.some((d) => !d.closed && d.status === 'draft') ? 'Anmeldung fortsetzen' : 'Jetzt teilnehmen'} <ArrowRight /></button>
@@ -221,23 +305,19 @@ function MemberHome({ demo, selectDay, page, navigate }) {
 function Registration({ demo: portal, member, command, navigate }) {
   const key = selectionKey(member.number, portal.eventId);
   const reg = (day) => day.registrations[member.number] ?? emptyRegistration;
-  const [sent, setSent] = useState(null);
-  const draft = !sent && reg(portal).status === 'draft';
-  const closed = portal.closed || portal.expired;
-  const days = sent ? portal.plan.filter((d) => sent.includes(d.eventId))
-    : draft && !closed ? portal.plan.filter((d) => !d.closed && reg(d).status === 'draft') : [portal];
+  const [sent, setSent] = useState('');
+  const status = reg(portal).status;
+  const closed = portal.events.find((d) => d.id === portal.eventId)?.closed ?? portal.expired;
+  const days = closed ? [portal] : portal.plan.filter((d) => !d.closed);
   const rows = days.flatMap((day) => reg(day).entries.map((entry) => ({ day, ...resolveEntry(entry, day.config) })));
   const chosen = rows.map((r) => r.discipline.id);
   const booked = portal.bookedElsewhere;
-  const options = (id) => days.filter((d) => d.eligibleClasses[id]);
   const available = [...new Map(days.flatMap((d) => d.config.disciplines.filter(({ id }) =>
     d.eligibleClasses[id] && !chosen.includes(id) && !booked.includes(id)).map((item) => [item.id, item]))).values()];
-  const selectable = portal.requireLmQualification ? available.filter(({ id }) =>
-    options(id).some((day) => day.qualifications[id].passed)) : available;
   const [saved] = useState(() => {
     const item = JSON.parse(sessionStorage.getItem(key) || 'null');
     const day = days.find((d) => d.eventId === item?.dayId);
-    return day && draft && day.qualifications[item.selectedId]?.passed &&
+    return day && !closed && day.qualifications[item.selectedId]?.passed &&
       !booked.includes(item.selectedId) && item.version === (reg(day).version ?? 0) &&
       (!item.slotId || day.config.slots.some((s) => s.id === item.slotId && s.disciplineId === item.selectedId)) ? item : null;
   });
@@ -253,12 +333,17 @@ function Registration({ demo: portal, member, command, navigate }) {
   const [weaponChoice, setWeaponChoice] = useState(saved?.weaponChoice ?? '');
   const [newCode, setNewCode] = useState(saved?.newCode ?? '');
   const [editing, setEditing] = useState(saved?.editing ?? '');
+  const options = (id) => days.filter((d) => d.eligibleClasses[id] && (!editing || reg(d).status === 'draft'));
+  const qualificationRequired = portal.requireLmQualification || portal.requireParticipation;
+  const selectable = qualificationRequired ? available.filter(({ id }) =>
+    days.some((day) => day.qualifications[id]?.passed)) : available;
   const [editVersion, setEditVersion] = useState(saved?.editVersion);
   const [custom, setCustom] = useState(false);
   const original = rows.find((r) => r.startNumber === editing);
   const championship = portal.championships.find((c) => c.id === portal.series);
   const demo = { ...current, external: [...(current.external ?? []), ...rows.filter((r) =>
-    r.day !== current && r.startNumber !== editing && r.day.config.event.date === config.event.date).map((r) => ({
+    r.day !== current && reg(r.day).status === 'draft' && r.startNumber !== editing &&
+    r.day.config.event.date === config.event.date).map((r) => ({
     ...startTiming(r, r.day.config.event), own: true, weapon: r.weapon,
   }))] };
   const weapon = weaponChoice === '+' ? weaponKey(newCode) : weaponChoice;
@@ -266,12 +351,14 @@ function Registration({ demo: portal, member, command, navigate }) {
   const [notice, setNotice] = useState('');
   const [step, setStep] = useState(saved?.step ?? (rows.length ? 4 : 1));
   useEffect(() => {
-    if (closed || !draft || ![2, 3].includes(step)) sessionStorage.removeItem(key);
+    if (closed || ![2, 3].includes(step)) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify({ step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode,
       editing, editVersion, dayId, version: registration.version ?? 0 }));
-  }, [closed, draft, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, editing, editVersion, dayId, registration.version]);
+  }, [closed, key, step, selectedId, slotId, lane, teamRequested, weaponChoice, newCode, editing, editVersion, dayId, registration.version]);
   const others = registration.entries.filter((entry) => entry.startNumber !== editing);
-  const review = !draft || closed || step === 4;
+  const review = closed || step === 4;
+  const append = registration.status !== 'draft';
+  const drafts = days.filter((d) => reg(d).status === 'draft' && reg(d).entries.length);
   function selection(day, entries = reg(day).entries) {
     return { id: day.eventId, configVersion: day.configVersion, version: reg(day).version ?? 0, entries };
   }
@@ -291,6 +378,11 @@ function Registration({ demo: portal, member, command, navigate }) {
   const occupied = slot ? occupiedLanes(slot, demo) : new Set();
   const conflict = slot && timeConflict(slot, others, demo, weapon);
   const times = slots.filter((time) => time.disciplineId === disciplineId).sort((a, b) => a.minutes - b.minutes);
+  const queued = current.queuedDisciplines?.includes(disciplineId);
+  const ownWish = current.waitlist?.find((wish) => wish.discipline === disciplineId);
+  const priority = queued && ownWish?.position !== 1;
+  const noFreeTime = step === 3 && times.every((time) =>
+    occupiedLanes(time, demo).size >= discipline.capacity || timeConflict(time, others, demo, weapon));
   function chooseTime(time) {
     const taken = occupiedLanes(time, demo);
     for (let i = 0; i < discipline.capacity; i++) {
@@ -316,7 +408,7 @@ function Registration({ demo: portal, member, command, navigate }) {
     }
     setSlotId('');
     setLane(null);
-    setNotice('Es gibt keine passende freie Startzeit. Bitte wähle eine andere Disziplin oder einen anderen Tag.');
+    setNotice('Es gibt keine passende freie Startzeit.');
   }
   function clearTime() {
     setSlotId('');
@@ -327,7 +419,8 @@ function Registration({ demo: portal, member, command, navigate }) {
   async function add(event) {
     event.preventDefault();
     const error = bookingError(slot, lane, others, demo, undefined, weapon);
-    if ((editing && (!original || reg(original.day).version !== editVersion)) || current.eventId !== dayId || selectedId !== disciplineId) {
+    if ((editing && (append || !original || reg(original.day).version !== editVersion)) ||
+        current.eventId !== dayId || selectedId !== disciplineId) {
       setEditing('');
       go(rows.length ? 4 : 1);
       setNotice('Dieser Start wurde inzwischen geändert. Bitte prüfe deine Auswahl.');
@@ -338,9 +431,10 @@ function Registration({ demo: portal, member, command, navigate }) {
       return;
     }
     const start = { slotId, lane, teamRequested: qualification.teamOnly || teamRequested, weapon };
-    const items = [selection(current, [...others, start])];
+    const items = [append ? { ...selection(current, [start]), append: true } : selection(current, [...others, start])];
     if (original && original.day !== current) items.push(selection(original.day, reg(original.day).entries.filter((e) => e.startNumber !== editing)));
-    if (await change(items)) {
+    if (await change(items, append ? 'submitted' : 'draft')) {
+      if (append) setSent('Weitere Disziplin angemeldet');
       clearTime();
       setEditing('');
       setWeaponChoice('');
@@ -354,34 +448,41 @@ function Registration({ demo: portal, member, command, navigate }) {
     <>
       <div className="registration-title"><strong>{championship?.name ?? config.event.title}</strong>
         {(step === 3 || days.length === 1) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
-      {days.map((d) => <RuleNotes key={d.eventId} demo={d} />)}
+      {days.map((d) => <React.Fragment key={d.eventId}><RuleNotes demo={d} />
+        <PlanNotices demo={d} entries={reg(d).entries} />
+      </React.Fragment>)}
+      {portal.plan?.flatMap((day) => day.waitlist?.map((wish) => <div key={wish.id} className="notice">
+        <strong>Warteliste · {day.config.disciplines.find(({ id }) => id === wish.discipline)?.name} · {formatDate(day.config.event.date)}</strong>
+        <p>Platz {wish.position} auf der Liste. Die Vormerkung reserviert keinen Stand.</p>
+        <button className="text-button" onClick={() => command('/waitlist', { action: 'remove', id: wish.id }, 'POST', day.eventId)}>Vormerkung zurückziehen</button>
+      </div>) ?? [])}
       {days.filter((d) => reg(d).question).map((d) => <div key={d.eventId} className="notice"><strong>Rückfrage deines Vereins · {formatDate(d.config.event.date)}</strong>
         <p>{reg(d).question}</p>{!closed && 'Prüfe deine Auswahl und schicke die Anmeldung erneut ab.'}</div>)}
-      {draft && !closed && <div className="step-count" role="status">Schritt {step} von 4 · {['Disziplin', 'Teilnahme', 'Zeit und Stand', 'Prüfen'][step - 1]}
+      {!closed && (!review || drafts.length > 0) && <div className="step-count" role="status">Schritt {step} von 4 · {['Disziplin', 'Teilnahme', 'Zeit und Stand', 'Prüfen'][step - 1]}
         <progress value={step} max="4" aria-label="Anmeldung" /></div>}
-      {!draft && <section className="success-panel spaced" role="status">
-        <CheckCircle2 size={32} /><h2>{sent && registration.status === 'submitted' ? 'Anmeldung abgeschickt' : statusLabels[registration.status]}</h2>
-        <p>{memberMessages[registration.status]}</p>
-        <button className="button" onClick={() => navigate('overview')}>Fertig – zur Startseite</button>
+      {review && (sent || status !== 'draft') && <section className="success-panel spaced" role="status">
+        <CheckCircle2 size={32} /><h2>{sent || statusLabels[status]}</h2>
+        <p>{sent ? 'Dein Verein prüft die Meldung. Deine gemeldeten Stände bleiben reserviert.' : memberMessages[status]}</p>
       </section>}
-      {draft && closed && <p className="notice spaced">Neue Meldungen sind für diesen Tag geschlossen.</p>}
+       {closed && <p className="notice spaced">{portal.registrationUpcoming ? `${registrationPeriod(portal.config.event)}.` :
+         'Neue Meldungen sind für diesen Tag geschlossen.'}</p>}
       {!review && (
         <section className="panel spaced">
           {step === 1 && <>
             <h2>Was möchtest du schießen?</h2>
             <p>{portal.requireLmQualification ? 'Du kannst nur Disziplinen auswählen, für die du ein gültiges LM-Ergebnis hast und qualifiziert bist.' :
+              portal.requireParticipation ? 'Du kannst Disziplinen mit bestätigtem Vorwettkampf-Nachweis auswählen.' :
               'Wähle eine Disziplin. Weitere kannst du danach hinzufügen.'}</p>
             <div className="discipline-list">{selectable.map(({ id, name }) => {
               const choices = options(id);
               const first = choices.find((d) => d.qualifications[id].passed) ?? choices[0];
               const q = first.qualifications[id];
-              return <div key={id}><button className="lane-tile" disabled={!q.passed} onClick={() => {
+              return <div className="discipline-row" key={id}><button className="lane-tile" disabled={!q.passed} onClick={() => {
                 if (selectedId !== id) { setWeaponChoice(''); setNewCode(''); setTeamRequested(false); }
                 setDayId(first.eventId); setDisciplineId(id); clearTime(); go(2);
               }}>
-                <strong>{name} · {formatFee(q.fee)}</strong>
-                <span>{first.eligibleClasses[id]} · {choices.length === 1 ? formatDate(first.config.event.date) : `${choices.length} Termine`}</span>
-                <span>{programLabel(q.program)}</span>
+                 <span className="discipline-row-heading"><strong>{name}</strong><strong>{formatFee(q.fee)}</strong></span>
+                 <span>{first.eligibleClasses[id]} · {choices.length === 1 ? formatDate(first.config.event.date) : `${choices.length} Termine`} · {programLabel(q.program)}</span>
                 {(q.minimum > 0 || q.score != null) && <span>{q.proof}{q.score != null && `: ${formatRings(q.score, q.program)} Ringe`}
                   {q.minimum > 0 && ` · Einzellimit ${formatRings(q.minimum, q.program)}`}</span>}
                 {q.teamMinimum > 0 && <span>Mannschaft: {q.teamScore == null ? 'Nachweis fehlt' : formatRings(q.teamScore, q.program)}
@@ -389,12 +490,12 @@ function Registration({ demo: portal, member, command, navigate }) {
                 {q.blocked ? <span>Die Wettkampfleitung prüft noch die Regeln.</span> :
                   !q.passed && <span>Nachweis über {formatRings(q.minimum, q.program)} Ringe fehlt. Bitte beim Verein nachfragen.</span>}
               </button>
-                <DisciplineGuide discipline={first.config.disciplines.find((d) => d.id === id)} championship={championship}
+                 <DisciplineGuide discipline={first.config.disciplines.find((d) => d.id === id)} championship={championship} compact
                   note={choices.length > 1 ? `Angaben für ${longDate(first.config.event.date)} · ${first.config.event.place}` : undefined} />
               </div>;
             })}</div>
-            {portal.requireLmQualification && !selectable.length && <p className="notice">Für dich sind derzeit keine weiteren Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
-            {portal.requireLmQualification && selectable.length < available.length && <details>
+            {qualificationRequired && !selectable.length && <p className="notice">Für dich sind derzeit keine weiteren Disziplinen freigegeben.</p>}
+            {qualificationRequired && selectable.length < available.length && <details>
               <summary>Warum fehlen Disziplinen?</summary>
               <ul>{available.filter((item) => !selectable.includes(item)).map(({ id, name }) => {
                 const first = options(id)[0];
@@ -423,10 +524,9 @@ function Registration({ demo: portal, member, command, navigate }) {
                 {!d.qualifications[disciplineId].passed && (d.qualifications[disciplineId].blocked ? ' · Regeln in Prüfung' : ' · Nachweis fehlt')}</button>)}
             </fieldset>
             <DisciplineGuide key={current.eventId} discipline={discipline} championship={championship} open />
-            {qualification.age != null && <details className="office-row">
+            {qualification.age != null && current.eligibleClasses[disciplineId] && <details className="office-row">
               <summary>Warum starte ich in dieser Klasse?</summary>
-              <p>{current.eligibleClasses[disciplineId]} · {qualification.age} Jahre im Wettkampfjahr · ab {qualification.min} Jahren
-                {qualification.max != null && ` bis ${qualification.max} Jahre`}
+              <p>{current.eligibleClasses[disciplineId]} · {qualification.age} Jahre im Wettkampfjahr · {classAgeLabel(qualification)}
                 {qualification.minAgeOnDate && ` · am Starttag mindestens ${qualification.minAgeOnDate}`}
                 {qualification.manual && ' · Klasse mit Nachweis'}</p>
               <p>{programLabel(qualification.program)} · {qualification.proof}</p>
@@ -459,7 +559,7 @@ function Registration({ demo: portal, member, command, navigate }) {
           </form>}
           {step === 3 && <form onSubmit={add}>
             <h2>Passt diese Startzeit?</h2>
-            <p>{discipline.name} · {discipline.duration} Minuten · {formatFee(qualification.fee)}</p>
+             <p>{discipline.name} · {durationFor(discipline, demo.eligibleClasses[disciplineId])} Minuten · {formatFee(qualification.fee)}</p>
             {slot && lane && !conflict && !occupied.has(lane) ? <div className="suggestion" role="status">
               <strong>{formatTime(slot.minutes)} Uhr · Stand {lane}</strong>
               <div>{discipline.range}</div>
@@ -489,21 +589,30 @@ function Registration({ demo: portal, member, command, navigate }) {
                 })}
               </div>
             </fieldset>}
+             {append && <p>Deine bisherigen Stände bleiben reserviert. Dein Verein prüft die ergänzte Meldung.</p>}
+             {priority && <p className="notice">Freie Plätze werden zuerst der Warteliste angeboten.</p>}
+             {!editing && !ownWish && (noFreeTime || priority) && <button type="button" className="secondary" onClick={async () => {
+               if (await command('/waitlist', { action: 'join', discipline: disciplineId, weapon,
+                 teamRequested: qualification.teamOnly || teamRequested }, 'POST', current.eventId)) go(4);
+             }}>Auf die Warteliste setzen</button>}
             <div className="panel-actions"><button type="button" className="text-button" onClick={() => go(2)}>Zurück</button>
-              <button className="button" type="submit" disabled={!slot || !lane || !!conflict || occupied.has(lane)}>Weiter zur Übersicht <ArrowRight size={20} /></button></div>
+               <button className="button" type="submit" disabled={!slot || !lane || !!conflict || occupied.has(lane) || priority}>
+                {append ? 'Disziplin verbindlich hinzufügen' : 'Weiter zur Übersicht'} <ArrowRight size={20} /></button></div>
           </form>}
         </section>
       )}
       {review && <section className="panel">
-        <div className="section-heading"><h2>{draft && !closed ? 'Alles richtig?' : 'Meine Starts'}</h2><strong>{formatFee(rows.reduce((sum, r) => sum + r.discipline.fee, 0))}</strong></div>
-        {draft && !closed && <p>{memberMessages.draft}</p>}
-        {rows.map(({ day, startNumber, slot, discipline, lane, category, team, teamRequested, weapon }) =>
+        <div className="section-heading"><h2>Meine Starts</h2><strong>{formatFee(rows.reduce((sum, r) => sum + r.discipline.fee, 0))}</strong></div>
+        {!closed && drafts.length > 0 && <p>{memberMessages.draft}</p>}
+        {rows.map(({ day, startNumber, slot, discipline, lane, category, team, teamRequested, weapon, qualificationPending }) =>
           <div className="office-row" key={startNumber}>
             <div>{longDate(day.config.event.date)} · {day.config.event.place}</div>
             <strong>{discipline.name} · {formatFee(discipline.fee)}</strong>
             <div>{formatTime(slot.minutes)} Uhr · Stand {lane} · {discipline.range}</div>
             <div>{category} · {team || (teamRequested ? 'Mannschaft gewünscht' : 'Einzelstart')}{weapon && ` · Waffe ${weapon}`}</div>
-            {draft && !closed && <div className="import-form"><button className="secondary" onClick={() => {
+            <div>{statusLabels[reg(day).status]}</div>
+            {qualificationPending && <p className="notice">Dein LM-Nachweis muss erneut geprüft werden. Bitte deinen Verein kontaktieren.</p>}
+            {reg(day).status === 'draft' && !closed && <div className="import-form"><button className="secondary" onClick={() => {
               setDayId(day.eventId);
               setEditing(startNumber);
               setEditVersion(reg(day).version);
@@ -520,16 +629,26 @@ function Registration({ demo: portal, member, command, navigate }) {
               if (await change([selection(day, entries)])) go(rows.length > 1 ? 4 : 1);
             }}>Start entfernen</button></div>}
           </div>)}
-        {draft && !closed && <div className="panel-actions">
-          {!!available.length && <button className="text-button" onClick={() => { setDisciplineId(''); go(1); }}>Weitere Disziplin hinzufügen</button>}
-          <button className="button" disabled={!rows.length} onClick={async () => {
-          const items = days.filter((d) => reg(d).entries.length).map((d) => selection(d));
-          if (await change(items, 'submitted')) { setSent(items.map((item) => item.id)); go(4); }
-        }}>Anmeldung abschicken <ArrowRight size={17} /></button></div>}
-        {!draft && !closed && (!sent || (sent.length === 1 && sent[0] === portal.eventId)) && <details className="office-row"><summary>Ich möchte meine Anmeldung ändern</summary>
+        <div className="panel-actions">
+          {!closed && !!available.length && <button className={drafts.length ? 'secondary' : 'button'} onClick={() => {
+            setSent(''); setEditing(''); setDisciplineId(''); go(1);
+          }}>Weitere Disziplin hinzufügen</button>}
+          {!closed && drafts.length > 0 && <button className="button" onClick={async () => {
+            if (await change(drafts.map((d) => selection(d)), 'submitted')) { setSent('Anmeldung abgeschickt'); go(4); }
+          }}>Anmeldung abschicken <ArrowRight size={17} /></button>}
+          {(sent || status !== 'draft' || closed) && <button className="text-button" onClick={() => navigate('overview')}>Zur Startseite</button>}
+        </div>
+        {portal.kingInterest && rows.length > 0 && <div className="office-row">
+          <strong>Königsschießen</strong>
+          <p>{portal.kingInterest.requested ? 'Dein Teilnahmewunsch ist gespeichert.' : 'Wenn du teilnehmen möchtest, reicht ein Wunsch für die ganze Meisterschaft.'}</p>
+          {portal.kingInterest.open && <button className="secondary"
+            onClick={() => command('/king-interest', { requested: !portal.kingInterest.requested })}>
+            {portal.kingInterest.requested ? 'Teilnahmewunsch zurücknehmen' : 'Teilnahme vormerken'}</button>}
+        </div>}
+        {['submitted', 'confirmed'].includes(status) && !closed && <details className="office-row"><summary>Gemeldete Starts für diesen Tag ändern oder entfernen</summary>
           <p>Deine Reservierung wird aufgehoben. Danach musst du die Anmeldung erneut abschicken.</p>
           <button className="text-button" onClick={async () => {
-            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(null); go(4); }
+            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(''); go(4); }
           }}>Anmeldung zurückziehen</button>
         </details>}
       </section>}
@@ -568,6 +687,8 @@ function ClubReview({ demo, review, command, selectDay }) {
         <button key={d.id} className="text-button" onClick={() => selectDay(d.id, 'review')}>
           {formatDate(d.date)} · {d.place}: {d.pending} zu prüfen · {d.questions} Rückfragen →</button>)}
     </section>
+    <ClubReports demo={demo} command={command} />
+    <KingInterest demo={demo} command={command} />
     <div className="club-tasks spaced">
       {Object.entries(tabs).map(([id, [label, rows]]) => <button key={id} aria-pressed={view === id}
         onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{id === 'teams' ? roster.length : rows.length}</strong>{label}</button>)}
@@ -600,24 +721,25 @@ function ClubReview({ demo, review, command, selectDay }) {
           <summary>{name} · {reg.entries.length} {reg.entries.length === 1 ? 'Start' : 'Starts'}
             <small>{reg.entries.some((e) => e.teamRequested || e.team) ? 'Mannschaft' : 'Einzel'} · {issues[number] || (reg.status === 'submitted' ? 'In Ordnung' : statusLabels[reg.status])}</small>
           </summary>
-          <RuleNotes demo={demo} entries={reg.entries} />
+           <RuleNotes demo={demo} entries={reg.entries} />
+           <PlanNotices demo={demo} entries={reg.entries} />
           <EntryTable entries={reg.entries} config={demo.config} updateTeam={canEdit && reg.status === 'submitted'
             ? (slotId, team) => review({ number, slotId, team }) : undefined} />
           {reg.status === 'released' && reg.entries.map((entry) => <div key={entry.startNumber}>
             <strong>{resolveEntry(entry, demo.config).discipline.name}</strong>
-            <CardPrint demo={demo} start={entry.startNumber} />
+            {!startOutage(entry, demo) && <CardPrint demo={demo} start={entry.startNumber} />}
           </div>)}
           {canEdit && <div className="panel-actions">
             {reg.status === 'submitted' ? <button className="button" onClick={async () => {
               if (issues[number] && !window.confirm(reg.ruleCheck ? 'Nachtrag gelesen und Anmeldung erneut geprüft?' : `${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
-              if (await review({ number, confirm: true, ruleCheck: reg.ruleCheck })) setNotice(`${name}: Anmeldung bestätigt.`);
+              if (await review({ number, confirm: true, ruleCheck: reg.ruleCheck, version: reg.version })) setNotice(`${name}: Anmeldung bestätigt.`);
             }}>Anmeldung bestätigen</button> : <button className="text-button" onClick={() => review({ number, reopen: true })}>Mannschaft erneut prüfen</button>}
-            {!demo.expired && <button className="text-button" onClick={() => setAsking(asking === number ? null : number)}>Rückfrage stellen</button>}
+             {!demo.registrationUpcoming && !demo.expired && <button className="text-button" onClick={() => setAsking(asking === number ? null : number)}>Rückfrage stellen</button>}
           </div>}
-          {asking === number && canEdit && !demo.expired && <form onSubmit={async (event) => {
+           {asking === number && canEdit && !demo.registrationUpcoming && !demo.expired && <form onSubmit={async (event) => {
             event.preventDefault();
             const question = new FormData(event.currentTarget).get('question');
-            if (await review({ number, sendBack: true, question })) {
+            if (await review({ number, sendBack: true, question, version: reg.version })) {
               setAsking(null);
               setNotice(`${name}: Zur Korrektur zurückgegeben.`);
             }
@@ -700,8 +822,9 @@ function Review({ demo, release, navigate, command }) {
   const confirmed = submittedMembers.filter((m) => demo.registrations[m.number].status === 'confirmed');
   const count = confirmed.reduce((sum, m) => sum + demo.registrations[m.number].entries.length, 0);
   const [filter, setFilter] = useState('');
-  const ready = !demo.closed && !pending && !teamProblems.length && count > 0;
-  const advice = demo.archived ? 'Dieser Tag ist archiviert.' : demo.closed
+  const ready = !demo.closed && !pending && !teamProblems.length && !demo.planBlocked && count > 0;
+  const advice = demo.archived ? 'Dieser Tag ist archiviert.' : demo.planBlocked
+    ? `${demo.planBlocked} Starts sind vom Ausfall betroffen. Bitte im Wettkampfbüro klären.` : demo.closed
     ? `Der Startplan ist freigegeben. Noch ${progress?.open ?? 0} Starts ohne Ergebnis.`
     : pending ? 'Bitte die unten genannten Vereine um Prüfung ihrer Anmeldungen.'
     : teamProblems.length ? 'Bitte die folgenden Punkte vor der Freigabe klären.'
@@ -756,10 +879,10 @@ function StartCode({ number }) {
 
 function StartCards({ entries, member, demo }) {
   const { config } = demo;
-  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber, program }) => (
+  return entries.map((entry) => resolveEntry(entry, config)).map(({ slot, discipline, category, lane, team, startNumber, program, cardVersion }) => (
     <article key={slot.id} className="start-card">
       <StartCode number={startNumber} />
-      <div className="eyebrow">Startkarte · Nr. {startNumber}</div>
+      <div className="eyebrow">Startkarte · Nr. {startNumber} · Kartenversion {cardVersion ?? 1}</div>
       <h3>{discipline.name}</h3>
       <p>{config.event.title} · {formatDate(config.event.date)}</p>
       <dl>
@@ -775,15 +898,22 @@ function StartCards({ entries, member, demo }) {
 }
 
 function Schedule({ demo, member, registration, invoice }) {
-  const [document, setDocument] = useState(invoice ? 'invoice' : 'cards');
+  const [tab, setDocument] = useState(invoice ? 'invoice' : 'cards');
+  const document = registration.invoice ? tab : 'cards';
   const { config } = demo;
   const released = registration.status === 'released';
   const participant = { ...member, ...registration.identity, ...registration.invoice?.recipient };
   const entries = [...registration.entries].sort((a, b) => resolveEntry(a, config).slot.minutes - resolveEntry(b, config).slot.minutes);
+  const printable = entries.filter((entry) => !startOutage(entry, demo));
+  const canPrint = document !== 'cards' || printable.length > 0;
   return (
     <>
       <PageHeading section={config.event.title} title={released ? document === 'cards' ? 'Meine Startkarten' : 'Meine Rechnung' : 'Startplan'} description={`${config.event.place} · ${formatDate(config.event.date)}`} />
       <StartContact demo={demo} />
+      <PlanNotices demo={demo} entries={entries} />
+      {entries.some((entry) => entry.qualificationPending) && <p className="notice">
+        Ein LM-Nachweis muss erneut geprüft werden. Bitte kläre vor dem Wettkampf mit deinem Verein, welchen Start das betrifft.
+      </p>}
       {!released && <section className="panel spaced">
         <h2>Geplante Durchgänge</h2>
             <p>Persönliche Startkarten sind nach der Freigabe verfügbar.</p>
@@ -799,18 +929,19 @@ function Schedule({ demo, member, registration, invoice }) {
           <div className="section-heading print-controls">
             <div className="document-tabs" aria-label="Dokument wählen">
               <button className="text-button" aria-pressed={document === 'cards'} onClick={() => setDocument('cards')}>Startkarten</button>
-              <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>
+               {registration.invoice && <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>}
             </div>
-            {document === 'cards' ? <CardPrint demo={demo} primary /> :
+             {document === 'cards' ? printable.length > 0 && <CardPrint demo={demo} primary /> :
               <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>}
           </div>
           <div className="import-form print-controls">
-            <a href={download(demo, document)}>{document === 'cards' ? 'Startkarten' : 'Rechnung'} als PDF herunterladen</a>
-            {registration.invoice.cancelled && <a href={download(demo, 'credit', { number: member.number })}>Stornorechnung</a>}
+             {canPrint && <a href={download(demo, document)}>{document === 'cards' ? 'Startkarten' : 'Rechnung'} als PDF herunterladen</a>}
+             {registration.invoice?.cancelled && <a href={download(demo, 'credit', { number: member.number })}>Stornorechnung</a>}
+             {registration.invoice?.credits?.map(({ number }) => <a key={number} href={download(demo, 'credit', { number: member.number, credit: number })}>Gutschrift {number}</a>)}
           </div>
-          {document === 'cards' ? <>
+           {document === 'cards' ? printable.length > 0 && <>
             <p className="print-controls">Auf A4 passen zwei Karten nebeneinander. Einseitig drucken und an der gestrichelten Linie trennen. Bitte bringe die Karten zur Waffenkontrolle mit.</p>
-            <div className="cards"><StartCards entries={entries} member={participant} demo={demo} /></div></> :
+             <div className="cards"><StartCards entries={printable} member={participant} demo={demo} /></div></> :
             <Invoice config={config} member={participant} invoice={registration.invoice} entries={entries} />}
         </section>
       )}
@@ -832,55 +963,10 @@ function ThemeSwitch() {
   </button>;
 }
 
-function Login({ onLogin, siegen, mailLogin }) {
-  const [challenge, setChallenge] = useState(false);
-  const [birth, setBirth] = useState('');
-  return (
-    <>
-      <section className="panel">
-        <div className="section-heading"><h1>{challenge ? 'Code eingeben' : 'Anmelden'}</h1><ThemeSwitch /></div>
-        <p>{challenge ? 'Bitte sieh in deinem E-Mail-Postfach nach.' : 'Gib deine Mitgliedsnummer und dein Geburtsdatum ein.'}</p>
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          const data = new FormData(event.currentTarget);
-          onLogin({ number: data.get('number').trim(), birthDate: birth.split('.').reverse().join('-'), code: data.get('code') }).then((result) => {
-            if (result?.challenge) setChallenge(true);
-          });
-        }}>
-          <div className="fields">
-            <label>Mitgliedsnummer<input name="number" inputMode="numeric" autoComplete="username" required /></label>
-            <label>Geburtsdatum<input name="birthDate" inputMode="numeric" placeholder="TT.MM.JJJJ" value={birth}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
-                const formatted = digits.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2}\.\d{2})(\d)/, '$1.$2');
-                const iso = formatted.split('.').reverse().join('-');
-                const date = new Date(`${iso}T00:00:00Z`);
-                e.target.setCustomValidity(digits.length !== 8 || isNaN(date) || date.toISOString().slice(0, 10) !== iso || date > new Date()
-                  ? 'Bitte gib Tag, Monat und Jahr mit acht Zahlen ein, zum Beispiel 15031951.' : '');
-                setBirth(formatted);
-              }}
-              pattern="[0-9]{2}\.[0-9]{2}\.[0-9]{4}" required />
-              <small>Beispiel: 15.03.1951. Die Punkte erscheinen automatisch.</small></label>
-            {challenge && <label>Einmalcode (5 Minuten gültig)<input name="code" required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" /></label>}
-          </div>
-          <button className="button">{mailLogin && !challenge ? 'Code anfordern' : 'Anmelden'} <ArrowRight size={17} /></button>
-          {challenge && <button type="button" className="text-button" onClick={() => setChallenge(false)}>Zurück</button>}
-        </form>
-        {!mailLogin && <details className="office-row">
-        <summary>Testzugänge anzeigen</summary>
-        <p>Mitglieder: <strong>1001</strong> (01.01.1980) und <strong>1002</strong> (01.01.1970).</p>
-        {siegen && <p>Siegen-Test: <strong>1003</strong> (01.01.1994) mit vorbereitetem Entwurf oder <strong>1004</strong> (01.01.1990) für eine neue Meldung. Gemeinsame Waffe: VEREIN-1.</p>}
-        <p>Organisation: <strong>9001</strong> und <strong>9004</strong> (Vereine), <strong>9002</strong> (Landesschießwart), <strong>9003</strong> (Verwaltung) – jeweils 01.01.1980.</p>
-        <p>Wettkampftag: <strong>9005</strong> (Waffenkontrolle), <strong>9006</strong> (Standaufsicht), <strong>9007</strong> (Auswertung), <strong>9008</strong> (Kassenwart) – jeweils 01.01.1980.</p>
-        </details>}
-      </section>
-    </>
-  );
-}
-
 function App() {
   const [demo, setDemo] = useState(null);
   const [page, setPage] = useState('overview');
+  const [adminArea, setAdminArea] = useState('');
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -925,14 +1011,14 @@ function App() {
     };
   }, []);
 
-  async function command(path, body = {}, method = 'POST') {
+  async function command(path, body = {}, method = 'POST', eventId = demo.eventId) {
     if (writing.current) return null;
     writing.current = true;
     setBusy(true);
     refreshVersion.current += 1;
     setError('');
     try {
-      const state = await request(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, demo.eventId);
+       const state = await request(path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, eventId);
       if (state.challenge) return state;
       selected.current = state.eventId;
       sessionStorage.setItem('eventId', state.eventId);
@@ -986,7 +1072,9 @@ function App() {
     <div className="welcome-brand"><Tower className="brand-mark" /><div>Kyffhäuser<strong>Wettkampfportal</strong></div></div>
     {connection}
     {error && <p className="error" role="alert">{error}</p>}
-    <Login onLogin={login} mailLogin={demo.mailLogin} siegen={demo.events.some((d) => d.title.includes('Siegen'))} />
+    {demo.mailLogin
+      ? <MailLogin submit={signIn} busy={busy} clearError={() => setError('')}><ThemeSwitch /></MailLogin>
+      : <Login onLogin={(credentials) => signIn('/login', credentials)} demoLogins={demo.demoLogins} busy={busy}><ThemeSwitch /></Login>}
     {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
   </main>;
   const member = session?.role === 'member' ? demo.members[0] : null;
@@ -994,20 +1082,43 @@ function App() {
   const canReview = session?.role === 'club' || session?.role === 'state';
   const canConfigure = session?.role === 'admin';
   const officeOnly = ['scorer', 'cashier', 'control', 'range'].includes(session.role);
-  const visibleNavigation = member ? [
+  const isAdminPage = canConfigure && (['calendar', 'schedule', 'configuration', 'members'].includes(page) ||
+    Object.hasOwn(setupSections, page) || Object.hasOwn(administrationTools, page));
+  const visibleNavigation = [...(member ? [
     { id: 'overview', label: 'Startseite', icon: LayoutDashboard },
     { id: 'calendar', label: 'Wettkämpfe', icon: CalendarDays },
     { id: 'published', label: 'Ergebnisse', icon: Trophy },
-  ] : navigation.filter(({ id }) => officeOnly ? ['office', 'results'].includes(id) : (!canReview || id !== 'overview') &&
-    (id !== 'review' || canReview) && (id !== 'configuration' || canConfigure) &&
-    (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'schedule' || session.role === 'club'));
+  ] : navigation.filter(({ id }) => canConfigure ? ['overview', 'office', 'results'].includes(id)
+    : officeOnly ? ['office', 'results'].includes(id) : (!canReview || id !== 'overview') &&
+    (id !== 'review' || canReview) &&
+    (id !== 'office' || canConfigure || session?.role === 'state') && (id !== 'schedule' || session.role === 'club'))),
+  { id: 'archive', label: 'Archiv', icon: ArchiveIcon }];
   const home = officeOnly ? 'office' : canReview ? 'review' : 'overview';
-  const currentPage = (member && ['schedule', 'invoice', 'registration', 'results'].includes(page)) || (canConfigure && page === 'members') ||
+  const currentPage = (member && ['schedule', 'invoice', 'registration', 'results'].includes(page)) || isAdminPage ||
     visibleNavigation.some(({ id }) => id === page) ? page : home;
+  const initialSection = isAdminPage && setupSections[currentPage];
+  const adminTool = isAdminPage && administrationTools[currentPage];
   const memberHome = member && ['overview', 'calendar', 'published'].includes(currentPage);
+  const adminHome = canConfigure && currentPage === 'overview';
+  const helpPage = adminHome ? 'Verwaltung' : adminTool?.title || initialSection ||
+    (member ? { overview: 'Startseite', calendar: 'Wettkämpfe', registration: 'Anmeldung', invoice: 'Meine Rechnung' }[currentPage] : null) ||
+    visibleNavigation.find(({ id }) => id === currentPage)?.label ||
+    { calendar: 'Wettkampf anlegen', schedule: 'Startplan', configuration: 'Wettkampf einrichten',
+      members: 'Mitglieder', results: 'Ergebnisse' }[currentPage] || 'Wettkampfportal';
+  const globalSettings = canConfigure && ['members', 'deviceSettings', 'invoiceSettings', 'audit'].includes(currentPage);
+  const activeGroups = !member && championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
+  const archivedSelection = !member && demo.events.find((day) => day.id === demo.eventId && inEventArchive(day));
+  const dayPicker = !member && <label>{canConfigure && currentPage === 'calendar' ? 'Vorlage für den neuen Termin' : 'Wettkampftag'}<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+    {activeGroups.map((group) => <optgroup key={group.id} label={group.name}>
+      {group.days.map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
+    </optgroup>)}
+    {archivedSelection && <optgroup label="Aus dem Archiv">
+      <option value={archivedSelection.id}>{formatDate(archivedSelection.date)} · {archivedSelection.title}</option>
+    </optgroup>}
+  </select></label>;
 
-  async function login(credentials) {
-    const state = await command('/login', credentials);
+  async function signIn(path, credentials) {
+    const state = await command(path, credentials);
     if (!state || state.challenge) return state;
     const role = state.session.role;
     navigate(['member', 'admin'].includes(role) ? 'overview' : 'review');
@@ -1019,9 +1130,14 @@ function App() {
         <button className="brand" onClick={() => navigate('overview')}><Tower className="brand-mark" /><span><strong>Kyffhäuser</strong><small>WETTKAMPFPORTAL</small></span></button>
         <nav aria-label="Hauptnavigation">
           <div className="nav-label">{member ? 'MEIN BEREICH' : session ? 'ORGANISATION' : 'WETTKAMPFPORTAL'}</div>
-          {visibleNavigation.map(({ id, label, icon: Icon }) => (
-            <button key={id} aria-current={currentPage === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={19} /><span>{label}</span>{currentPage === id && <ChevronRight className="nav-chevron" size={16} />}</button>
-          ))}
+           {visibleNavigation.map(({ id, label, icon: Icon }) => {
+             const active = currentPage === id || (id === 'overview' && isAdminPage);
+             return <button key={id} aria-current={active ? 'page' : undefined} onClick={() => navigate(id)}>
+               <Icon size={19} /><span>{id === 'overview' && canConfigure ? 'Verwaltung' : label}</span>
+               {active && <ChevronRight className="nav-chevron" size={16} />}
+             </button>;
+           })}
+          <a className="help-link" href="/hilfe/" target="_blank" rel="noopener"><CircleHelp size={19} /><span>Hilfe &amp; Handbuch</span></a>
         </nav>
         <div className="sidebar-footer"><Flag size={16} /><span>{demo.mailLogin ? 'Wettkampfportal' : 'Interne Projektvorschau'}</span></div>
       </aside>
@@ -1033,44 +1149,58 @@ function App() {
           {session.roles?.length > 1 && <label>Meine Aufgabe <select disabled={busy} value={session.role} onChange={async (e) => {
             if (await command('/role', { role: e.target.value })) navigate('overview');
           }}>{session.roles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}</select></label>}
-          <button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
+           <button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
+           <PortalHelp key={`${session.number}:${session.role}`} event={demo.config.event} eventId={demo.eventId}
+             page={helpPage} admin={canConfigure} request={request} />
         </div></header>
         <main className="content" tabIndex={-1} key={`${demo.eventId}-${session.number}-${session.role}`}>
           {member && currentPage !== 'registration' && <RuleNotes demo={demo} entries={demo.registrations[member.number]?.entries ?? []} />}
-          {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>← Zurück {canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
-          {!memberHome && currentPage !== 'members' && <div className="event-switch spaced">
-            {!member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
-              {championshipGroups(demo).map((group) => <optgroup key={group.id} label={group.name}>
-                {group.days.map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
-              </optgroup>)}
-            </select></label>}
-            {demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
-            {demo.config.event.reportUntil && <small>Meldeschluss {formatDate(demo.config.event.reportUntil)}</small>}
-          </div>}
+           {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>
+             ← Zurück {canConfigure ? 'zur Verwaltung' : canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
+           {!memberHome && !adminHome && !globalSettings && currentPage !== 'archive' && <div className="event-switch spaced">
+             {dayPicker}
+             {!isAdminPage && demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
+              {!isAdminPage && registrationPeriod(demo.config.event) && <small>{registrationPeriod(demo.config.event)}</small>}
+           </div>}
           {connection}
           {busy && <p className="busy" role="status">Bitte warten …</p>}
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
           {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} navigate={navigate} />}
-          {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} />}
+          {currentPage === 'archive' && <EventArchive demo={demo} selectDay={selectDay} command={command} busy={busy} />}
+           {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} navigate={navigate} busy={busy} />}
           {currentPage === 'office' && <Operations key={`${demo.eventId}:${session.number}:${session.role}`} demo={demo} command={command} offline={offline} />}
-          {currentPage === 'results' && <Results demo={demo} command={command} />}
-          {canConfigure && currentPage === 'overview' && <AdminHome demo={demo} navigate={navigate} />}
+           {currentPage === 'results' && <Results demo={demo} command={command} />}
+            {adminHome && <AdminHome demo={demo} navigate={navigate} dayPicker={dayPicker} area={adminArea} setArea={setAdminArea} />}
+           {adminTool && <>
+             <PageHeading section="VERWALTUNG" title={adminTool.title} />
+               {currentPage === 'awardSettings'
+                 ? <section className="panel"><AwardEditor key={demo.eventId} demo={demo} command={command} /></section>
+                 : <adminTool.Component demo={demo} command={command} />}
+              {currentPage === 'audit' && !demo.mailLogin && <details className="panel spaced">
+                <summary>Demodaten zurücksetzen</summary>
+                <p>Setzt die gesamte lokale Beispielsaison zurück.</p>
+                <button type="button" className="text-button" onClick={async () => {
+                  if (window.confirm('Alle Wettkampftage, Mitglieder, Dokumente, Ergebnisse und Meldungen dieser Demo zurücksetzen?') &&
+                    await command('/reset')) navigate('overview');
+                }}>Demo zurücksetzen</button>
+              </details>}
+           </>}
           {currentPage === 'registration' && <Registration key={demo.eventId} demo={demo} member={member} navigate={navigate} command={command} />}
           {currentPage === 'review' && (session.role === 'club'
-            ? <ClubReview key={demo.eventId} demo={demo} selectDay={selectDay} command={command} review={(next) => command('/review', next)} />
+             ? <>
+               {demo.activations && <AccountManagement demo={demo} command={command} />}
+               <ClubReview key={demo.eventId} demo={demo} selectDay={selectDay} command={command} review={(next) => command('/review', next)} />
+             </>
             : <Review key={demo.eventId} demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
           {['schedule', 'invoice'].includes(currentPage) && <Schedule key={currentPage} invoice={currentPage === 'invoice'} demo={demo} member={member} registration={registration} />}
-          {['configuration', 'members'].includes(currentPage) && <Configuration key={currentPage} membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
+           {isAdminPage && (initialSection || ['configuration', 'members'].includes(currentPage)) && <Configuration key={currentPage} initialSection={initialSection}
+             membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
             validateMembers={(members) => request('/members/preview', { method: 'POST', body: JSON.stringify(members),
               headers: { 'Content-Type': 'application/json' } }, demo.eventId)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}
           <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>
             {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
-            {canConfigure && !demo.mailLogin &&
-            <button className="text-button" onClick={async () => {
-              if (window.confirm('Alle Wettkampftage, Mitglieder, Dokumente, Ergebnisse und Meldungen dieser Demo zurücksetzen?') && await command('/reset')) navigate('overview');
-            }}>Demo zurücksetzen</button>}
           </footer>
         </main>
       </div>

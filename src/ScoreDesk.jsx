@@ -148,6 +148,7 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
   const [outcome, setOutcome] = useState(row.absent ? 'absent' : row.decision ?? '');
   const [note, setNote] = useState(row.note ?? '');
   const [reason, setReason] = useState('');
+  const [cardVersion, setCardVersion] = useState('');
   const dirty = useRef(false);
   const activity = useRef(false);
   const released = useRef(false);
@@ -168,7 +169,7 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
   const partial = !outcome && scores.length < count;
   const blocked = stale || !until || busy || invalid || gap || (scores.length > 0 && (!checked || absent)) ||
     (duplicate && verified !== duplicateKey && decision !== 'review') || (decision && !note.trim()) || (correction && !reason.trim()) ||
-    (!outcome && !scores.length);
+    (!outcome && !scores.length) || (!absent && row.cardVersion > 1 && Number(cardVersion) !== row.cardVersion);
 
   async function hold(action) {
     try {
@@ -209,7 +210,8 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
     if (blocked) return;
     setBusy(true);
     const result = await command('/result', { ...id, present: !absent && (checked || !!row.present), checked: !absent && checked,
-      absent, series, shots: single ? scores : undefined, targets, targetsVerified: !!duplicate && verified === duplicateKey, decision, note, reason });
+      absent, series, shots: single ? scores : undefined, targets, targetsVerified: !!duplicate && verified === duplicateKey,
+      decision, note, reason, cardVersion: Number(cardVersion) });
     if (result) {
       released.current = true;
       close(`Start ${id.startNumber} gespeichert · ${absent ? 'Nicht angetreten' : decisions[decision] ||
@@ -230,6 +232,9 @@ function Editor({ card, rows, eventId, command, offline, stale, close }) {
       onKeyDown={() => { activity.current = true; }} onPointerDown={() => { activity.current = true; }}>
       <fieldset disabled={busy} className="score-entry">
         <div className="fields">
+          {!absent && row.cardVersion > 1 && <label>Kartenversion vom Papier (aktuell: {row.cardVersion})
+            <input inputMode="numeric" value={cardVersion} onChange={(e) => setCardVersion(e.target.value)} />
+          </label>}
           <label>Scheibennummern<input maxLength={120} value={targets} autoFocus={checked && !targets && !absent}
             onChange={(e) => { setTargets(e.target.value); setVerified(''); }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); focusScore(); } }} /></label>

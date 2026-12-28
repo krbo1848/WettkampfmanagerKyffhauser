@@ -50,9 +50,15 @@ async function setup(t, scenario = 'standard', mail = null) {
         headers: { Cookie: cookie, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const next = response.headers.get('set-cookie');
-      if (next) cookie = next.split(';')[0];
-      return { status: response.status, data: response.headers.get('content-type')?.includes('json')
+      const current = new Map(cookie.split('; ').filter(Boolean).map((value) => [value.split('=')[0], value]));
+      for (const header of response.headers.getSetCookie()) {
+        const [value] = header.split(';');
+        const [name, token] = value.split('=');
+        if (token) current.set(name, value);
+        else current.delete(name);
+      }
+      cookie = [...current.values()].join('; ');
+      return { status: response.status, headers: response.headers, data: response.headers.get('content-type')?.includes('json')
         ? await response.json() : Buffer.from(await response.arrayBuffer()) };
     };
     send.score = async (body, day = '') => {
@@ -77,6 +83,30 @@ async function setup(t, scenario = 'standard', mail = null) {
   const login = (account, number, birthDate = '1980-01-01') => account('/login', 'POST', { number, birthDate });
   return { client, login };
 }
+
+test('portal issue reports are saved once and only the administration can read and resolve them', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const visitor = client(), member = client(), admin = client();
+  await Promise.all([login(member, '1001'), login(admin, '9003')]);
+  const path = '/issue-reports?event=main';
+  const body = { id: randomUUID(), page: 'Wettkämpfe', subject: 'Testfehler', description: 'Die Vorschau öffnet sich nicht.' };
+  assert.equal((await visitor(path, 'POST', body)).status, 401);
+  assert.equal((await member(path, 'POST', { ...body, description: '  ' })).status, 400);
+  assert.equal((await member(path, 'POST', body)).status, 200);
+  assert.equal((await member(path, 'POST', body)).status, 200);
+  assert.equal((await member(path)).status, 403);
+  assert.equal((await member(path, 'PATCH', { id: body.id })).status, 403);
+  assert.equal((await member('/state')).data.issueReports, undefined);
+  const inbox = (await admin(path)).data.reports;
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].actor, '1001');
+  assert.equal(inbox[0].page, body.page);
+  assert.equal(inbox[0].description, body.description);
+  assert.equal(inbox[0].day, 'Bundesmeisterschaft Siegen 2026');
+  const resolved = (await admin(path, 'PATCH', { id: body.id })).data.report;
+  assert.ok(resolved.resolvedAt);
+  assert.deepEqual((await admin(path)).data.reports, [resolved]);
+});
 
 test('final documents: template cutoff, personal team award, filtered ranking and reopening', async (t) => {
   const { client, login } = await setup(t, 'season');
@@ -104,6 +134,49 @@ test('final documents: template cutoff, personal team award, filtered ranking an
   assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary', version: closing.version, reason: 'Prüfen' })).status, 200);
   assert.deepEqual((await lea('/state')).data.archive, []);
   assert.equal((await lea('/download/awards' + day)).status, 409);
+});
+
+test('award editor previews and saves custom elements without exposing the source images in member state', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), member = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(member, '1003', '1994-01-01')]);
+  const day = '?event=lm-siegen';
+  const { template } = (await admin('/template' + day)).data;
+  const image = {
+    id: 'custom-stamp', label: 'Stempel', type: 'image', x: 200, y: 680, width: 40, pixelWidth: 2, pixelHeight: 2,
+    source: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DQwAADIA4AHH0C/9jXrDAAAAAASUVORK5CYII=',
+  };
+  const background = { source: image.source, pixelWidth: image.pixelWidth, pixelHeight: image.pixelHeight, fit: 'contain' };
+  const draft = { ...template, revision: 0, heading: 'Meisterurkunde', tower: false, style: 'modern', background,
+    layout: { heading: { x: 260, y: 155, size: 40, hidden: false } },
+    elements: [image, { id: 'custom-text', label: 'Widmung', type: 'text', text: 'Herzlichen Glückwunsch!',
+      x: 270, y: 650, width: 300, size: 18, bold: true }],
+  };
+  assert.equal((await member('/template' + day)).status, 403);
+  assert.equal((await member('/template/preview' + day, 'POST', { template: draft })).status, 403);
+  assert.equal((await admin('/template/preview' + day, 'POST', { template: {
+    ...draft, elements: [{ ...image, pixelWidth: 3 }],
+  } })).status, 400);
+  assert.equal((await admin('/template/preview' + day, 'POST', { template: {
+    ...draft, background: { ...background, fit: 'stretch' },
+  } })).status, 400);
+  for (const team of [false, true]) {
+    const preview = await admin('/template/preview' + day, 'POST', { template: draft, team });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.toString('latin1').match(/\/Subtype \/Image/g).length, 4);
+  }
+  assert.equal((await admin('/template' + day)).data.template.heading, undefined);
+  assert.equal((await admin('/template' + day, 'POST', draft)).status, 200);
+  assert.equal((await admin('/template' + day, 'POST', draft)).status, 409);
+  const stored = (await state('/template' + day)).data.template;
+  assert.deepEqual(stored.elements, draft.elements);
+  assert.deepEqual(stored.background, background);
+  assert.equal(stored.style, 'modern');
+  assert.deepEqual((await member('/state' + day)).data.awardTemplate, { places: 3 });
+  assert.equal((await state.finish(day)).status, 200);
+  const final = await member('/download/awards' + day);
+  assert.equal(final.status, 200);
+  assert.equal(final.data.toString('latin1').match(/\/Subtype \/Image/g).length, 4);
 });
 
 test('cashier: partial transfer, duplicate rollback, collective balance, reversal and refund', async (t) => {
@@ -182,11 +255,91 @@ test('one submission across venues: stale data, duplicate starts and a lost lane
   assert.ok(result.every((d) => !d.registrations['1006']));
 });
 
+test('adding a discipline keeps reserved starts and reopens the club review', async (t) => {
+  const { client, login } = await setup(t);
+  const alex = client(), kim = client(), club = client(), state = client();
+  await Promise.all([login(alex, '1001'), login(kim, '1002', '1970-01-01'), login(club, '9001'), login(state, '9002')]);
+  const start = (slotId, lane) => ({ slotId, lane, teamRequested: false, weapon: 'VEREIN-1' });
+  const first = await alex('/registration', 'PUT', { status: 'submitted', entries: [start('lg-0900', 1)] });
+  assert.equal(first.status, 200);
+  const prior = first.data.registrations['1001'].entries[0];
+  const review = () => club('/review', 'POST', { number: '1001', confirm: true });
+  assert.equal((await review()).status, 200);
+  const item = { id: first.data.eventId, configVersion: first.data.configVersion,
+    version: first.data.registrations['1001'].version, append: true };
+  const add = (entry, version = item.version) =>
+    alex('/selection', 'PUT', { status: 'submitted', days: [{ ...item, version, entries: [entry] }] });
+  assert.equal((await add(start('lp-0900', 3))).status, 409);
+  assert.equal((await add(start('lg-1100', 3))).status, 409);
+  assert.equal((await kim('/registration', 'PUT', { status: 'submitted', entries: [start('lg-0900', 1)] })).status, 409);
+  const entry = start('lp-1100', 3);
+  const results = await Promise.all([add(entry), add(entry)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409], JSON.stringify(results.filter((r) => r.status !== 200)));
+  const reg = results.find(({ status }) => status === 200).data.registrations['1001'];
+  assert.equal(reg.status, 'submitted');
+  assert.equal(reg.entries.length, 2);
+  assert.deepEqual(reg.entries[0], prior);
+  assert.notEqual(reg.entries[1].startNumber, prior.startNumber);
+  assert.equal((await club('/review', 'POST', { number: '1001', confirm: true, version: item.version })).status, 409);
+  assert.equal((await review()).status, 200);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  assert.equal((await add(start('lg-1100', 3), reg.version)).status, 409);
+});
+
 function reviewed({ config, configVersion }) {
   return { ...config, configVersion, review: { confirmed: true, authority: 'Testleitung',
     deadlineDecision: 'Testtermin gemäß Testausschreibung', decisions: Object.fromEntries(
       config.disciplines.map((d) => [d.id, { reason: 'Testausschreibung Abschnitt 1' }])) } };
 }
+
+test('registration opens and closes at Berlin midnight, including club proxy and waitlist', async (t) => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['Date'], now: Date.parse('2027-05-01T21:59:59Z') });
+  const { client, login } = await setup(t);
+  const admin = client(), alex = client(), club = client(), state = client(), kim = client();
+  await Promise.all([login(admin, '9003'), login(alex, '1001'), login(club, '9001'), login(state, '9002')]);
+  const { data } = await admin('/copy', 'POST', { date: '2027-06-05', place: 'Test', title: 'Anmeldezeitraum' });
+  const day = `?event=${data.eventId}`;
+  const config = { ...data.config, configVersion: data.configVersion };
+  Object.assign(config.event, { reportFrom: '2027-05-04', reportUntil: '2027-05-03', reviewUntil: '2027-05-10' });
+  assert.equal((await admin('/config' + day, 'PUT', config)).status, 400);
+  config.event.reportFrom = '2027-05-02';
+  const published = await admin('/config' + day, 'PUT', config);
+  assert.equal(published.status, 200);
+
+  const entries = [{ slotId: 'lg-0900', lane: 1, teamRequested: false }];
+  const entry = { id: data.eventId, configVersion: published.data.configVersion, version: 0, entries };
+  const select = (status) => alex('/selection' + day, 'PUT', { status, days: [entry] });
+  const proxy = (actor) => actor('/proxy' + day, 'POST', { number: '1001', entries });
+  const before = (await alex('/state' + day)).data;
+  assert.equal(before.events.find(({ id }) => id === data.eventId).registrationUpcoming, true);
+  assert.equal(before.plan[0].closed, true);
+  assert.match((await select('draft')).data.error, /öffnet am 02\.05\.2027/);
+  assert.equal((await select('submitted')).status, 409);
+  assert.equal((await proxy(club)).status, 409);
+  assert.equal((await proxy(state)).status, 409);
+  assert.equal((await alex('/waitlist' + day, 'POST', { action: 'join', discipline: 'lp', teamRequested: false, weapon: '' })).status, 409);
+
+  clock.setTime(Date.parse('2027-05-01T22:00:00Z'));
+  const draft = await select('draft');
+  assert.equal(draft.status, 200);
+  assert.equal(draft.data.registrationUpcoming, false);
+  assert.equal(draft.data.plan[0].closed, false);
+  entry.version = draft.data.registrations['1001'].version;
+
+  clock.setTime(Date.parse('2027-05-03T21:59:59Z'));
+  await login(alex, '1001');
+  assert.equal((await select('submitted')).status, 200);
+
+  clock.setTime(Date.parse('2027-05-03T22:00:00Z'));
+  await login(kim, '1002', '1970-01-01');
+  const after = (await kim('/state' + day)).data;
+  assert.equal(after.registrationUpcoming, false);
+  assert.equal(after.plan[0].closed, true);
+  assert.equal((await kim('/registration' + day, 'PUT', { status: 'submitted', entries: [{ ...entries[0], lane: 2 }] })).status, 409);
+  await login(state, '9002');
+  assert.equal((await state('/proxy' + day, 'POST', { number: '1002', entries: [{ ...entries[0], lane: 2 }] })).status, 200);
+});
 
 test('LM and BM references separate scoring, limits, target counts and dates', () => {
   const lm = ruleProfile({ kind: 'Landesmeisterschaft', year: 2026 });
@@ -238,6 +391,42 @@ test('rule clearance protects publication, blocks only the disputed discipline a
   assert.equal((await register('lg')).status, 200);
 });
 
+test('an announcement can set fixed birth years, a class programme, a fee and its own source', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), alex = client(), kim = client();
+  await Promise.all([login(admin, '9003'), login(alex, '1001'), login(kim, '1002', '1970-01-01')]);
+  const { data } = await admin('/copy', 'POST', { date: '2027-06-27', place: 'Test', title: 'Eigene Ausschreibung', kind: 'Landesmeisterschaft' });
+  const day = `?event=${data.eventId}`;
+  const config = reviewed(data);
+  const discipline = config.disciplines.find(({ id }) => id === 'lg');
+  discipline.reference = 'Testausschreibung 2027, Abschnitt 3';
+  const cohort = { name: 'Jahrgangsklasse', birthYears: { from: 1980, to: 1990 }, blocks: 4, size: 5, fee: 0 };
+  discipline.classes = [cohort, { name: 'Offene Altersklasse', min: 35, max: 37 }];
+  const save = () => admin('/config' + day, 'PUT', config);
+  assert.match((await save()).data.error, /überschneiden/);
+  discipline.classes.pop();
+  cohort.birthYears.to = 1979;
+  assert.match((await save()).data.error, /Geburtsjahrgänge/);
+  cohort.birthYears.to = 1990;
+  assert.equal((await save()).status, 200);
+
+  const plan = (await alex('/state' + day)).data;
+  const qualification = plan.qualifications.lg;
+  assert.equal(plan.eligibleClasses.lg, cohort.name);
+  assert.deepEqual(qualification.birthYears, cohort.birthYears);
+  assert.equal(qualification.reference, discipline.reference);
+  assert.equal(qualification.program.size, 5);
+  assert.equal(qualification.program.blocks, 4);
+  assert.equal(qualification.fee, 0);
+  assert.equal((await kim('/state' + day)).data.eligibleClasses.lg, null);
+  const registration = await alex('/registration' + day, 'PUT', {
+    status: 'draft', entries: [{ slotId: 'lg-0900', lane: 1, teamRequested: false }],
+  });
+  assert.equal(registration.status, 200);
+  assert.equal(registration.data.registrations['1001'].entries[0].program.size, 5);
+  assert.notEqual((await alex('/state')).data.eligibleClasses.lg, cohort.name);
+});
+
 test('a rule supplement checks the actual starts and requires fresh individual club review without losing reservations', async (t) => {
   const { client, login } = await setup(t);
   const admin = client(), member = client(), club = client(), state = client();
@@ -274,6 +463,8 @@ test('club proposal, release, replacement and results span both championship day
   const copy = await admin('/copy', 'POST', { date: '2026-09-13', place: 'Test', title: 'Tag 2', sameSeries: true });
   const other = `?event=${copy.data.eventId}`;
   assert.equal((await admin('/config' + other, 'PUT', reviewed(copy.data))).status, 200);
+  const archiveChampionship = { scope: 'championship' };
+  assert.equal((await admin('/archive' + other, 'POST', archiveChampionship)).status, 409);
   const slotId = 'gk-l3-1100';
   const add = async (number, lane, teamRequested = true) => {
     const saved = await club('/proxy' + other, 'POST', { number, entries: [{ slotId, lane, teamRequested }] });
@@ -360,6 +551,14 @@ test('club proposal, release, replacement and results span both championship day
   const audit = (await admin('/state')).data.audit[0];
   assert.equal(audit.reason, 'Nachprüfung');
   assert.equal(audit.publication.events.length, 2);
+  assert.equal((await state.finish(other, decision)).status, 200);
+  assert.equal((await state('/archive' + other, 'POST', archiveChampionship)).status, 403);
+  const archived = await admin('/archive' + other, 'POST', archiveChampionship);
+  assert.equal(archived.status, 200);
+  assert.ok(archived.data.events.filter(({ series }) => series === archived.data.series).every((day) => day.archived));
+  assert.ok(archived.data.events.filter(({ series }) => series !== archived.data.series).every((day) => !day.archived));
+  assert.equal((await lea('/download/awards' + other + '&kind=Mannschaft')).status, 200);
+  assert.equal((await lea('/download/invoice')).status, 200);
 });
 
 test('live results cross club boundaries, hide unfinished scores, and reject outdated approval', async (t) => {
@@ -499,6 +698,176 @@ test('check-in, no-show correction, range handover and scoring share one revisio
   assert.equal(after.evaluated, true);
   assert.equal(after.series, undefined);
   assert.equal((await member('/state')).data.registrations['1001'].entries[0].handedOver, undefined);
+});
+
+test('outages block new bookings and release until a reserved start has a valid replacement', async (t) => {
+  const { client, login } = await setup(t);
+  const member = client(), other = client(), club = client(), state = client(), control = client(), scorer = client();
+  await Promise.all([login(member, '1001'), login(other, '1002', '1970-01-01'), login(club, '9001'),
+    login(state, '9002'), login(control, '9005'), login(scorer, '9007')]);
+  const book = (user, lane) => user('/registration', 'PUT', {
+    status: 'submitted', entries: [{ slotId: 'lg-0900', lane, teamRequested: false }],
+  });
+  const initial = await book(member, 1);
+  assert.equal(initial.status, 200);
+  const entry = initial.data.registrations['1001'].entries[0];
+  const range = initial.data.config.disciplines.find(({ id }) => id === 'lg').range;
+  assert.equal((await club('/review', 'POST', { number: '1001', confirm: true })).status, 200);
+  const outage = { scope: 'range', range, lane: 1, start: 540, end: 550, reason: 'Technischer Defekt',
+    affected: [`${entry.startNumber}:0`] };
+  assert.equal((await member('/outage', 'POST', outage)).status, 403);
+  assert.equal((await state('/outage', 'POST', { ...outage, affected: [] })).status, 409);
+  const blocked = await state('/outage', 'POST', outage);
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.data));
+  assert.equal(blocked.data.planBlocked, 1);
+  assert.equal((await member('/state')).data.events.find(({ id }) => id === 'main').hasOutage, true);
+  assert.equal((await state('/release', 'POST', {})).status, 409);
+  assert.match((await book(other, 1)).data.error, /gesperrt/);
+  const search = await state('/replacement', 'POST', { startNumber: entry.startNumber });
+  assert.equal(search.status, 200);
+  const replacement = search.data.options.find(({ nextSlot }) => nextSlot === entry.slotId);
+  assert.ok(replacement && replacement.lane !== 1);
+  const moved = await state('/move', 'POST', { number: '1001', slotId: entry.slotId, revision: search.data.revision, ...replacement });
+  assert.equal(moved.status, 200, JSON.stringify(moved.data));
+  assert.equal(moved.data.planBlocked, 0);
+  assert.equal(moved.data.registrations['1001'].entries[0].startNumber, entry.startNumber);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  const before = (await member('/state')).data.registrations['1001'];
+  assert.equal(before.entries[0].cardVersion, 2);
+  assert.equal((await member('/download/cards')).status, 200);
+  const halt = await state('/outage', 'POST', { scope: 'day', reason: 'Termin fällt aus', affected: [`${entry.startNumber}:1`] });
+  assert.equal(halt.status, 200, JSON.stringify(halt.data));
+  assert.equal((await member('/state')).data.plan[0].closed, true);
+  assert.equal((await member('/download/cards')).status, 404);
+  const id = { number: '1001', slotId: replacement.nextSlot, startNumber: entry.startNumber, revision: 1 };
+  const check = { ...id, present: true, checked: true };
+  assert.equal((await control('/control', 'POST', { ...check, cardVersion: 2 })).status, 409);
+  const desk = { ...id, station: 'Probe', desk: 'probe', action: 'open' };
+  assert.equal((await scorer('/reserve', 'POST', desk)).status, 409);
+  assert.deepEqual((await member('/state')).data.registrations['1001'], before);
+  const dayOutage = halt.data.outages.find((item) => !item.range);
+  assert.equal((await state('/outage', 'POST', { id: dayOutage.id, reason: 'Termin findet statt', affected: [`${entry.startNumber}:1`] })).status, 200);
+  assert.equal((await member('/download/cards')).status, 200);
+  assert.equal((await control('/control', 'POST', { ...check, cardVersion: 1 })).status, 409);
+  assert.equal((await control('/control', 'POST', { ...check, cardVersion: 2 })).status, 200);
+  assert.equal((await state('/outage', 'POST', { scope: 'day', reason: 'Termin fällt aus', affected: [`${entry.startNumber}:2`] })).status, 409);
+});
+
+test('a same-series replacement keeps its card identity and credits only the cancelled invoiced starts', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), state = client(), club = client(), member = client(), cash = client();
+  await Promise.all([[admin, '9003'], [state, '9002'], [club, '9001'], [member, '1001'], [cash, '9008']]
+    .map(([account, number]) => login(account, number)));
+  const copy = await admin('/copy', 'POST', { date: '2026-09-06', title: 'Ersatztermin', place: 'Ersatzort', sameSeries: true });
+  assert.equal(copy.status, 200);
+  const target = `?event=${copy.data.eventId}`;
+  assert.equal((await admin('/config' + target, 'PUT', reviewed(copy.data))).status, 200);
+  const booked = await member('/registration', 'PUT', { status: 'submitted',
+    entries: ['lg-0900', 'lp-1100'].map((slotId) => ({ slotId, lane: 3, teamRequested: false })) });
+  assert.equal(booked.status, 200);
+  const [moved, remaining] = booked.data.registrations['1001'].entries;
+  assert.equal((await club('/review', 'POST', { number: '1001', confirm: true })).status, 200);
+  assert.equal((await state('/release', 'POST', {})).status, 200);
+  const invoice = () => member('/state').then(({ data }) => data.registrations['1001'].invoice);
+  const original = await invoice();
+  const pay = (status, version, amount) => cash('/payment', 'POST', { status, version, amount, number: '1001', reason: 'Beleg' });
+  assert.equal((await pay('paid', 0)).status, 200);
+  const halt = (query, affected) => state('/outage' + query, 'POST', { scope: 'day', affected, reason: 'Halle geschlossen' });
+  const out = await halt('', [`${moved.startNumber}:0`, `${remaining.startNumber}:0`]);
+  assert.equal(out.status, 200);
+  const replacement = await state('/replacement', 'POST', { startNumber: moved.startNumber });
+  assert.equal(replacement.status, 200);
+  const option = replacement.data.options.find(({ targetEvent }) => targetEvent === copy.data.eventId);
+  assert.ok(option, JSON.stringify(replacement.data));
+  const request = { ...option, number: '1001', slotId: moved.slotId, revision: replacement.data.revision };
+  assert.equal((await state('/move', 'POST', { ...request, revision: 1 })).status, 409);
+  const result = await state('/move', 'POST', request);
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  const destination = (await member('/state' + target)).data.registrations['1001'];
+  assert.equal(destination.entries[0].startNumber, moved.startNumber);
+  assert.equal(destination.entries[0].cardVersion, 2);
+  assert.equal(destination.invoice, undefined);
+  assert.equal((await member('/download/cards' + target)).status, 200);
+  assert.equal((await member('/download/cards')).status, 404);
+  const cancel = (query, outage, affected) => state('/cancel-day' + query, 'POST', { id: outage.id, affected, reason: 'Endgültige Absage' });
+  assert.equal((await cancel('', out.data.outages[0], [])).status, 409);
+  assert.equal((await cancel('', out.data.outages[0], [`${remaining.startNumber}:0`])).status, 200);
+  const partial = await invoice();
+  assert.equal(partial.number, original.number);
+  assert.equal(partial.amount, original.amount);
+  assert.equal(partial.refund, remaining.fee);
+  assert.equal(partial.billed, moved.fee);
+  assert.equal(partial.credits[0].lines[0].startNumber, remaining.startNumber);
+  assert.equal((await member(`/download/credit?number=1001&credit=${partial.credits[0].number}`)).status, 200);
+  assert.equal((await state('/outage', 'POST', { id: out.data.outages[0].id, reason: 'Aufheben', affected: [] })).status, 409);
+  assert.equal((await pay('refund', 1, remaining.fee)).status, 200);
+  const second = await halt(target, [`${moved.startNumber}:1`]);
+  assert.equal(second.status, 200);
+  assert.equal((await cancel(target, second.data.outages[0], [`${moved.startNumber}:1`])).status, 200);
+  assert.equal((await cancel(target, second.data.outages[0], [`${moved.startNumber}:1`])).status, 409);
+  assert.equal((await invoice()).refund, moved.fee);
+  assert.equal((await invoice()).credits.length, 2);
+  assert.equal((await member('/download/invoice')).status, 200);
+  assert.equal((await member('/download/cards' + target)).status, 404);
+});
+
+test('the waitlist reserves nothing and a reopened stand goes to the first wish', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), state = client(), alex = client(), kim = client();
+  await Promise.all([[admin, '9003'], [state, '9002'], [alex, '1001'], [kim, '1002', '1970-01-01']]
+    .map((args) => login(...args)));
+  const { config } = (await admin('/state')).data;
+  const slot = config.slots.find(({ id }) => id === 'lg-0900');
+  config.slots = config.slots.filter(({ disciplineId, id }) => disciplineId !== 'lg' || id === slot.id);
+  assert.equal((await admin('/config', 'PUT', config)).status, 200);
+  const out = await state('/outage', 'POST', { scope: 'range', range: config.disciplines[0].range, lane: null,
+    start: 540, end: 585, reason: 'Wartung', affected: [] });
+  assert.equal(out.status, 200);
+  const join = { action: 'join', discipline: 'lg', weapon: '', teamRequested: false };
+  const first = await alex('/waitlist', 'POST', join);
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.data.registrations, {});
+  assert.equal((await alex('/waitlist', 'POST', join)).status, 409);
+  const second = await kim('/waitlist', 'POST', join);
+  assert.equal(second.status, 200);
+  assert.equal(second.data.waitlist.length, 1);
+  assert.equal(second.data.waitlist[0].position, 2);
+  assert.equal((await state('/outage', 'POST', { id: out.data.outages[0].id, reason: 'Behoben', affected: [] })).status, 200);
+  const [head, tail] = (await state('/state')).data.waitlist;
+  assert.equal((await kim('/registration', 'PUT', { status: 'submitted',
+    entries: [{ slotId: slot.id, lane: 1, teamRequested: false }] })).status, 409);
+  assert.equal((await state('/waitlist/options', 'POST', { id: tail.id })).status, 409);
+  const { option } = (await state('/waitlist/options', 'POST', { id: head.id })).data;
+  assert.ok(option);
+  const booking = await state('/waitlist', 'POST', { id: head.id, action: 'assign', ...option });
+  assert.equal(booking.status, 200, JSON.stringify(booking.data));
+  assert.equal(booking.data.registrations['1001'].status, 'submitted');
+  assert.equal(booking.data.registrations['1001'].entries[0].lane, option.lane);
+  assert.equal(booking.data.waitlist[0].position, 1);
+  assert.equal((await kim('/waitlist', 'POST', { action: 'remove', id: tail.id })).status, 200);
+  assert.equal((await state('/state')).data.waitlist.length, 0);
+});
+
+test('connection time and class duration are used together in booking validation', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), member = client();
+  await Promise.all([login(admin, '9003'), login(member, '1001')]);
+  const { config } = (await admin('/state')).data;
+  config.disciplines[0].classes.forEach((rule) => { rule.duration = 20; });
+  config.disciplines[1].range = 'Nebenhalle';
+  config.slots = config.slots.filter(({ id }) => id !== 'lp-1000');
+  config.slots.find(({ id }) => id === 'lp-0900').minutes = 570;
+  config.event.travel = 5;
+  const route = { fromPlace: config.event.place, fromRange: config.disciplines[0].range,
+    toPlace: config.event.place, toRange: 'Nebenhalle', minutes: 11 };
+  config.event.routes = [route];
+  assert.equal((await admin('/config', 'PUT', config)).status, 200);
+  const submit = () => member('/registration', 'PUT', { status: 'submitted',
+    entries: ['lg-0900', 'lp-0900'].map((slotId) => ({ slotId, lane: 1, teamRequested: false })) });
+  assert.match((await submit()).data.error, /Wegezeit/);
+  route.minutes = 10;
+  assert.equal((await admin('/config', 'PUT', config)).status, 200);
+  assert.equal((await submit()).status, 200);
 });
 
 test('device CSV: exact tenths, matching, duplicate groups and invalid shot data', () => {
@@ -950,7 +1319,7 @@ test('season workflow: copies, scoped reservations, team scores, live rankings a
       assert.equal((await state('/publish' + day, 'POST', { stage: 'preliminary' })).status, 200);
       assert.equal((await state.finish(day)).status, 409);
     }
-    assert.equal((await admin.score({ ...body, targets: number }, day)).status, 200);
+    assert.equal((await admin.score({ ...body, targets: number, cardVersion: moved[number].entries[0].cardVersion }, day)).status, 200);
     assert.equal((await admin('/result' + day, 'POST', { ...body, series: [0, 0] })).status, 409);
   }
   const tables = (await alex('/state' + day)).data.standings;
@@ -1008,7 +1377,25 @@ test('configured control, travel and handover keep starts apart and definitions 
   assert.equal((await submit('lp-1100', 'A')).status, 200);
 });
 
-test('mail access requires a fresh one-time code and disables test logins and reset', async (t) => {
+test('demo shortcuts sign in to the seeded accounts and return after logout', async (t) => {
+  const { client } = await setup(t, 'season');
+  const browser = client();
+  const { demoLogins } = (await browser('/state')).data;
+  assert.deepEqual(demoLogins.map(({ number }) => number).sort(), [
+    '1001', '1002', '1003', '1004', '1006', '9001', '9002', '9003', '9004', '9005', '9006', '9007', '9008',
+  ]);
+  for (const { number, birthDate, role } of demoLogins) {
+    const signedIn = await browser('/login', 'POST', { number, birthDate });
+    assert.equal(signedIn.data.session.number, number);
+    assert.equal(signedIn.data.session.role, role);
+    assert.equal(signedIn.data.demoLogins, undefined);
+    const signedOut = await browser('/logout', 'POST', {});
+    assert.equal(signedOut.data.session, null);
+    assert.deepEqual(signedOut.data.demoLogins, demoLogins);
+  }
+});
+
+test('mail access: bootstrap login, verified account activation, secure password recovery and revocation', async (t) => {
   const messages = [];
   const mail = { admin: { role: 'admin', number: '888', birthDate: '1980-01-01', email: 'admin@example.org' },
     send: async (...args) => messages.push(args) };
@@ -1018,26 +1405,129 @@ test('mail access requires a fresh one-time code and disables test logins and re
   assert.equal(messages.length, 0);
   const anonymous = (await admin('/state')).data;
   assert.equal(anonymous.config, undefined);
+  assert.equal(anonymous.demoLogins, undefined);
   assert.deepEqual(anonymous.events, []);
   assert.equal((await admin('/announcement')).status, 401);
-  assert.equal((await login(admin, '888')).data.challenge, true);
+  const challenge = await login(admin, '888');
+  assert.equal(challenge.data.challenge, true);
+  for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict']) assert.match(challenge.headers.get('set-cookie'), new RegExp(flag));
   const code = messages[0][2].match(/\d{6}/)[0];
   const payload = { number: '888', birthDate: '1980-01-01', code };
+  const other = client();
+  assert.deepEqual((await login(other, '888')).data, challenge.data);
+  assert.equal(messages.length, 1);
+  for (let i = 0; i < 5; i++) assert.equal((await other('/login', 'POST', payload)).status, 401);
   assert.equal((await admin('/login', 'POST', payload)).data.session.role, 'admin');
   assert.equal((await admin('/reset', 'POST', {})).status, 403);
   assert.equal((await client()('/login', 'POST', payload)).status, 401);
   const member = { ...initialDemo.members[0], email: 'alex@example.org' };
   assert.equal((await admin('/members', 'POST', [member])).status, 200);
   const alex = client();
-  await login(alex, '1001');
+  const activation = { number: '1001', birthDate: member.birthDate, email: 'ALEX@example.org' };
+  await login(alex, activation.number);
+  assert.equal(messages.length, 1);
+  await alex('/account/activate', 'POST', activation);
   const memberCode = messages.at(-1)[2].match(/\d{6}/)[0];
-  assert.equal((await alex('/login', 'POST', { ...payload, number: '1001', code: memberCode })).data.session.role, 'member');
-  await login(client(), '1001');
-  const pending = messages.at(-1)[2].match(/\d{6}/)[0];
+  assert.equal((await other('/account/activate', 'POST', { ...activation, code: memberCode })).status, 401);
+  assert.equal((await alex('/account/activate', 'POST', { ...activation, code: memberCode })).data.setPassword, true);
+  const password = 'ein langer gelber Merksatz';
+  assert.equal((await alex('/account/password', 'POST', { password: 'kurz' })).status, 400);
+  assert.equal((await alex('/account/password', 'POST', { password })).data.passwordSaved, true);
+  assert.equal((await alex('/account/password', 'POST', { password })).status, 401);
+  assert.equal((await alex('/account/sign-in', 'POST', { email: activation.email, password })).data.session.role, 'member');
+  const alexAdminView = (await admin('/state')).data.members.find(({ number }) => number === '1001');
+  assert.equal(alexAdminView.accountEmail, 'alex@example.org');
+  assert.equal(alexAdminView.account, undefined);
+  const secondBrowser = client();
+  const reset = { email: member.email };
+  await secondBrowser('/account/recover', 'POST', reset);
+  const resetCode = messages.at(-1)[2].match(/\d{6}/)[0];
+  assert.equal((await secondBrowser('/account/recover', 'POST', { ...reset, code: resetCode })).data.setPassword, true);
+  const newPassword = 'ein neuer grüner Merksatz';
+  assert.equal((await secondBrowser('/account/password', 'POST', { password: newPassword })).data.passwordSaved, true);
+  assert.equal((await alex('/state')).data.session, null);
+  assert.equal((await alex('/account/sign-in', 'POST', { ...reset, password })).status, 401);
+  assert.equal((await alex('/account/sign-in', 'POST', { ...reset, password: newPassword })).data.session.role, 'member');
   assert.equal((await admin('/access', 'POST', { number: '1001', email: member.email, role: 'disabled' })).status, 200);
   assert.equal((await alex('/state')).data.session, null);
   assert.equal((await admin('/access', 'POST', { number: '1001', email: member.email, role: 'member' })).status, 200);
-  assert.equal((await alex('/login', 'POST', { ...payload, number: '1001', code: pending })).status, 401);
+  assert.equal((await admin('/logout', 'POST', {})).data.demoLogins, undefined);
+});
+
+test('a club can approve its own account requests; staff need an extra code and mail failure preserves registrations', async (t) => {
+  const outbox = [];
+  let rejectMail;
+  const mail = { admin: { role: 'admin', number: '888', birthDate: '1980-01-01', email: 'admin@example.org' },
+    send: async (to, subject, text) => {
+      if (rejectMail === subject) throw new Error('SMTP temporarily unavailable');
+      outbox.push({ to, subject, text });
+    } };
+  const { client, login } = await setup(t, 'standard', mail);
+  const admin = client(), club = client(), foreignClub = client(), member = client();
+  const password = 'ein langer gelber Merksatz';
+  const codeFor = (email) => outbox.findLast(({ to, text }) => to === email && text.startsWith('Dein Code:')).text.match(/\d{6}/)[0];
+  await login(admin, mail.admin.number);
+  await admin('/login', 'POST', { number: mail.admin.number, birthDate: mail.admin.birthDate, code: codeFor(mail.admin.email) });
+  const [alex, kim] = initialDemo.members;
+  const trustedClub = { ...alex, number: '1010', name: 'Vereinsschießwart', email: 'club@example.org' };
+  const otherClub = { ...kim, email: 'foreign@example.org' };
+  assert.equal((await admin('/members', 'POST', [{ ...alex, email: '' }, trustedClub, otherClub])).status, 200);
+  for (const [browser, person] of [[club, trustedClub], [foreignClub, otherClub]]) {
+    assert.equal((await admin('/access', 'POST', { number: person.number, role: 'club', email: person.email })).status, 200);
+    const identity = { number: person.number, birthDate: person.birthDate, email: person.email };
+    await browser('/account/activate', 'POST', identity);
+    assert.equal((await browser('/account/activate', 'POST', { ...identity, code: codeFor(person.email) })).data.setPassword, true);
+    await browser('/account/password', 'POST', { password });
+    assert.equal((await browser('/account/sign-in', 'POST', { email: person.email, password })).data.challenge, true);
+    assert.equal((await browser('/state')).data.session, null);
+    assert.equal((await browser('/account/sign-in', 'POST', { email: person.email, code: codeFor(person.email) })).data.session.role, 'club');
+  }
+  const identity = { number: alex.number, birthDate: alex.birthDate, email: 'privat@example.org' };
+  await member('/account/activate', 'POST', identity);
+  assert.equal((await member('/account/activate', 'POST', { ...identity, code: codeFor(identity.email) })).data.approvalPending, true);
+  assert.equal((await member('/account/password', 'POST', { password })).status, 401);
+  const [request] = (await club('/state')).data.activations;
+  assert.equal(request.email, identity.email);
+  assert.deepEqual((await foreignClub('/state')).data.activations, []);
+  const approval = { number: alex.number, id: request.id, action: 'approve' };
+  assert.equal((await foreignClub('/account/approval', 'POST', approval)).status, 403);
+  assert.equal((await club('/account/approval', 'POST', approval)).status, 200);
+  assert.equal((await club('/account/approval', 'POST', approval)).status, 409);
+  await member('/account/activate', 'POST', identity);
+  assert.equal((await member('/account/activate', 'POST', { ...identity, code: codeFor(identity.email) })).data.setPassword, true);
+  assert.equal((await member('/account/password', 'POST', { password })).status, 200);
+  assert.equal((await member('/account/sign-in', 'POST', { email: identity.email, password })).data.session.role, 'member');
+  const copy = await admin('/copy', 'POST', { title: 'Test-Landesmeisterschaft', place: 'Test', date: '2099-06-01', kind: 'Landesmeisterschaft' });
+  assert.equal(copy.status, 200);
+  const day = `?event=${copy.data.eventId}`;
+  assert.equal((await admin('/config' + day, 'PUT', reviewed(copy.data))).status, 200);
+  const entry = { slotId: copy.data.config.slots[0].id, lane: 1, teamRequested: false };
+  rejectMail = 'Wettkampfportal · Test-Landesmeisterschaft';
+  const reg = await member('/registration' + day, 'PUT', { status: 'submitted', entries: [entry] });
+  assert.equal(reg.status, 200, reg.data.error);
+  assert.equal(reg.data.registrations[alex.number].status, 'submitted');
+  assert.equal(reg.data.outgoingMail, undefined);
+  const queued = (await admin('/state' + day)).data.outgoingMail;
+  assert.ok(queued.some(({ to, subject }) => to === identity.email && subject === rejectMail));
+  assert.equal((await member('/mail/retry' + day, 'POST', { id: queued[0].id })).status, 403);
+});
+
+test('mail login limits incorrect codes per request and failed attempts per address', async (t) => {
+  const credentials = { number: '888', birthDate: '1980-01-01' };
+  let code;
+  const { client } = await setup(t, 'standard', {
+    admin: { ...credentials, role: 'admin', email: 'admin@example.org' },
+    send: async (_to, _subject, text) => { code = text.match(/\d{6}/)[0]; },
+  });
+  const browser = client();
+  await browser('/login', 'POST', credentials);
+  const wrong = code === '100000' ? '100001' : '100000';
+  for (let i = 0; i < 5; i++) assert.equal((await browser('/login', 'POST', { ...credentials, code: wrong })).status, 401);
+  assert.equal((await browser('/login', 'POST', { ...credentials, code })).status, 401);
+  for (let i = 0; i < 6; i++) assert.equal((await browser('/login', 'POST', { ...credentials, code: wrong })).status, 401);
+  const blocked = await browser('/login', 'POST', { ...credentials, code: wrong });
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get('retry-after')) > 0);
 });
 
 test('legacy migration and review expiry keep confirmed bookings and reopen pending reservations', () => {
@@ -1125,6 +1615,144 @@ test('a new BM requires final LM participation and qualification in each discipl
   assert.equal((await club('/proxy-disciplines' + day + '&number=1002')).status, 403);
   assert.equal((await registration(lea, 'gk-l2-0900')).status, 200);
   assert.equal((await admin('/state' + day)).data.source, 'lm-siegen');
+});
+
+test('only an explicitly approved preliminary LM individual result qualifies and a correction reopens the check', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), state = client(), club = client(), lea = client();
+  await Promise.all([login(admin, '9003'), login(state, '9002'), login(club, '9001'), login(lea, '1003', '1994-01-01')]);
+  const lm = '?event=lm-siegen';
+  const { data: copy } = await admin('/copy', 'POST', {
+    title: 'BM Vorläufig', place: 'Test', date: '2026-09-20', kind: 'Bundesmeisterschaft',
+  });
+  const bm = `?event=${copy.eventId}`;
+  for (const rule of copy.config.disciplines.find((d) => d.id === 'gk-l2').classes) {
+    rule.minimum = 180;
+    delete rule.teamMinimum;
+  }
+  assert.equal((await admin('/config' + bm, 'PUT', reviewed(copy))).status, 200);
+  const candidates = async () => (await admin('/state' + bm)).data.preliminaryResults;
+  const input = (r, approved = true) => ({
+    number: r.number, revision: r.revision, publicationRevision: r.publicationRevision, approved, reason: 'Beschluss der Wettkampfleitung',
+  });
+  const lmStart = (await candidates()).find((r) => r.name === 'Lea Muster');
+  const registration = () => lea('/registration' + bm, 'PUT', {
+    status: 'submitted', entries: [{ slotId: 'gk-l2-0900', lane: 1, teamRequested: false }],
+  });
+  assert.equal((await registration()).status, 409);
+  assert.equal((await club('/preliminary-proof' + bm, 'POST', input(lmStart))).status, 403);
+  assert.equal((await admin('/preliminary-proof' + bm, 'POST', input(lmStart))).status, 200);
+  assert.equal((await registration()).status, 200);
+  assert.equal((await club('/review' + bm, 'POST', { number: '1003', confirm: true })).status, 200);
+  const slot = (await admin('/state' + lm)).data.registrations['1003'].entries[0].slotId;
+  assert.equal((await admin.score({ number: '1003', slotId: slot, present: true, checked: true, absent: false,
+    series: [92, 91], targets: '', reason: 'Ergebnis korrigiert' }, lm)).status, 200);
+  const snapshot = async () => (await lea('/state' + bm)).data;
+  const changed = await snapshot();
+  assert.equal(changed.registrations['1003'].status, 'confirmed');
+  assert.equal(changed.registrations['1003'].entries[0].qualificationPending, true);
+  assert.equal(changed.qualifications['gk-l2'].passed, false);
+  assert.equal((await state('/release' + bm, 'POST', {})).status, 409);
+  assert.equal((await admin('/preliminary-proof' + bm, 'POST', input(lmStart))).status, 409);
+  const corrected = (await candidates()).find((r) => r.number === lmStart.number);
+  assert.equal((await admin('/preliminary-proof' + bm, 'POST', input(corrected))).status, 200);
+  assert.equal((await snapshot()).registrations['1003'].entries[0].qualificationPending, undefined);
+  assert.equal((await state('/release' + bm, 'POST', {})).status, 200);
+  assert.equal((await admin('/preliminary-proof' + bm, 'POST', input(corrected, false))).status, 200);
+  assert.equal((await snapshot()).registrations['1003'].entries[0].qualificationPending, true);
+});
+
+test('LM attendance is separate from scores and requires the verified route for the member organization', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), club = client(), alex = client(), kim = client();
+  await Promise.all([login(admin, '9003'), login(club, '9001'), login(alex, '1001'), login(kim, '1002', '1970-01-01')]);
+  const add = async (kind, name, parent) => {
+    const result = await admin('/organization', 'POST', { kind, name, parent });
+    assert.equal(result.status, 200);
+    return result.data.organizations.find((org) => org.name === name).id;
+  };
+  const land = await add('land', 'Westfalen-Lippe', 'bund');
+  const district = await add('district', 'Testkreis', land);
+  await add('club', 'Muster-Kameradschaft', district);
+  await add('club', 'Beispiel-Schützenverein', land);
+  const { data: copy } = await admin('/copy', 'POST', {
+    title: 'LM Teilnahmebeleg', place: 'Test', date: '2026-07-18', kind: 'Landesmeisterschaft',
+  });
+  const event = `?event=${copy.eventId}`;
+  assert.equal((await admin('/config' + event, 'PUT', reviewed(copy))).status, 200);
+  const policy = { required: true, reason: 'Ausschreibung Ziff. 1 und 5' };
+  assert.equal((await club('/lm-participation' + event, 'POST', policy)).status, 403);
+  assert.equal((await admin('/lm-participation' + event, 'POST', policy)).status, 200);
+  const entry = (lane) => ({ status: 'submitted', entries: [{ slotId: 'gk-l2-0900', lane, teamRequested: false }] });
+  const enroll = (account, lane) => account('/registration' + event, 'PUT', entry(lane));
+  assert.match((await enroll(alex, 1)).data.error, /Teilnahme|Vorwettkampf/);
+  assert.equal((await club('/proxy' + event, 'POST', { number: '1001', entries: entry(1).entries })).status, 409);
+  const proof = { disciplineId: 'gk-l2', score: null, approved: true, reason: 'Ergebnisliste Nr. 1' };
+  const save = (number, participation) => admin('/qualification' + event, 'POST', { ...proof, number, participation });
+  assert.equal((await save('1001')).status, 200);
+  assert.equal((await enroll(alex, 1)).status, 409);
+  assert.equal((await save('1001', { date: '2026-06-07', route: 'authorized' })).status, 400);
+  const regular = { date: '2026-06-07', route: 'regular', authority: 'Schießwart, bestätigte Ergebnisliste' };
+  const circle = await save('1001', regular);
+  assert.equal(circle.status, 200);
+  assert.equal(circle.data.lmParticipation.proofs['1001']['gk-l2'].organizer, 'Testkreis');
+  const independent = await save('1002', regular);
+  assert.equal(independent.status, 200);
+  assert.equal(independent.data.lmParticipation.proofs['1002']['gk-l2'].level, 'Kreisfreie Vereinsmeisterschaft');
+  assert.equal((await enroll(alex, 1)).status, 200);
+  assert.equal((await enroll(kim, 2)).status, 200);
+  assert.equal((await admin('/lm-participation' + event, 'POST', { ...policy, required: false })).status, 409);
+});
+
+test('club reporting records the actual equipment count and marks it stale when the roster changes', async (t) => {
+  const { client, login } = await setup(t);
+  const admin = client(), alex = client(), lea = client(), club = client(), other = client(), state = client();
+  await login(admin, '9003');
+  assert.equal((await admin('/members', 'POST', [{ number: '1010', name: 'Lea', birthDate: '1994-01-01',
+    street: 'Weg 1', postalCode: '33330', city: 'Test', club: 'Muster-Kameradschaft', division: 'w' }])).status, 200);
+  await Promise.all([login(alex, '1001'), login(lea, '1010', '1994-01-01'), login(club, '9001'),
+    login(other, '9004'), login(state, '9002')]);
+  const enroll = (account, slotId, lane) => account('/registration', 'PUT', {
+    status: 'submitted', entries: [{ slotId, lane, teamRequested: false, weapon: 'VEREIN-1' }],
+  });
+  assert.equal((await enroll(alex, 'lg-0900', 1)).status, 200);
+  const report = async () => (await club('/state')).data.clubReports[0];
+  const { version, disciplines } = await report();
+  const { id, roster } = disciplines[0];
+  const input = { version, counts: [{ id, roster, count: 1 }],
+    contact: { name: 'Rückkontakt', phone: '+49 12345', email: 'kontakt@example.org' } };
+  assert.equal((await other('/club-report', 'POST', input)).status, 400);
+  assert.equal((await club('/club-report', 'POST', input)).status, 200);
+  assert.equal((await enroll(lea, 'lg-1100', 3)).status, 200);
+  const changed = await report();
+  assert.equal(changed.disciplines[0].starts, 2);
+  assert.equal(changed.disciplines[0].shared, 1);
+  assert.equal(changed.disciplines[0].stale, true);
+  assert.equal((await club('/club-report', 'POST', { ...input, version: changed.version })).status, 409);
+  input.version = changed.version;
+  input.counts[0].roster = changed.disciplines[0].roster;
+  assert.equal((await club('/club-report', 'POST', input)).status, 200);
+  assert.equal((await state('/state')).data.clubReports[0].disciplines[0].count, 1);
+  assert.equal((await alex('/state')).data.clubReports, undefined);
+  assert.deepEqual((await other('/state')).data.clubReports, []);
+});
+
+test('a championship collects one optional king-shooting request per member across venues', async (t) => {
+  const { client, login } = await setup(t, 'season');
+  const admin = client(), alex = client(), club = client(), other = client();
+  await Promise.all([login(admin, '9003'), login(alex, '1001'), login(club, '9001'), login(other, '9004')]);
+  const anotherDay = '?event=2026-09-05';
+  const request = (account, day, requested, number = '1001') => account('/king-interest' + day, 'POST', { number, requested });
+  assert.equal((await request(alex, '', true)).status, 409);
+  assert.equal((await admin('/king-setup', 'POST', { enabled: true, reason: 'Beschluss der Wettkampfleitung' })).status, 200);
+  assert.equal((await request(alex, '', true)).status, 200);
+  assert.equal((await request(alex, anotherDay, true)).status, 200);
+  assert.equal((await alex('/state' + anotherDay)).data.kingInterest.requested, true);
+  assert.deepEqual((await club('/state')).data.kingInterest.entries.map((m) => m.number), ['1001']);
+  assert.equal((await request(other, anotherDay, false)).status, 409);
+  assert.equal((await request(club, anotherDay, false)).status, 200);
+  assert.equal((await alex('/state')).data.kingInterest.requested, false);
+  assert.equal((await alex('/state?event=lm-siegen')).data.kingInterest, undefined);
 });
 
 test('club transfer preserves historical awards and redirects new registrations and club permissions', async (t) => {

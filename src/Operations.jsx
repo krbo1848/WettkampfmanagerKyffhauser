@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { decisions, modes, programLabel } from './scoring';
+import { decisions, formatRings, modes, programLabel } from './scoring';
 import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
-import { formatDate, formatFee, formatTime, resolveEntry, statusLabels } from './demo';
+import { formatDate, formatFee, formatTime, registrationPeriod, resolveEntry, startOutage, statusLabels } from './demo';
 import { balance, cents } from './billing';
 import { statement } from './statement';
 import DisciplineGuide from './DisciplineGuide';
+import StandPlanning, { outageTitle, WaitingList } from './StandPlanning';
 
 export function download(demo, kind, extra = {}) {
   return `/api/download/${kind}?${new URLSearchParams({ event: demo.eventId, ...extra })}`;
@@ -31,7 +32,45 @@ export function championshipGroups(demo) {
     id: day.series, name: day.title, year: Number(day.date.slice(0, 4)),
   }])).values()];
   return championships.map((c) => ({ ...c, days: days.filter((d) => d.series === c.id) }))
+    .filter(({ days }) => days.length)
     .sort((a, b) => b.year - a.year || a.days[0].date.localeCompare(b.days[0].date));
+}
+
+export const inEventArchive = (day) => day.archived || day.cancelled || day.publication === 'final';
+
+export function EventArchive({ demo, selectDay, command, busy }) {
+  const admin = demo.session.role === 'admin';
+  const groups = championshipGroups(demo).filter(({ days }) => days.some(inEventArchive));
+  return <>
+    <div className="page-heading"><div><h1>Wettkampfarchiv</h1>
+      <p>Abgeschlossene, abgesagte und archivierte Wettkampftage, nach Meisterschaft und Jahr geordnet.</p></div></div>
+    {!groups.length && <p className="notice">Im Archiv sind noch keine Wettkampftage.</p>}
+    {groups.map((group) => {
+      const days = group.days.filter(inEventArchive);
+      return <details className="panel spaced" key={group.id}>
+        <summary><strong>{group.name}</strong> · {group.year} · {days.length} {days.length === 1 ? 'Tag' : 'Tage'}</summary>
+        {days.map((day) => <div key={day.id} className="office-row">
+          <strong>{formatDate(day.date)} · {day.title}</strong>
+          <p>{day.place} · {day.archived ? 'Archiviert' : day.cancelled ? 'Abgesagt' : 'Endgültige Ergebnisse'}</p>
+          <div className="import-form">
+            {day.publication && <button className="secondary" disabled={busy} onClick={() => selectDay(day.id, 'results')}>Ergebnisse ansehen</button>}
+            {day.hasInvoice && <button className="text-button" disabled={busy} onClick={() => selectDay(day.id, 'invoice')}>Meine Rechnung</button>}
+            {(admin || demo.session.role === 'cashier') && <button className="text-button" disabled={busy}
+              onClick={() => selectDay(day.id, 'office')}>Wettkampfbüro / Abrechnung</button>}
+            {admin && <button className="text-button" disabled={busy}
+              onClick={() => selectDay(day.id, 'documentSettings')}>Unterlagen und Archivstatus</button>}
+          </div>
+        </div>)}
+        {admin && group.days.some((day) => !day.archived) && (group.days.every((day) => day.archiveReady)
+          ? <button className="secondary" disabled={busy} onClick={() => {
+            if (window.confirm(`${group.name}: Alle Wettkampftage archivieren? Ergebnisse und Unterlagen bleiben abrufbar.`)) {
+              command('/archive', { scope: 'championship' }, 'POST', days[0].id);
+            }
+          }}>Ganze Meisterschaft archivieren</button>
+          : <p>Die Meisterschaft hat noch offene Tage. Diese bleiben in der laufenden Übersicht.</p>)}
+      </details>;
+    })}
+  </>;
 }
 
 function AuditChange({ value }) {
@@ -41,42 +80,43 @@ function AuditChange({ value }) {
     {value.decision && ` · ${decisions[value.decision]}: ${value.note}`}</span>;
 }
 
-export function Calendar({ demo, command, selectDay }) {
+export function Calendar({ demo, command, selectDay, navigate, busy }) {
   const { event } = demo.config;
   const admin = demo.session?.role === 'admin';
-  const [message, setMessage] = useState('');
   const [target, setTarget] = useState('');
   const groups = championshipGroups(demo);
+  const currentGroups = championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   const selected = groups.find((c) => c.id === target);
   const active = groups.find((c) => c.id === demo.series);
   return <>
-    <div className="page-heading"><h1>Meisterschaften</h1></div>
-    {!admin && groups.map((group) => <section key={group.id} className="spaced">
+    <div className="page-heading"><h1>{admin ? 'Wettkampf anlegen' : 'Meisterschaften'}</h1></div>
+    {!admin && currentGroups.map((group) => <section key={group.id} className="spaced">
       <h2>{group.name}</h2>
       <div className="calendar-grid">{group.days.map((day) => (
         <button key={day.id} className="panel day" aria-pressed={day.id === demo.eventId} onClick={() => selectDay(day.id)}>
           <strong>{formatDate(day.date)} {day.archived && '· Archiv'}</strong>
           <h3>{day.title}</h3><p>{day.place}</p>
-          {day.reportUntil && <small>Meldeschluss {formatDate(day.reportUntil)}</small>}
+          {registrationPeriod(day) && <small>{registrationPeriod(day)}</small>}
           {day.status && <span className="status">{statusLabels[day.status]}</span>}
         </button>
       ))}</div>
     </section>)}
     {admin && <>
-      {demo.unpublished && <section className="panel spaced"><h2>{event.title}</h2><p>Dieser Termin ist noch ein Entwurf.</p>
-        <button className="button" onClick={() => selectDay(demo.eventId, 'configuration')}>Entwurf fortsetzen</button></section>}
       <section className="panel spaced">
-        <h2>Neuen Wettkampftag anlegen</h2>
-        <p>Vorlage: <strong>{event.title} · {formatDate(event.date)}</strong></p>
-        <p>Der Tag oben liefert nur die Vorlage für Disziplinen, Zeiten, Stände und Rechnungsdaten.</p>
+         <h2>{selected ? 'Weiteren Wettkampftag anlegen' : 'Neue Meisterschaft mit erstem Wettkampftag anlegen'}</h2>
+         <p>Erster Tag? Lass bei <strong>Gehört zu</strong> „Neue Meisterschaft“ stehen. Für einen zusätzlichen Tag wähle dort die bestehende Meisterschaft.</p>
+         <p>Aus der Vorlage oben werden Disziplinen, Zeiten, Stände und Rechnungsdaten übernommen.</p>
+         <p>Mit <strong>Als Entwurf anlegen und weiter</strong> startest du die Einrichtung. Mitglieder sehen den Termin erst nach der Veröffentlichung.</p>
         <form onSubmit={async (e) => {
           const values = data(e);
+          if (!selected && !values.title.trim()) values.title = values.name.trim();
           const next = await command('/copy', values);
-          if (next) selectDay(next.eventId, 'configuration');
+          if (next) navigate('configuration');
         }}>
           <label>Gehört zu <select name="championshipId" value={target} onChange={(e) => setTarget(e.target.value)}>
             <option value="">Neue Meisterschaft</option>
-            {groups.filter((c) => c.kind !== 'Sonstiger Wettkampf').map((c) => <option key={c.id} value={c.id} disabled={c.days.every((d) => d.archived) || c.days.some((d) => d.publication === 'final')}>
+             {groups.filter((c) => c.kind !== 'Sonstiger Wettkampf' && c.days.some((d) => !d.archived) &&
+               !c.days.some((d) => d.publication === 'final')).map((c) => <option key={c.id} value={c.id}>
               {c.year} · {c.name}</option>)}
           </select></label>
           {!selected ? <div className="fields">
@@ -86,14 +126,15 @@ export function Calendar({ demo, command, selectDay }) {
             </select></label>
           </div> : <p className="notice">Gemeinsame Wertung mit {selected.days.length} weiteren Terminen. Pro Person und Disziplin ist ein Start möglich.</p>}
           <div className="fields">
-            <label>Wettkampf am neuen Ort<input required name="title" placeholder="z. B. Landesmeisterschaft Siegen" /></label>
+            <label>Titel des Wettkampftags<input required={!!selected} name="title"
+              placeholder={selected ? 'z. B. Landesmeisterschaft Siegen' : 'Optional: übernimmt den Namen der Meisterschaft'} /></label>
             <label>Ort<input required name="place" defaultValue={event.place} /></label>
             <label>Neuer Wettkampftag<input required type="date" name="date" min={selected && `${selected.year}-01-01`} max={selected && `${selected.year}-12-31`} /></label>
           </div>
-          <button className="button">Als Entwurf anlegen und weiter</button>
+          <button className="button" disabled={busy}>Als Entwurf anlegen und weiter</button>
         </form>
       </section>
-      {groups.map((group) => <details className="panel spaced" key={group.id} open={group.id === demo.series}>
+       {currentGroups.map((group) => <details className="panel spaced" key={group.id} open={group.id === demo.series}>
         <summary>{group.name} · {group.days.length} {group.days.length === 1 ? 'Termin' : 'Termine'}</summary>
         {group.days.map((day) => <div key={day.id} className="office-row">
           <strong>{formatDate(day.date)} · {day.title}</strong><p>{day.place}{day.archived && ' · Archiv'}</p>
@@ -101,9 +142,21 @@ export function Calendar({ demo, command, selectDay }) {
             {day.unpublished ? 'Entwurf fortsetzen' : 'Einstellungen ansehen'}</button>
         </div>)}
       </details>)}
-      <StartContact demo={demo} command={command} />
-      <details className="panel spaced">
+       <button className="secondary" onClick={() => navigate('archive')}>Wettkampfarchiv öffnen</button>
+       <EventDocuments demo={demo} command={command} />
+      <AuditLog demo={demo} />
+    </>}
+  </>;
+}
+
+export function EventDocuments({ demo, command }) {
+  const { event } = demo.config;
+  const [message, setMessage] = useState('');
+  return <>
+    <StartContact demo={demo} command={command} />
+    <details className="panel spaced">
         <summary>Ausschreibung und Archiv · {event.title} · {formatDate(event.date)}</summary>
+        {demo.announcement && <p><a href={`/api/announcement?event=${demo.eventId}`}>Hinterlegte Ausschreibung (PDF)</a></p>}
         <form className="import-form" onSubmit={(e) => {
           const { file } = data(e);
           if (file.size > 5242880) return setMessage('Die PDF ist größer als 5 MB.');
@@ -120,14 +173,26 @@ export function Calendar({ demo, command, selectDay }) {
         <button className="text-button" onClick={() => {
           if (window.confirm(`${event.title} am ${formatDate(event.date)} ${demo.archived ? 'wieder öffnen' : 'archivieren'}?`)) command('/archive');
         }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
-      </details>
-      <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
+    </details>
+  </>;
+}
+
+export function AuditLog({ demo }) {
+  return <details className="panel"><summary>Änderungsprotokoll · letzte 50 Aktionen</summary>
         {demo.audit.map((item, i) => <div key={i} className="office-row">
           <strong>{auditLabels[item.action] ?? item.action} {item.subject}{item.startNumber && ` · Start ${item.startNumber}`}</strong>
           {item.device && <p>{item.device.label ?? demo.devices.find((d) => d.id === item.device.source)?.label}
             {item.device.source && ` · ${item.device.id} · ${item.device.manual ? 'Manuell zugeordnet' : 'Über Startnummer zugeordnet'}`}</p>}
           <p>{new Date(item.at).toLocaleString('de-DE')} · {item.actor} {roleNames[item.role]} · {demo.events.find((day) => day.id === item.event)?.title}</p>
-          {item.membership && <p>{item.membership.from} → {item.membership.to ?? 'Austritt'} · ab {formatDate(item.membership.effective)} · {item.membership.reason}</p>}
+           {item.membership && <p>{item.membership.from} → {item.membership.to ?? 'Austritt'} · ab {formatDate(item.membership.effective)} · {item.membership.reason}</p>}
+           {item.planning?.outage && <p>{item.planning.kind === 'reopen' ? 'Aufgehoben · ' : ''}{item.planning.kind === 'cancel'
+             ? 'Wettkampftag endgültig abgesagt' : outageTitle(item.planning)} · {item.planning.reason}
+             {!!item.planning.starts.length && ` · Starts ${item.planning.starts.join(', ')}`}</p>}
+           {item.planning?.kind === 'move' && item.after && <p>
+             {demo.events.find((day) => day.id === item.planning.from)?.title} · {item.before.slot} / Stand {item.before.lane} →
+             {' '}{demo.events.find((day) => day.id === item.planning.to)?.title} · {item.after.slot} / Stand {item.after.lane}</p>}
+           {item.planning?.credits?.length > 0 && <p>Gutschriften: {item.planning.credits.join(', ')}</p>}
+           {item.planning?.wish && <p>{item.planning.number} · {item.planning.kind === 'wait-assigned' ? 'Platz zugeteilt' : item.planning.reason}</p>}
           {item.publication && <>
             {item.publication.stage && <p>{item.publication.stage === 'final' ? 'Endgültig freigegeben' :
               item.publication.stage === 'internal' ? 'Ausgeblendet' : item.publication.from === 'final' ? 'Wiedereröffnet' : 'Live veröffentlicht'}
@@ -143,9 +208,7 @@ export function Calendar({ demo, command, selectDay }) {
             {item.targetsVerified && <p>Doppelte Scheibennummer geprüft.</p>}
           </> : item.series?.join(' / ')} {item.roles?.map((r) => roleNames[r] ?? r).join(', ')}
         </div>)}
-      </details>
-    </>}
-  </>;
+  </details>;
 }
 
 export function StartContact({ demo, command }) {
@@ -172,21 +235,50 @@ const auditLabels = {
   '/template': 'Urkundenvorlage geändert', '/statement': 'Kontoauszug gebucht',
   '/result-period': 'Ergebnisfristen festgelegt',
   '/copy': 'Termin angelegt', '/config': 'Wettkampf eingerichtet', '/result': 'Ergebnis gespeichert',
-  '/control': 'Kontrolle gespeichert', '/move': 'Start verschoben', '/access': 'Zugang geändert',
+  '/control': 'Kontrolle gespeichert', '/move': 'Start verschoben', '/outage': 'Standplan wegen Ausfall geändert', '/access': 'Zugang geändert',
   '/registration': 'Anmeldung gespeichert', '/review': 'Vereinsprüfung', '/release': 'Startplan freigegeben',
   '/withdraw': 'Anmeldung zurückgezogen', '/proxy': 'Stellvertretend angemeldet', '/publish': 'Ergebnisfreigabe geändert',
   '/confirm-ready': 'Anmeldungen bestätigt', '/payment': 'Zahlung geändert', '/club-payment': 'Vereinszahlung',
   '/archive': 'Archivstatus geändert', '/reset': 'Demo zurückgesetzt', '/members': 'Mitglieder importiert',
-  '/qualification': 'Qualifikation geändert', '/member-division': 'Wertungsgruppe geändert',
+  '/qualification': 'Qualifikation geändert', '/lm-participation': 'Nachweispflicht geändert',
+  '/preliminary-proof': 'Vorläufigen LM-Nachweis geprüft', '/member-division': 'Wertungsgruppe geändert',
+  '/club-report': 'Rückkontakt und Bestandszahlen geändert',
+  '/king-setup': 'Königsschießen eingerichtet', '/king-interest': 'Teilnahmewunsch Königsschießen geändert',
   '/suggest': 'Mannschaften vorgeschlagen', '/announcement': 'Ausschreibung gespeichert',
   '/rule-note': 'Regelnachtrag veröffentlicht', '/rule-clearance': 'Disziplin nach Prüfung freigegeben',
   '/membership': 'Zugehörigkeit geändert', '/organization': 'Organisation hinzugefügt', '/start-contact': 'Rückkontakt gespeichert',
 };
 
+function PreliminaryProofs({ results, command }) {
+  const [number, select] = useState('');
+  const result = results.find((r) => r.number === number);
+  return <section className="office-row">
+    <h3>Vorläufige LM-Einzelergebnisse</h3>
+    <p>Nur ausdrücklich freigegebene Einzelwerte zählen. Ändert sich das Ergebnis, muss es neu freigegeben werden.</p>
+    {!results.length ? <p>Aus der zugeordneten LM liegen keine vorläufigen Einzelwerte zur Freigabe vor.</p> :
+      <form onSubmit={async (e) => {
+        const { reason } = data(e);
+        const { number, revision, publicationRevision, approved } = result;
+        if (await command('/preliminary-proof', { number, revision, publicationRevision, approved: !approved, reason })) select('');
+      }}>
+        <div className="fields">
+          <label>LM-Start<select required value={number} onChange={(e) => select(e.target.value)}>
+            <option value="">Bitte auswählen</option>
+            {results.map((r) => <option value={r.number} key={r.number}>Nr. {r.number} · {r.name} · {r.discipline} · {formatDate(r.date)}
+              {' · '}{formatRings(r.score, r.program)} Ringe{r.approved && ' · freigegeben'}</option>)}
+          </select></label>
+          <label>Beschluss und Fundstelle<input name="reason" maxLength="250" required /></label>
+        </div>
+        <button className="button" disabled={!result}>{result?.approved ? 'Freigabe zurücknehmen' : 'Einzelwert für diese BM freigeben'}</button>
+      </form>}
+  </section>;
+}
+
 export function Qualifications({ demo, command }) {
   const [notice, setNotice] = useState('');
   const [disciplineId, setDiscipline] = useState(demo.config.disciplines[0].id);
   const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
+  const [recordParticipation, setRecordParticipation] = useState(false);
   return <section className="panel spaced">
     <h2>Qualifikation und Sonderfreigaben</h2>
     <p>{demo.federal ? 'Für die Bundesmeisterschaft zählen Teilnahme und Qualifikation in derselben Disziplin. Ist genau eine frühere Landesmeisterschaft dieser Saison vorhanden, wird sie automatisch verwendet. Bei mehreren bitte die passende auswählen.'
@@ -196,10 +288,38 @@ export function Qualifications({ demo, command }) {
       {demo.federal ? demo.lmSources.map((source) => <option value={source.id} key={source.id}>{source.name}</option>) :
         demo.events.filter((day) => !day.unpublished && day.series !== demo.series && day.date < demo.config.event.date).map((day) => <option value={day.id} key={day.id}>{day.title} · {formatDate(day.date)}</option>)}
     </select></label></div>
+    {demo.federal && <PreliminaryProofs results={demo.preliminaryResults ?? []} command={command} />}
+    {(demo.land || demo.federal) && <details className="office-row">
+      <summary>Königsschießen anbieten</summary>
+      <p>{demo.kingSetup ? 'Das Portal nimmt pro Person einen Teilnahmewunsch für die gesamte Meisterschaft an.'
+        : 'Teilnahmewünsche für diese Meisterschaft sind noch nicht aktiviert.'}</p>
+      <form onSubmit={async (e) => {
+        const { reason } = data(e);
+        if (await command('/king-setup', { enabled: !demo.kingSetup, reason })) setNotice('Angebot gespeichert.');
+      }}>
+        <div className="fields"><label>Ausschreibung oder Beschluss<input name="reason" maxLength="250" required /></label></div>
+        <button className="secondary">{demo.kingSetup ? 'Angebot deaktivieren' : 'Angebot aktivieren'}</button>
+      </form>
+    </details>}
+    {demo.land && <section className="office-row">
+      <h3>Teilnahme am Vorwettkampf</h3>
+      <p>{demo.requireParticipation ? 'Für diese LM ist ein bestätigter Teilnahmebeleg je Disziplin erforderlich, auch ohne Ringlimit.'
+        : 'Für diese LM ist die verpflichtende Teilnahmeprüfung noch nicht aktiviert.'}</p>
+      <form onSubmit={async (e) => {
+        const { reason } = data(e);
+        if (await command('/lm-participation', { required: !demo.requireParticipation, reason })) setNotice('Nachweispflicht gespeichert.');
+      }}>
+        <div className="fields"><label>Entscheidung und Fundstelle<input name="reason" required maxLength="250" /></label></div>
+        <button className="secondary">{demo.requireParticipation ? 'Nachweispflicht aufheben' : 'Nachweispflicht für diese LM aktivieren'}</button>
+      </form>
+    </section>}
     <form onSubmit={async (e) => {
-      const v = data(e);
-      if (await command('/qualification', { ...v, disciplineId, score: v.score === '' ? null : Number(v.score), approved: !!v.approved })) setNotice('Nachweis gespeichert.');
+      const { date, route, authority, ...v } = data(e);
+      if (await command('/qualification', { ...v, disciplineId, score: v.score === '' ? null : Number(v.score), approved: !!v.approved,
+        ...(recordParticipation && { participation: { date, route, authority } }) })) setNotice('Nachweis gespeichert.');
     }}>
+      {demo.land && <label className="checkbox"><input type="checkbox" checked={recordParticipation}
+        onChange={(e) => setRecordParticipation(e.target.checked)} /> Teilnahme am Vorwettkampf bestätigen</label>}
       <div className="fields">
         <label>Mitglied<select name="number" required>{demo.members.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.number}</option>)}</select></label>
         <label>Disziplin<select value={disciplineId} onChange={(e) => setDiscipline(e.target.value)}>{demo.config.disciplines.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
@@ -207,14 +327,23 @@ export function Qualifications({ demo, command }) {
         <label>Wertung des Nachweises<select name="mode" key={disciplineId} defaultValue={discipline.program.mode}>
           {Object.entries(modes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
         <label>Klassenfreigabe<select key={disciplineId} name="category"><option value="">Automatische Klasse</option>{discipline.classes.map((c) => <option key={c.name}>{c.name}</option>)}</select></label>
-        <label>Nachweis / Begründung<input name="reason" required maxLength="250" /></label>
+        <label>{recordParticipation ? 'Fundstelle des Teilnahmebelegs' : 'Nachweis / Begründung'}<input name="reason" required maxLength="250" /></label>
+        {recordParticipation && <>
+          <label>Datum des Vorwettkampfs<input type="date" name="date" required /></label>
+          <label>Qualifikationsweg<select name="route"><option value="regular">Regulärer Vorwettkampf</option>
+            <option value="authorized">Ausdrücklich genehmigter verkürzter Weg</option></select></label>
+          <label>Bestätigende Stelle; bei verkürztem Weg mit Beschluss<input name="authority" required maxLength="250" /></label>
+        </>}
       </div>
       <label className="checkbox"><input type="checkbox" name="approved" /> Ausnahme vom Ringlimit genehmigt</label>
       <button className="button">Nachweis speichern</button>
       <p role="status">{notice}</p>
     </form>
     {Object.entries(demo.exceptions ?? {}).flatMap(([number, list]) => Object.entries(list).map(([id, item]) =>
-      <p key={number + id}>{number} · {id} · {item.category || 'Automatisch'} · {item.score ?? '–'} Ringe · {item.program ? programLabel(item.program) : 'Bitte Wertung neu bestätigen'} {item.approved && '· Ausnahme'} · {item.reason}</p>))}
+       <p key={number + id}>{number} · {id} · {item.category || 'Automatisch'} · {item.score ?? '–'} Ringe · {item.program ? programLabel(item.program) : 'Bitte Wertung neu bestätigen'} {item.approved && '· Ausnahme'} · {item.reason}</p>))}
+    {Object.entries(demo.lmParticipation?.proofs ?? {}).flatMap(([number, list]) => Object.entries(list).map(([id, item]) =>
+      <p key={number + id}>{number} · {id} · {formatDate(item.date)} · {item.route === 'authorized' ? 'Genehmigter verkürzter Weg' : item.level}
+        {' · '}{item.organizer} · {item.authority} · {item.reason}</p>))}
   </section>;
 }
 
@@ -223,11 +352,11 @@ export function ProxyForm({ demo, command }) {
   const [notice, setNotice] = useState('');
   const [number, setNumber] = useState('');
   const [qualified, setQualified] = useState(null);
-  const federal = demo.requireLmQualification;
+  const qualificationRequired = demo.requireLmQualification || demo.requireParticipation;
   const available = demo.members.filter((member) => !member.inactive && !demo.registrations[member.number]);
   const selectedNumber = available.some((m) => m.number === number) ? number : available[0]?.number;
   useEffect(() => {
-    if (!federal || !number || number !== selectedNumber) return;
+    if (!qualificationRequired || !number || number !== selectedNumber) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ event: demo.eventId, number });
     fetch(`/api/proxy-disciplines?${params}`, { signal: controller.signal }).then(async (response) => {
@@ -237,11 +366,14 @@ export function ProxyForm({ demo, command }) {
       if (!controller.signal.aborted) setNotice(error.message);
     });
     return () => controller.abort();
-  }, [demo.eventId, federal, number, selectedNumber]);
+  }, [demo.eventId, qualificationRequired, number, selectedNumber]);
   if (!available.length || demo.closed) return null;
+  if (demo.registrationUpcoming || (demo.session.role === 'club' && demo.expired)) {
+    return <p className="notice spaced">{demo.registrationUpcoming ? `${registrationPeriod(demo.config.event)}.` : 'Die Meldefrist ist abgelaufen.'}</p>;
+  }
   const eligible = qualified?.number === number && qualified.event === demo.eventId ? qualified.ids : [];
   const championship = demo.championships.find((c) => c.id === demo.series);
-  const disciplines = demo.config.disciplines.filter((d) => !federal || eligible.includes(d.id));
+  const disciplines = demo.config.disciplines.filter((d) => !qualificationRequired || eligible.includes(d.id));
   return <details className="panel spaced">
     <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
     <form onSubmit={async (e) => {
@@ -252,19 +384,19 @@ export function ProxyForm({ demo, command }) {
         setNotice('Meldung zur Vereinsprüfung eingereicht.');
       }
     }}>
-      <label>Mitglied <select required name="number" value={federal ? number : selectedNumber} onChange={(e) => {
+      <label>Mitglied <select required name="number" value={qualificationRequired ? number : selectedNumber} onChange={(e) => {
         setNumber(e.target.value); setEntries([]); setQualified(null); setNotice('');
       }}>
-        {federal && <option value="">Bitte auswählen</option>}
+        {qualificationRequired && <option value="">Bitte auswählen</option>}
         {available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}
       </select></label>
-      {federal && number && qualified && !eligible.length && <p>Für dieses Mitglied sind keine Disziplinen zur Bundesmeisterschaft freigegeben.</p>}
+      {qualificationRequired && number && qualified && !eligible.length && <p>Für dieses Mitglied ist noch keine Disziplin freigegeben.</p>}
       {!!disciplines.length && <details className="office-row">
         <summary>Disziplinen nachlesen</summary>
         {disciplines.map((discipline) => <DisciplineGuide key={discipline.id} discipline={discipline} championship={championship} />)}
       </details>}
       {entries.map((key, i) => <div className="fields" key={key}>
-        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.filter((slot) => !federal || eligible.includes(slot.disciplineId)).map((slot) => {
+        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.filter((slot) => !qualificationRequired || eligible.includes(slot.disciplineId)).map((slot) => {
           const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
           if (demo.blockedDisciplines?.includes(d.id)) return <option key={slot.id} disabled>{d.name} · Regeln in Prüfung</option>;
           const free = Array.from({ length: d.capacity }, (_, j) => j + (d.firstLane ?? 1)).filter((lane) => !demo.occupiedBySlot[slot.id].includes(lane));
@@ -276,11 +408,76 @@ export function ProxyForm({ demo, command }) {
         <button type="button" className="text-button" onClick={() => setEntries(entries.filter((k) => k !== key))}>Entfernen</button>
       </div>)}
       <div className="import-form">
-        <button type="button" className="text-button" disabled={federal && !eligible.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
+        <button type="button" className="text-button" disabled={qualificationRequired && !eligible.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
         <button className="button" disabled={!entries.length}>Einreichen</button>
       </div>
       <p role="status">{notice}</p>
     </form>
+  </details>;
+}
+
+export function ClubReports({ demo, command }) {
+  const [notice, setNotice] = useState('');
+  const canEdit = demo.session.role === 'club' && !demo.archived && demo.publication !== 'final';
+  if (!demo.clubReports?.length) return null;
+  return <details className="panel spaced">
+    <summary><strong>Rückkontakt und Waffenanzahl je Disziplin</strong></summary>
+    <p>Hier zählt die tatsächliche Stückzahl für diesen Tag. Dieselbe gemeinsam genutzte Waffe zählt in einer Disziplin einmal.</p>
+    {demo.clubReports.map(({ club, land, district, contact, version, disciplines }) =>
+      <section key={club} className="office-row">
+        <h3>{club}</h3>
+        <p>{land || 'Landesverband fehlt'} · {district || 'Kreiszuordnung fehlt'}</p>
+        {canEdit ? <form key={version} onSubmit={async (e) => {
+          const v = data(e);
+          const counts = disciplines.map(({ id, roster }) => ({ id, roster, count: Number(v[id]) }));
+          if (await command('/club-report', { version, counts, contact: { name: v.contactName, phone: v.contactPhone, email: v.contactEmail } })) {
+            setNotice('Rückkontakt und Waffenanzahl gespeichert.');
+          }
+        }}>
+          <div className="fields">
+            <label>Name für die Rücksendung des Startplans<input required name="contactName" defaultValue={contact?.name} maxLength="250" /></label>
+            <label>Handy<input required type="tel" name="contactPhone" defaultValue={contact?.phone} maxLength="40" /></label>
+            <label>E-Mail<input required type="email" name="contactEmail" defaultValue={contact?.email} maxLength="254" /></label>
+          </div>
+          <div className="fields">{disciplines.map(({ id, name, starts, shared, count, stale }) =>
+            <label key={id}>{name} · {starts} Starts{shared > 0 && ` · ${shared} gemeinsame Kennungen`}
+              <input aria-label={`Waffenanzahl ${name}`} type="number" name={id} min={shared} max={starts} required defaultValue={count} />
+              {stale && <small>Starts geändert, bitte Zahl erneut prüfen.</small>}
+            </label>)}</div>
+          <button className="button">Meldedaten speichern</button>
+        </form> : <>
+          <p>{contact ? `${contact.name} · ${contact.phone} · ${contact.email}` : 'Rückkontakt für Startpläne fehlt.'}</p>
+          <ul>{disciplines.map(({ id, name, starts, count, stale }) =>
+            <li key={id}>{name} · {starts} Starts · {count == null ? 'Waffenanzahl fehlt' : `${count} Waffen`}{stale && ' · bitte erneut prüfen'}</li>)}</ul>
+        </>}
+      </section>)}
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
+export function KingInterest({ demo, command }) {
+  const { kingInterest } = demo;
+  if (!kingInterest) return null;
+  const club = demo.session.role === 'club';
+  return <details className="panel spaced">
+    <summary><strong>Königsschießen · Teilnahmewünsche ({kingInterest.entries.length})</strong></summary>
+    <p>Die Liste gilt für alle Orte und Tage dieser Meisterschaft. Wünsche ohne eingereichten Start erscheinen nach der Meldung.</p>
+    <ul>{kingInterest.entries.map(({ number, name, club: memberClub }) =>
+      <li key={number}>{name} · {memberClub} · {number}</li>)}</ul>
+    {club && kingInterest.open && <form onSubmit={(e) => {
+      const { number, desired } = data(e);
+      command('/king-interest', { number, requested: desired === 'yes' });
+    }}>
+      <div className="fields">
+        <label>Gemeldetes Mitglied<select name="number" required>
+          <option value="">Bitte auswählen</option>
+          {demo.members.filter((m) => ['submitted', 'confirmed', 'released'].includes(demo.registrations[m.number]?.status))
+            .map(({ number, name }) => <option value={number} key={number}>{name} · {number}</option>)}
+        </select></label>
+        <label>Teilnahme<select name="desired"><option value="yes">Gewünscht</option><option value="no">Zurücknehmen</option></select></label>
+      </div>
+      <button className="secondary">Wunsch speichern</button>
+    </form>}
   </details>;
 }
 
@@ -303,8 +500,10 @@ function LaneTable({ demo, rows }) {
             {lanes.map((n) => {
               const row = rows.find((r) => ids.includes(r.discipline.id) && r.lane === n && r.slot.minutes <= time && time < r.slot.minutes + r.discipline.duration);
               const blocked = slots.some((s) => ids.includes(s.disciplineId) && s.minutes === time && demo.occupiedBySlot[s.id].includes(n));
-              return row ? <td key={n} style={{ background: `hsl(${clubs.indexOf(row.member.club) * 137 + 155} 48% 90%)` }}>
-                <strong>{row.member.name}</strong><small>{row.member.club}</small><small>{row.discipline.name} · {formatTime(row.slot.minutes)}</small>
+               return row ? <td key={n} className={row.outage ? 'changeover' : undefined}
+                 style={row.outage ? undefined : { background: `hsl(${clubs.indexOf(row.member.club) * 137 + 155} 48% 90%)` }}>
+                 <strong>{row.member.name}</strong><small>{row.member.club}</small><small>{row.discipline.name} · {formatTime(row.slot.minutes)}</small>
+                 {row.outage && <small>Ausfall · Ersatz offen</small>}
               </td> : <td key={n}>{blocked ? 'Belegt / gesperrt' : '–'}</td>;
             })}
           </tr>)}</tbody>
@@ -326,15 +525,18 @@ function stationStatus(row) {
 function StationForm({ row, role, command, locked }) {
   const [edit, setEdit] = useState(null);
   const [notice, setNotice] = useState('');
+  const [cardVersion, setCardVersion] = useState('');
   const current = edit ?? row;
   const stale = edit && edit.revision !== row.revision;
   const range = role === 'range';
+  const needsCard = row.cardVersion > 1 && Number(cardVersion) !== row.cardVersion;
   function update(values) {
     setNotice('');
     setEdit({ ...current, ...values });
   }
   async function save(changes) {
-    if (await command('/control', { number: row.member.number, slotId: row.slot.id, revision: current.revision, ...changes })) {
+    if (await command('/control', { number: row.member.number, slotId: row.slot.id, revision: current.revision,
+      cardVersion: Number(cardVersion), ...changes })) {
       setEdit(null);
       setNotice(changes.handover ? 'Übergabe gespeichert.' : 'Gespeichert.');
     }
@@ -344,6 +546,9 @@ function StationForm({ row, role, command, locked }) {
     <p>{row.checked ? 'Waffenkontrolle in Ordnung' : 'Keine digitale Waffenkontrolle'}
       {row.targets && ` · Scheiben ${row.targets}`}{row.handedOver && ` · Übergabe ${new Date(row.handedOver).toLocaleString('de-DE')}`}</p>
     {stale && <p role="alert">Dieser Start wurde inzwischen geändert. <button className="text-button" onClick={() => setEdit(null)}>Aktuellen Stand laden</button></p>}
+    {!readOnly && row.cardVersion > 1 && <label>Kartenversion vom Papier (aktuell: {row.cardVersion})
+      <input inputMode="numeric" value={cardVersion} onChange={(event) => setCardVersion(event.target.value)} />
+    </label>}
     {!readOnly && (range ? <form onSubmit={(e) => {
       e.preventDefault();
       const handover = e.nativeEvent.submitter?.value === 'handover';
@@ -355,13 +560,13 @@ function StationForm({ row, role, command, locked }) {
       {!row.checked && <label className="checkbox"><input type="checkbox" checked={!!current.paperChecked}
         onChange={(e) => update({ paperChecked: e.target.checked })} />Waffenkontrolle auf der Papierkarte bestätigt</label>}
       <div className="panel-actions">
-        <button className="secondary" disabled={stale}>Scheiben speichern</button>
-        <button className="button" value="handover" disabled={stale || !(row.checked || current.paperChecked)}>An Auswertung übergeben</button>
+         <button className="secondary" disabled={stale || needsCard}>Scheiben speichern</button>
+         <button className="button" value="handover" disabled={stale || needsCard || !(row.checked || current.paperChecked)}>An Auswertung übergeben</button>
       </div>
     </form> : <div className="import-form">
-      <button className="secondary" disabled={row.present && !row.checked} onClick={() => save({ present: true, checked: false })}>
+       <button className="secondary" disabled={needsCard || (row.present && !row.checked)} onClick={() => save({ present: true, checked: false })}>
         {row.checked ? 'Kontrolle zurücknehmen' : 'Anwesend'}</button>
-      <button className="button" disabled={row.checked} onClick={() => save({ present: true, checked: true })}>Anwesend und Waffe geprüft</button>
+       <button className="button" disabled={needsCard || row.checked} onClick={() => save({ present: true, checked: true })}>Anwesend und Waffe geprüft</button>
       {!row.targets && <button className="text-button" onClick={() => {
         if (row.absent || window.confirm(`${row.member.name} für diesen Start als nicht angetreten melden?`))
           save({ present: false, checked: false, absent: !row.absent });
@@ -374,16 +579,19 @@ function StationForm({ row, role, command, locked }) {
 export function Operations({ demo, command, offline }) {
   const { role } = demo.session;
   const admin = role === 'admin';
+  const canPlan = admin || role === 'state';
   const [view, setView] = useState(role === 'cashier' ? 'Rechnungen' : role === 'scorer' ? 'Kontrolle & Ringe' : 'Standplan');
   const [filter, setFilter] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
   const station = role === 'control' || role === 'range';
   const rows = demo.members.flatMap((member) => {
     const reg = demo.registrations[member.number];
-    return (reg?.entries ?? []).map((entry) => ({ member: { ...member, ...reg.identity }, reg, ...resolveEntry(entry, demo.config) }));
+    return (reg?.entries ?? []).map((entry) => ({ member: { ...member, ...reg.identity }, reg, ...resolveEntry(entry, demo.config),
+      outage: startOutage(entry, demo) }));
   }).sort((a, b) => a.slot.minutes - b.slot.minutes || a.lane - b.lane);
   const released = rows.filter(({ reg }) => reg.status === 'released');
-  const open = (r) => !r.absent && !r.evaluated && !r.handedOver && (role === 'range' || !r.checked);
+  const active = released.filter((row) => !row.outage);
+  const open = (r) => !r.outage && !r.absent && !r.evaluated && !r.handedOver && (role === 'range' || !r.checked);
   const search = filter.trim().toLowerCase();
   const exact = /^\d{6,}$/.test(search);
   const visible = rows.filter((row) => exact ? row.startNumber === search :
@@ -391,13 +599,20 @@ export function Operations({ demo, command, offline }) {
       .some((value) => value.toLowerCase().includes(search)));
   return <>
     <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
+    {view === 'Standplan' && canPlan && <StandPlanning demo={demo} rows={rows} command={command} />}
+    {view === 'Standplan' && canPlan && !demo.archived && !demo.cancelled && <WaitingList demo={demo} command={command} />}
+    {(admin || role === 'state') && <ClubReports demo={demo} />}
+    {(admin || role === 'state') && <KingInterest demo={demo} />}
     {admin && <nav className="config-nav spaced">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
       <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
-    {view === 'Kontrolle & Ringe' ? <ScoreDesk demo={demo} rows={released} command={command} offline={offline} /> :
+    {view === 'Kontrolle & Ringe' && active.length !== released.length && <p className="notice">
+      {released.length - active.length} Starts sind wegen eines Ausfalls gesperrt.
+    </p>}
+    {view === 'Kontrolle & Ringe' ? <ScoreDesk demo={demo} rows={active} command={command} offline={offline} /> :
       view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
       <div className="import-form">
-        {(admin || role === 'state') && !!released.length && <CardPrint demo={demo} />}
-        {admin && !!released.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
+        {canPlan && !!active.length && <CardPrint demo={demo} />}
+         {admin && Object.values(demo.registrations).some((reg) => reg.invoice) && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
       </div>
       {!rows.length && <p>{station || role === 'scorer' ? 'Für diesen Tag sind keine Starts freigegeben.' : 'Noch keine eingereichten Meldungen.'}</p>}
       {view === 'Standplan' && !station && !!released.length && <ScoreOverview rows={released} />}
@@ -416,10 +631,15 @@ export function Operations({ demo, command, offline }) {
       </>}
       {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.startNumber} open={exact}>
         <summary><strong>{formatTime(r.slot.minutes)} · {r.discipline.range} · Stand {r.lane}</strong> — {r.member.name} · {r.discipline.name}
-          <small>Nr. {r.startNumber} · {r.member.club} · {r.category}{r.team && ` · ${r.team}`}{r.weapon && ` · ${r.weapon}`} · {r.reg.status === 'released' ? stationStatus(r) : statusLabels[r.reg.status]}</small></summary>
-        {(admin || role === 'state') && r.reg.status === 'released' && <CardPrint demo={demo} start={r.startNumber} />}
-        {station && <StationForm row={r} role={role} command={command} locked={demo.archived || demo.publication === 'final'} />}
-        {role === 'state' && !demo.archived && demo.publication === 'internal' && <form onSubmit={(e) => {
+          <small>Nr. {r.startNumber} · {r.member.club} · {r.category}{r.team && ` · ${r.team}`}{r.weapon && ` · ${r.weapon}`} · {r.outage
+            ? 'Ausfall · Ersatz offen' : r.reg.status === 'released' ? stationStatus(r) : statusLabels[r.reg.status]}
+            {r.cardVersion > 1 && ` · Kartenversion ${r.cardVersion}`}
+            {r.qualificationPending && ' · LM-Nachweis erneut prüfen'}</small></summary>
+        {r.outage && <p className="notice">{r.outage.reason} · Bisherige Startkarte nicht verwenden.</p>}
+        {canPlan && r.reg.status === 'released' && !r.outage && <CardPrint demo={demo} start={r.startNumber} />}
+        {station && !r.outage && <StationForm key={r.cardVersion ?? 1} row={r} role={role} command={command}
+          locked={demo.archived || demo.publication === 'final'} />}
+        {canPlan && !demo.archived && demo.publication === 'internal' && !demo.outages.some((outage) => !outage.range) && <form onSubmit={(e) => {
           const v = data(e);
           command('/move', { number: r.member.number, slotId: r.slot.id, revision: r.revision ?? 0, nextSlot: v.nextSlot, lane: Number(v.lane) });
         }}>
@@ -472,6 +692,23 @@ function Statement({ invoices, command }) {
   </details>;
 }
 
+export function InvoiceSequence({ demo, command }) {
+  if (!demo.nextInvoice) return null;
+  return <details className="office-row">
+      <summary>Rechnungsnummernkreis · nächste Nummer {demo.nextInvoice}</summary>
+      <p>DEMO-Jahr-Nummer · fortlaufend für alle Meisterschaften. Nur erhöhen, wenn bereits außerhalb des Portals Nummern vergeben wurden.</p>
+      <form className="fields" key={demo.nextInvoice} onSubmit={(e) => {
+        const values = data(e);
+        if (window.confirm(`Für alle Meisterschaften ab Nummer ${values.next} fortfahren?`))
+          command('/invoice-sequence', { next: Number(values.next), previous: demo.nextInvoice, reason: values.reason });
+      }}>
+        <label>Nächste Nummer<input type="number" name="next" min={demo.nextInvoice + 1} max="999999999" required /></label>
+        <label>Grund<input name="reason" maxLength="250" required /></label>
+        <button className="secondary">Nummer erhöhen</button>
+      </form>
+  </details>;
+}
+
 function Payments({ demo, command }) {
   const [onlyOpen, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -484,19 +721,7 @@ function Payments({ demo, command }) {
   const clubs = [...new Set(open.map((i) => i.member.club))];
   return <>
     <h2>{demo.championships.find((c) => c.id === demo.series)?.name} · alle Tage</h2>
-    {demo.nextInvoice && <details className="office-row">
-      <summary>Rechnungsnummernkreis · nächste Nummer {demo.nextInvoice}</summary>
-      <p>DEMO-Jahr-Nummer · fortlaufend für alle Meisterschaften. Nur erhöhen, wenn bereits außerhalb des Portals Nummern vergeben wurden.</p>
-      <form className="fields" key={demo.nextInvoice} onSubmit={(e) => {
-        const values = data(e);
-        if (window.confirm(`Für alle Meisterschaften ab Nummer ${values.next} fortfahren?`))
-          command('/invoice-sequence', { next: Number(values.next), previous: demo.nextInvoice, reason: values.reason });
-      }}>
-        <label>Nächste Nummer<input type="number" name="next" min={demo.nextInvoice + 1} max="999999999" required /></label>
-        <label>Grund<input name="reason" maxLength="250" required /></label>
-        <button className="secondary">Nummer erhöhen</button>
-      </form>
-    </details>}
+    <InvoiceSequence demo={demo} command={command} />
     <p>Gesamt {formatFee(totals.billed)} · Eingegangen {formatFee(totals.received)} · <strong>Offen {formatFee(totals.open)}</strong>
       {totals.refund > 0 && ` · Zurückzuzahlen ${formatFee(totals.refund)}`}</p>
     <h3>{formatDate(demo.config.event.date)} · {open.length} offen · {formatFee(open.reduce((sum, i) => sum + i.open, 0))}</h3>
@@ -520,7 +745,8 @@ function Payments({ demo, command }) {
       const book = (status, extra) => command('/payment', { number, status, version: item.payments?.length ?? 0, ...extra });
       return <div key={item.number} className="office-row">
         <strong>{item.member.name} · {item.member.club} · {formatFee(item.amount)}</strong>
-        <p>{item.cancelled ? `Storniert · ${item.cancelled.reason}` : item.paid ? `Bezahlt am ${formatDate(item.paid)}` : `Fällig ${formatDate(item.due)}`}</p>
+         <p>{item.cancelled ? `Storniert · ${item.cancelled.reason}` : item.credits?.length && !item.open
+           ? 'Kein offener Betrag nach Gutschrift' : item.paid ? `Bezahlt am ${formatDate(item.paid)}` : `Fällig ${formatDate(item.due)}`}</p>
         <p>Erhalten {formatFee(item.received)} · Offen {formatFee(item.open)}{item.refund > 0 && ` · Zurückzuzahlen ${formatFee(item.refund)}`}</p>
         {!!item.payments?.length && <details><summary>Buchungen ansehen</summary>{item.payments.map((p, i) =>
           <p key={i}>{formatDate(p.date)} · {p.type} · {formatFee(p.amount)} {p.reason}</p>)}</details>}
@@ -535,7 +761,9 @@ function Payments({ demo, command }) {
           <a href={download(demo, 'reminder', { number })}>Erinnerung (PDF)</a>
         </form>}
         <div className="import-form">
-          <a href={download(demo, 'invoice', { number })}>{item.number}</a>
+           <a href={download(demo, 'invoice', { number })}>{item.number}</a>
+           {item.credits?.map((credit) => <a key={credit.number} href={download(demo, 'credit', { number, credit: credit.number })}>
+             {credit.number} · {formatFee(credit.amount)}</a>)}
           {item.cancelled ? <a href={download(demo, 'credit', { number })}>Stornorechnung</a> : <>
             {item.received > 0 && <button className="text-button" onClick={() => {
               const reason = window.prompt(`Alle Zahlungen (${formatFee(item.received)}) zurücknehmen – Grund:`);
@@ -548,7 +776,7 @@ function Payments({ demo, command }) {
           </>}
           {item.refund > 0 && <button className="text-button" onClick={() => {
             const reason = window.prompt(`Bereits zurücküberwiesene ${formatFee(item.refund)} erfassen – Beleg:`);
-            if (reason) book('refund', { reason });
+             if (reason) book('refund', { reason, amount: item.refund });
           }}>Rückzahlung erfassen</button>}
         </div>
       </div>;

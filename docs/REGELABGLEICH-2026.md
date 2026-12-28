@@ -21,14 +21,28 @@ Fachlicher Soll-Ist-Abgleich zum Portalstand `d46f7a5`, keine vollständige Abna
 | Thema | Befund und erforderlicher Prüffall |
 |---|---|
 | Fristen | LV nennt 23.08.2026 für beide BM-Orte. Vier Wochen vor 05.09. bzw. 12.09. wären 08.08. bzw. 15.08. Die Vereinsfrist liegt damit nach der Bundesfrist. Abweichung vom LSW bestätigen lassen und Fristen getrennt anzeigen. |
-| Qualifikation | LM Ziff. 1 und 5 nennen Vorwettkämpfe und Qualifikation. `server/api.js` (`qualification`) lässt ohne Einzellimit den Einzelstart auch ohne Teilnahmebeleg zu. Teilnahme, Ringlimit und Sonderzulassung getrennt prüfen. LV II/2026 S. 2 nennt vorläufige LM-Ergebnisse; `qualificationDays` akzeptiert nur endgültige. Freigegebene vorläufige Einzelwerte und noch veränderliche Mannschaften getrennt behandeln. |
+| Qualifikation | LM Ziff. 1 und 5 nennen Kreis- bzw. kreisfreie Vereinsmeisterschaften. Das Portal kann einen bestätigten Teilnahmebeleg auch ohne Ringlimit verlangen; ein abgekürzter Weg muss begründet autorisiert sein. LV II/2026 S. 2 nennt vorläufige LM-Einzelwerte. Solche Werte werden nur nach dokumentierter Einzelfreigabe verwendet. Für BM-Mannschaftslimits zählen weiterhin passende endgültige Ergebnisse derselben Dreiergruppe. |
 | Mannschaften | LM Ziff. 5: zulässige KK-Zweitstarts und Dreistellungskampf prüfen, regulären Doppelstart weiterhin ablehnen. Sportordnung S. 11 a nennt zusätzlich KK-Kreisverbandsmannschaften Jungschützen Mädchen; Geltung für jeweilige Ausschreibung klären. Weitere Auffüllungen, Kreiszugehörigkeit und Anschlagsnachweise prüfen. |
 | Wertung | LM Ziff. 3: bei Ringgleichheit mit 298, 299 oder 300 in LG, LG-A und KK-A nur die letzten zehn Schüsse in Zehnteln vergleichen. Test: zweimal 299, unterschiedliche letzte Zehntelserien, beide Gesamtergebnisse bleiben 299. Der Modus für das ganze Programm bildet das nicht ab. BM-Regel für Auflage separat anwenden. Keine erfundene Umrechnung für die BM-Qualifikation. |
-| Königsschießen | Einmal je Person über alle Tage und Starts, auch bei ausschließlicher Pistolenmeldung. LM: Jugend, Damen, Herren nach Teiler. BM: kostenfreie Mitmeldung, Startnummer und Landesverband, Weitergabe zur zentralen Auswertung. |
+| Königsschießen | Ein Teilnahmewunsch je Person über alle Tage und Starts, auch bei ausschließlicher Pistolenmeldung. LM: Jugend, Damen, Herren nach Teiler. BM: kostenfreie Mitmeldung, Startnummer und Landesverband, Weitergabe zur zentralen Auswertung. Standplanung und offizielle Weitergabe sind noch offen. |
 | Abrechnung | LV-Ausschreibungen sehen Abbuchung bei der Kameradschaft vor. Persönliche Rechnung im Portal ist ein abweichender lokaler Ablauf. Zahlungspflichtigen vor Freigabe festlegen. Offizielle Bundesrechnung und deren Zahlungsstatus gesondert prüfen; keine automatische Disqualifikation aufgrund einer offenen persönlichen Rechnung. |
 | Offizielle Verarbeitung | LM Ziff. 3 nennt Klub 6.0; BM Ziff. 12 das aktuelle Klub-Programm. Übergabe, Rückzuordnung der offiziellen Startnummern und genehmigte Verwendung der Portalunterlagen klären. |
 
 Weitere offene Klassenfragen: Freie Pistole 15–17 Jahre, Ordonnanz-Jahrgänge und Sonderübungen siehe [Projektdokumentation](PROJEKT.md).
+
+## Meldebögen Gütersloh und Siegen (2026)
+
+Beide XLSX-Meldebögen verlangen dieselben Stammdaten. Gütersloh hat mehrere Disziplin- und Tagesfelder für Samstag/Sonntag; Siegen hat einen Samstagstermin und eigene Ordonnanz-Felder. Der irreführende LM-Titel im Siegener BM-Meldebogen ist kein Grund, den Termin als LM anzulegen. Folgende Angaben sollen aus derselben digitalen Meldung kommen:
+
+| Feld der Bögen | Herkunft im Portal und Pflicht |
+|---|---|
+| Landesverband, Kreisverband, Kameradschaft | Verbandsstruktur und Mitgliedschaft. Zugehörigkeit zur Kameradschaft ist für den Start erforderlich; im Rückmeldeblock fehlende Verbandszuordnung sichtbar machen. Direkt dem Landesverband unterstellte Kameradschaften erscheinen als „Kreisfrei“. |
+| Rückanschrift für Startpläne: Name, Handy, E-Mail | Vereinsprüfung → Rückkontakt und Waffenanzahl. Alle drei Felder sind beim Speichern des Rückkontakts Pflicht. Das ist ein eigener Kontakt für den Verein und den Termin. |
+| Mitglied-Nr., Name/Vorname, Jahrgang | Mitgliedsstammdaten; für einen Start erforderlich. Freigegebener Name und Kameradschaft stammen aus der historischen Meldung. |
+| Klasse, Waffenart/Disziplin, Anschlag | Disziplin und Wertungsklasse sind Pflicht; der zugehörige Anschlag folgt aus der Fachregel oder einer dokumentierten Ausnahme. Wo die Ausschreibung eine Zusatzangabe verlangt, muss die Pflicht vor der offiziellen Übergabe fachlich festgelegt werden. |
+| Samstag/Sonntag und Ort | Der tatsächliche gebuchte Wettkampftag liefert Datum und Veranstaltungsort. Pflicht je Start; keine zweite Tagesangabe am Mitglied. |
+| Mannschaftsmarkierung M1/M2 usw. | Vereinszuordnung, nur für Mannschaftsmeldungen. |
+| „Anzahl Waffen“, z. B. „LG 10 Stk.“ | Verein bestätigt je Disziplin und Tag die tatsächliche Stückzahl. Beim Speichern des Meldedatenblocks Pflicht für gemeldete Disziplinen; weder Startzahl noch Zahl gemeinsamer Kennungen wird als bestätigte Stückzahl ausgegeben. |
 
 ## Unterlagen
 

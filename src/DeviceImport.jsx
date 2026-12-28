@@ -11,7 +11,7 @@ function DeviceList({ command, select }) {
       const form = e.currentTarget;
       const result = await command('/device', Object.fromEntries(new FormData(form)));
       if (result) {
-        select(result.devices.at(-1).id);
+        select?.(result.devices.at(-1).id);
         form.reset();
         form.parentElement.open = false;
       }
@@ -25,6 +25,17 @@ function DeviceList({ command, select }) {
       <button className="secondary">Gerät speichern</button>
     </form>
   </details>;
+}
+
+export function DeviceSettings({ demo, command }) {
+  return <section className="panel">
+    <p>Die Geräteliste gilt für alle Meisterschaften. Ergebnisse werden am Wettkampftag in der Auswertung eingelesen.</p>
+    {demo.devices.length ? <ul>
+      {demo.devices.map(({ id, type, label, model, software, connection }) =>
+        <li key={id}><strong>{label}</strong> · {type} · {model} · {software} · {connection}</li>)}
+    </ul> : <p>Noch keine Geräte eingetragen.</p>}
+    {demo.archived ? <p>Zum Eintragen eines neuen Geräts einen aktiven Wettkampftag auswählen.</p> : <DeviceList command={command} />}
+  </section>;
 }
 
 function Preview({ item, starts, used, date, save, busy }) {
@@ -81,6 +92,13 @@ export function DeviceImport({ demo, rows, station, reserve, command }) {
   }
 
   async function save(record, row, result) {
+    let cardVersion;
+    if (row.cardVersion > 1) {
+      const readVersion = window.prompt(`Start ${row.startNumber} wurde umgeplant. Welche Kartenversion steht auf deiner Startkarte?`);
+      if (readVersion === null) return;
+      cardVersion = Number(readVersion);
+      if (cardVersion !== row.cardVersion) return setMessage(`Bitte die aktuelle Startkarte (Version ${row.cardVersion}) verwenden.`);
+    }
     if (!window.confirm(`${device.label} · ${record.id}\n${row.startNumber} · ${row.reg.identity?.name ?? row.member.name} · ${record.total} Ringe\nStartkarte, Anwesenheit und Kontrollstempel geprüft? Ergebnis jetzt speichern?`)) return;
     const id = { number: row.member.number, slotId: row.slot.id, startNumber: row.startNumber, revision: row.revision ?? 0,
       desk: crypto.getRandomValues(new Uint32Array(4)).join('-'), station };
@@ -88,7 +106,7 @@ export function DeviceImport({ demo, rows, station, reserve, command }) {
     setMessage('');
     try {
       await reserve(eventId, id, 'open');
-      const saved = await command('/result', { ...id, ...result, present: true, checked: true, absent: false,
+      const saved = await command('/result', { ...id, ...result, present: true, checked: true, absent: false, cardVersion,
         targets: row.targets ?? '', device: { source, record, verified: true } });
       if (saved) setMessage(`Start ${row.startNumber} gespeichert.`);
       else {

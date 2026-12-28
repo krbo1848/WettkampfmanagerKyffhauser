@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
-import { transfer } from './billing';
-import { formatDate, formatFee, resolveEntry, totalFee } from './demo';
+import { invoiceLines, transfer } from './billing';
+import { formatDate, formatFee } from './demo';
 
 function Address({ name, street, postalCode, city }) {
   return <address><strong>{name}</strong><br />{street}<br />{postalCode} {city}</address>;
@@ -9,7 +9,8 @@ function Address({ name, street, postalCode, city }) {
 
 export default function Invoice({ config, member, invoice, entries }) {
   const { event, issuer } = config;
-  const total = totalFee(entries, config);
+  const lines = invoiceLines({ entries, invoice }, config);
+  const total = lines.reduce((amount, { fee }) => amount + fee, 0);
   const code = transfer(issuer, invoice, invoice.open);
   const canvas = useRef(null);
   useEffect(() => {
@@ -35,8 +36,8 @@ export default function Invoice({ config, member, invoice, entries }) {
       <table className="invoice-items">
         <thead><tr><th>Leistung</th><th>Menge</th><th>Einzelpreis</th><th>Betrag</th></tr></thead>
         <tbody>
-          {entries.map((entry) => resolveEntry(entry, config)).filter(({ discipline }) => discipline.fee > 0).map(({ slot, discipline }) => (
-            <tr key={slot.id}><td>Startgeld · {discipline.name}</td><td>1</td><td>{formatFee(discipline.fee)}</td><td>{formatFee(discipline.fee)}</td></tr>
+          {lines.filter(({ fee }) => fee > 0).map(({ startNumber, name, fee }) => (
+            <tr key={startNumber}><td>Startgeld · {name}</td><td>1</td><td>{formatFee(fee)}</td><td>{formatFee(fee)}</td></tr>
           ))}
           {total === 0 && <tr><td>Keine gebührenpflichtigen Starts</td><td>–</td><td>–</td><td>{formatFee(0)}</td></tr>}
         </tbody>
@@ -47,7 +48,9 @@ export default function Invoice({ config, member, invoice, entries }) {
       </>}
       <p className="invoice-total"><strong>Gesamtbetrag</strong><strong>{formatFee(total)}</strong></p>
       {issuer.taxNote && <p className="form-detail">{issuer.taxNote}</p>}
+      {invoice.credits?.map(({ number, amount }) => <p key={number}>Gutschrift {number}: {formatFee(amount)}</p>)}
       <p><strong>{invoice.cancelled ? 'Storniert' : `Bezahlt: ${formatFee(invoice.received)} · Offen: ${formatFee(invoice.open)}`}</strong></p>
+      {invoice.refund > 0 && <p>Zurückzuzahlen: {formatFee(invoice.refund)}</p>}
       {invoice.open > 0 && <div className="invoice-payment">
         <h3>Zahlungsdaten für die Vorschau</h3>
         <dl>

@@ -1,8 +1,14 @@
 # Kyffhäuser Wettkampfportal
 
-[Kurzanleitung für Teilnehmer und Helfer](docs/ANLEITUNG.md) · [Generalprobe](docs/GENERALPROBE.md) · [HTTPS-Server und Sicherungen](docs/BETRIEB.md) · [Datenschutz und Aufbewahrung](docs/DATENSCHUTZ.md)
+Selbst gehostetes Portal für Landes- und Bundesmeisterschaften. Die lokale Vorschau verwendet die Beispielsaison 2026 mit Demodaten.
 
-**Phase 10:** `npm run test:server` prüft einen isolierten HTTPS-Aufbau mit Testpostfach, Wiederherstellung und künstlicher Saison (500 Mitglieder, 600 Starts). Dafür werden Docker Compose ab 2.24.4 und Node.js 24 benötigt. Die lokale Vorschau bleibt unter `http://localhost:8080` im Demomodus.
+- **Bedienung:** [Bebildertes Handbuch im laufenden Portal](http://localhost:8080/hilfe/) · [Kurzanleitung für Teilnehmer und Helfer](docs/ANLEITUNG.md)
+- **Betrieb:** [Docker-Server, Mail und Sicherungen](docs/BETRIEB.md) · [Datenschutz und Aufbewahrung](docs/DATENSCHUTZ.md)
+- **Projektstand:** [Technische Entscheidungen](docs/PROJEKT.md) · [Vollbetriebsplan und offene Abnahmen](docs/PLAN-VOLLBETRIEB.md) · [Regelabgleich 2026](docs/REGELABGLEICH-2026.md) · [Generalprobe](docs/GENERALPROBE.md)
+
+**Umgesetzt und technisch geprüft:** mehrtägige Meldung und Vereinsprüfung, Standplanung mit Ausfall und Ersatz, A5-Startkarten, parallele Auswertung, Ergebnisfreigabe, Musterabrechnung und Archiv. Dazu kommen der Urkunden-Editor, Fehlermeldungen im Portal und im Mailbetrieb aktivierbare Mitgliedskonten mit Passwort-Wiederherstellung und Benachrichtigungen.
+
+**Für den Echtbetrieb noch offen:** fachliche Freigabe und Vor-Ort-Probe, der offizielle Klub-Rundlauf, konkrete Geräteadapter sowie Mitgliederdatenquelle und produktive Server-, Mail- und Abrechnungsdaten. Automatische Frist- und Terminerinnerungen folgen separat.
 
 ## Saisonvorschau
 
@@ -18,6 +24,8 @@ npm start
 ```
 
 Eine neue Compose-Installation verwendet PostgreSQL 17 und die Beispielsaison. Die einmalige Übernahme einer bestehenden SQLite-Datenbank ist in [Betrieb](docs/BETRIEB.md) beschrieben. **Demo zurücksetzen** betrifft alle Termine, Mitglieder und PDF-Ausschreibungen dieser Datenbank.
+
+Auf der Anmeldeseite der Demo meldet ein Klick unter **Testzugänge** direkt mit dem gewählten Konto an. Über **Abmelden** geht es zurück zur Kontoauswahl.
 
 | Wo testen? | Beispiel |
 |---|---|
@@ -36,7 +44,7 @@ Alle Organisationskonten haben im Demobetrieb das Geburtsdatum `01.01.1980`. Die
 
 **Phase 8 ausprobieren:** `9008` / `01.01.1980` → 04.07.2026 · Landesmeisterschaft Siegen. Der Kassenwart sieht oben die gesamte Meisterschaft und darunter die Rechnungen des ausgewählten Tages. „Nur offene Posten“ filtert nach Restbetrag. Eine CSV lässt sich vor der Buchung prüfen. Die Beispieldaten sind Muster ohne hinterlegte Bankverbindung.
 
-Unter „Ergebnisse“ kann `9002` vor dem Abschluss die Urkunden einrichten. Nach endgültiger Freigabe stehen dort die PDF-Ergebnislisten und der Sammeldruck bereit. Mitglieder wie `1003` finden auf der Startseite „Mein Wettkampfarchiv“ mit ihren Urkunden. Solange die LM vorläufig ist, erscheint sie dort noch nicht. [Dokumente, Qualifikation und CSV-Format](docs/PROJEKT.md#phase-8--dokumente-qualifikation-und-finanzen).
+**Urkunden ausprobieren:** Als `9003` unter **Verwaltung → Unterlagen und Abrechnung → Urkunden gestalten** ein Design oder eigenes Hintergrundbild wählen und ein Muster-PDF öffnen. Nach endgültiger Freigabe stehen unter **Ergebnisse** PDF-Ergebnislisten und Sammeldruck bereit. Mitglieder wie `1003` finden ihre fertigen Urkunden unter **Mein Wettkampfarchiv**. [Dokumente, Qualifikation und CSV-Format](docs/PROJEKT.md#phase-8--dokumente-qualifikation-und-finanzen).
 
 **Phase 9 ausprobieren:** Als Verwaltung (`9003` / `01.01.1980`) im Wettkampfbüro „Kontrolle & Ringe“ → „Ergebnisse aus einer Gerätedatei übernehmen“ → „Gerät hinzufügen“. Die Auswertung (`9007` / `01.01.1980`) kann dann am ausgewählten Tag die Vorlage für offene Starts herunterladen und eine Datei im Portalformat prüfen. Für einen Speichertest wird ein freigegebener Start ohne Ergebnis benötigt. Die Siegener Beispielergebnisse sind bereits erfasst. [Dateiformat und Praxistest](docs/PROJEKT.md#phase-9--geräte-und-ergebnisdateien).
 
@@ -76,6 +84,24 @@ npm start
 ```
 
 Vite zeigt die Adresse der Entwicklungsvorschau an. `npm start` liefert den Build aus `dist/` und die API unter [localhost:4173](http://localhost:4173/) aus. Die SQLite-Datei liegt lokal unter `.data/portal.sqlite`; `KYFF_DATABASE` überschreibt den Pfad.
+
+## Prüfen und im internen Git bereitstellen
+
+| Befehl | Prüft |
+|---|---|
+| `npm test` | API und Wettkampfabläufe auf SQLite |
+| `npm run build` | Vite-Produktionsbuild einschließlich Handbuch |
+| `npm run test:compose` | PostgreSQL-Demo und Rücksicherung |
+| `npm run test:server` | Isoliertes HTTPS-/SMTPS-Profil mit Testpostfach, Rücksicherung und Lastprobe |
+
+Die beiden Docker-Prüfungen benötigen Docker Compose ab 2.24.4 und Node.js 24. Für die Weitergabe ein **privates, leeres Repository** beim internen Git-Anbieter anlegen. Falls noch kein Remote eingetragen ist:
+
+```sh
+git remote add origin "<URL-des-internen-Repositorys>"
+git push -u origin main
+```
+
+In Git gehören Quellcode, Dokumentation und `.env.example`. Zugangsdaten bleiben in der ignorierten `.env` bzw. `.env.server`; produktive Mitgliederlisten, Datenbanken und Sicherungen werden separat abgelegt.
 
 ## Demo durchspielen
 

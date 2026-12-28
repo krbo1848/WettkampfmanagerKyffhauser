@@ -1,17 +1,21 @@
 import PDFDocument from 'pdfkit';
-import { formatDate, formatFee, totalFee } from '../src/demo.js';
+import { formatDate, formatFee, startOutage } from '../src/demo.js';
 import QRCode from 'qrcode';
-import { balance, transfer } from '../src/billing.js';
+import { balance, invoiceLines, transfer } from '../src/billing.js';
 import { starts } from './results.js';
 import { startCards } from './startcards.js';
 
 export function pdf(res, day, user, kind, query) {
   const { event, issuer } = day.config;
-  const rows = starts(day).filter(({ member, slot, startNumber }) =>
+  const candidates = kind === 'cards' ? starts(day).filter((row) => !startOutage(row, day)) : day.members.flatMap((member) => {
+    const registration = day.registrations[member.number];
+    return registration?.invoice ? [{ member: { ...member, ...registration.identity }, registration }] : [];
+  });
+  const rows = candidates.filter(({ member, slot, startNumber }) =>
     (user.role !== 'member' || member.number === user.number) && (user.role !== 'club' || user.club === member.club) &&
     (!query.number || member.number === query.number) && (!query.slot || kind !== 'cards' || slot.id === query.slot) &&
     (kind !== 'cards' || query.start === undefined || startNumber === query.start))
-    .filter(({ registration }) => kind !== 'reminder' || balance(registration, day.config).open);
+    .filter((row) => kind !== 'reminder' || balance(row.registration, day.config).open);
   if (!rows.length) return res.sendStatus(404);
   const doc = new PDFDocument({ size: 'A4', margin: 48, autoFirstPage: false });
   if (kind === 'cards') {
@@ -49,27 +53,31 @@ export function pdf(res, day, user, kind, query) {
     for (const { member, registration } of invoices.values()) {
       const invoice = registration.invoice;
       const { street, postalCode, city } = invoice.recipient ?? member;
-      const credit = kind === 'credit' ? invoice.cancelled : null;
-      const { open, received } = balance(registration, day.config);
-      page(`${credit ? 'Stornorechnung' : kind === 'reminder' ? 'Zahlungserinnerung' : 'Rechnung'} ${credit?.number ?? invoice.number}`);
+      const credit = kind === 'credit' ? (query.credit ? invoice.credits.find((c) => c.number === query.credit) : invoice.cancelled) : null;
+      const { open, received, refund } = balance(registration, day.config);
+      page(`${credit ? query.credit ? 'Gutschrift' : 'Stornorechnung' : kind === 'reminder' ? 'Zahlungserinnerung' : 'Rechnung'} ${credit?.number ?? invoice.number}`);
       doc.text('MUSTER · Keine Zahlung erforderlich').moveDown()
         .text(`${issuer.name} · ${issuer.street} · ${issuer.postalCode} ${issuer.city}`).text(`Steuer-Nr.: ${issuer.taxId}`).moveDown()
         .text(`${member.name} · Mitglied ${member.number}`).text(street).text(`${postalCode} ${city}`).moveDown()
         .text(`Rechnungsdatum: ${formatDate(credit?.date ?? invoice.date)}`).moveDown();
-      if (credit) doc.text(`Storno zu ${invoice.number}: ${credit.reason}`);
+      if (credit) doc.text(`Korrektur zu ${invoice.number}: ${credit.reason}`);
       const sign = credit ? -1 : 1;
-      for (const row of rows.filter((r) => r.member.number === member.number && r.discipline.fee)) {
-        doc.text(`1 × Startgeld ${row.discipline.name} · ${row.category}     ${formatFee(sign * row.discipline.fee)}`);
+      const credited = new Set(invoice.credits?.flatMap((c) => c.lines.map((line) => line.startNumber)));
+      const lines = credit?.lines ?? invoiceLines(registration, day.config).filter((line) => !credit || !credited.has(line.startNumber));
+      for (const { name, category, fee } of lines.filter((line) => line.fee)) {
+        doc.text(`1 × Startgeld ${name} · ${category}     ${formatFee(sign * fee)}`);
       }
-      const total = sign * totalFee(registration.entries, day.config);
+      const total = sign * lines.reduce((amount, { fee }) => amount + fee, 0);
       if (issuer.vatRate != null) {
         const net = Math.round(total / (1 + issuer.vatRate / 100));
         doc.moveDown().text(`Netto ${formatFee(net)} · Umsatzsteuer ${issuer.vatRate} %: ${formatFee(total - net)}`);
       }
       doc.moveDown().fontSize(15).text(`Gesamt: ${formatFee(total)}`).fontSize(11).text(issuer.taxNote);
       if (credit) continue;
+      for (const item of invoice.credits ?? []) doc.moveDown().text(`${item.number} · Gutschrift ${formatFee(item.amount)}`);
       if (invoice.cancelled) doc.moveDown().text(`Storniert · ${invoice.cancelled.number}`);
       else doc.moveDown().text(`Bezahlt: ${formatFee(received)} · Offen: ${formatFee(open)}`);
+      if (refund) doc.text(`Zurückzuzahlen: ${formatFee(refund)}`);
       if (open) {
         doc.text(`Fällig am ${formatDate(invoice.due)} · ${issuer.name}`)
           .text(`IBAN ${issuer.iban} · BIC ${issuer.bic}`).text(`Verwendungszweck: ${invoice.number}`);

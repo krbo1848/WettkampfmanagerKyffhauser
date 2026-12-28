@@ -2,6 +2,7 @@ import { resolveEntry } from '../src/demo.js';
 import { complete, finished, mixedBand, sameProgram, sum } from '../src/scoring.js';
 
 export function starts(day, statuses = ['released']) {
+  if (day.cancelled) return [];
   const rows = [];
   for (const member of day.members) {
     const registration = day.registrations[member.number];

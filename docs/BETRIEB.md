@@ -38,9 +38,15 @@ Die Umgebungsvariablen kommen bei Compose aus der lokalen `.env`; bei direktem N
 | `KYFF_DATABASE` | SQLite-Pfad, bei PostgreSQL einmalige Importquelle, in Compose `/app/.data/portal.sqlite` |
 | `KYFF_BACKUP_DIR` | Verzeichnis für SQLite-Sicherungen bei lokalem Betrieb |
 
-Der Mailzugang prüft Nummer, Geburtsdatum und einen einmaligen sechsstelligen Code. Der Code gilt fünf Minuten, maximal fünf Fehlversuche. Die Sitzung läuft nach acht Stunden ab und wird bei Neustart oder Änderung des Kontozugangs ungültig. Sitzungen und Codes liegen im Speicher einer einzigen Node-Instanz. Der Mailversand erfolgt über Nodemailer ohne dauerhafte Warteschlange. Meldung, Bestätigung, Rückgabe, Startplanfreigabe, Verschiebung und Veröffentlichungswechsel lösen Benachrichtigungen aus. Dokumente werden im Portal abgerufen.
+## Konten und Mail
 
-Mitglieder über die CSV-Vorlage inklusive Spalte `E-Mail` importieren. Unter **Mitglieder verwalten** die Aufgaben in der Spalte Portalzugang aufklappen und einzeln anhaken. Nach einer Änderung muss sich die Person erneut anmelden. Bei mehreren Aufgaben erscheint die Auswahl „Meine Aufgabe“. Je Sitzung ist eine Aufgabe aktiv. Das Basiskonto aus der Umgebung bleibt separat. Ein Vereinsschießwart sieht seine eigene Kameradschaft. Mitglieder mit gespeicherten Starts können nicht direkt gelöscht werden.
+Mitglieder wählen einmalig **Konto aktivieren** und bestätigen ihre persönliche E-Mail-Adresse. Eine passende Adresse aus vertrauenswürdigen Stammdaten erlaubt die direkte Aktivierung. Fehlt sie oder weicht sie ab, prüft die Kameradschaft unter **Vereinsprüfung → Kontoaktivierungen** die Zuordnung über einen bekannten Kontakt und gibt sie frei. Die Verwaltung kann dieselbe Prüfung unter **Mitglieder und Organisation → Kontoaktivierungen und E-Mail-Ausgang** erledigen. Danach startet das Mitglied die Aktivierung erneut. Jede bestätigte Konto-Adresse ist eindeutig. Der CSV-Import ändert keine bestätigten Konto-Adressen.
+
+Die Anmeldung erfolgt mit E-Mail-Adresse und Passwort. Organisationskonten brauchen eine vertrauenswürdige Adresse in den Stammdaten und bei jeder Neuanmeldung zusätzlich einen E-Mail-Code. Das Basiskonto aus der Umgebung verwendet weiterhin **Verwaltungszugang** mit Nummer, Geburtsdatum und Einmalcode. Die Codes gelten fünf Minuten, sind an den anfordernden Browser gebunden und erlauben höchstens fünf Fehlversuche. Code-Anforderungen und Anmeldeversuche sind pro IP begrenzt. Passwörter werden als gesalzener scrypt-Hash gespeichert. Sitzungen und Codes liegen im Speicher; Sitzungen laufen nach acht Stunden ab und werden durch Passwortwechsel oder Änderungen am Zugang ungültig.
+
+Mitglieder können auch ohne Spalte `E-Mail` importiert werden. Unter **Mitglieder verwalten** werden Aufgaben in der Spalte Portalzugang zugewiesen. Bei mehreren Aufgaben erscheint die Auswahl **Meine Aufgabe**. Ein Vereinsschießwart sieht seine eigene Kameradschaft. Mitglieder mit gespeicherten Starts können nicht direkt gelöscht werden.
+
+Meldung, Bestätigung, Rückgabe, Startplanfreigabe, Verschiebung und Veröffentlichungswechsel legen Nachrichten zusammen mit der fachlichen Änderung in einer dauerhaften Versandwarteschlange ab. Der Versand läuft im Hintergrund. Nach drei fehlgeschlagenen Versuchen kann die Verwaltung im **E-Mail-Ausgang** erneut anstoßen. Ein Versandfehler ändert keine Meldung. Die SMTP-Annahme bestätigt nur die Übergabe an den Mailserver. Dokumente werden im Portal abgerufen.
 
 ## PostgreSQL und Übernahme
 

@@ -2,14 +2,14 @@
 
 ## Ich möchte mich anmelden
 
-1. Öffne das Wettkampfportal. Gib deine Mitgliedsnummer und dein Geburtsdatum ein. Für den 15. März 1951 tippst du **15031951**.
-2. Drücke **Code anfordern**. Öffne deine E-Mail. Gib die sechs Ziffern im Wettkampfportal ein und drücke **Anmelden**. Der Code gilt fünf Minuten. In der Demo reicht das Geburtsdatum zur Mitgliedsnummer.
+1. Öffne das Wettkampfportal. Wähle im Echtbetrieb beim ersten Besuch **Konto aktivieren**. Gib Mitgliedsnummer, Geburtsdatum und deine E-Mail-Adresse ein. Für den 15. März 1951 tippst du **15031951**.
+2. Wähle **Code anfordern** und bestätige den E-Mail-Code im selben Browser. Falls dein Verein die Adresse erst freigeben muss, erhältst du danach eine Nachricht und öffnest **Konto aktivieren** erneut. Setze dein Passwort. Künftig meldest du dich mit E-Mail-Adresse und Passwort an. In der Demo kannst du stattdessen einen **Testzugang** anklicken.
 3. Wähle die Meisterschaft, dann deine Disziplinen. Beantworte die Fragen zur Mannschaft und zur gemeinsam benutzten Waffe. Wer dieselbe Waffe benutzt, braucht dieselbe Kennung. Frage im Zweifel deinen Verein.
 4. Prüfe vorgeschlagene Zeiten und Standnummern. Tippe auf eine andere freie Kachel, wenn du lieber dort starten möchtest.
 5. Prüfe Datum, Ort, Kosten und Starts. **Reiche die Meldung ein.** Ein Entwurf reserviert keinen Platz. Warte auf die Bestätigung. Bei einer Rückfrage öffne die Meldung erneut.
 6. Nach der Freigabe findest du Startkarten und Rechnung auf deiner Startseite. Drucke für jeden Start eine Karte aus. Beachte die Kontrollzeit auf der Karte.
 
-**Kein Code angekommen?** Prüfe den Spamordner und deine Angaben. Gehe zurück und fordere nach einer Minute einen neuen Code an. Wenn die E-Mail-Adresse nicht mehr stimmt, wende dich an die Verwaltung. Gib den Code nicht weiter.
+**Passwort vergessen?** Setze es auf der Anmeldeseite mit einem neuen E-Mail-Code zurück. Kommt kein Code an, prüfe den Spamordner und deine Angaben. Nach einer Minute kannst du einen neuen Code anfordern.
 
 ## Am Wettkampftag
 
@@ -27,6 +27,7 @@
 - **Landesschießwart:** Prüfe die Starts jedes Tages und die Mannschaften. Gib den Startplan frei. Schalte unter „Ergebnisse“ die vorläufige Anzeige ein. Prüfe vor dem endgültigen Abschluss alle Tage, fehlende Ergebnisse, Rückfragen, Gleichstände und Fristen.
 - **Kassenwart:** Prüfe den ausgewählten Tag und die Rechnungsnummer. Buche nur tatsächlich eingegangene Beträge. Bei einer Teilzahlung passe den Betrag an. Prüfe den offenen Rest.
 - **Verwaltung:** Lege Termine, Klassen und Programme vor der ersten Anmeldung fest. Ordne jeder Person nur die benötigten Aufgaben zu. Nutze bei mehreren Aufgaben oben „Meine Aufgabe“.
+- **Hilfe:** Öffne oben rechts **Hilfe → Fehler melden**. Die Verwaltung bearbeitet den Eingang unter **Hilfe → Gemeldete Fehler**.
 
 ## Wo finde ich mein Ergebnis?
 

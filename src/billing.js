@@ -1,10 +1,17 @@
-import { totalFee } from './demo.js';
+import { resolveEntry } from './demo.js';
+
+export function invoiceLines(registration, config) {
+  return registration.invoice?.lines ?? registration.entries.filter((entry) => !entry.invoiceEvent).map((entry) => {
+    const { discipline } = resolveEntry(entry, config);
+    return { startNumber: entry.startNumber, name: discipline.name, category: entry.category, fee: discipline.fee };
+  });
+}
 
 export function balance(registration, config) {
-  const { invoice, entries } = registration;
-  const amount = totalFee(entries, config);
+  const { invoice } = registration;
+  const amount = invoiceLines(registration, config).reduce((sum, { fee }) => sum + fee, 0);
   const received = invoice.payments?.reduce((sum, p) => sum + p.amount, 0) ?? (invoice.paid ? amount : 0);
-  const billed = invoice.cancelled ? 0 : amount;
+  const billed = invoice.cancelled ? 0 : amount - (invoice.credits ?? []).reduce((sum, credit) => sum + credit.amount, 0);
   return { amount, received, billed, open: Math.max(0, billed - received), refund: Math.max(0, received - billed) };
 }
 

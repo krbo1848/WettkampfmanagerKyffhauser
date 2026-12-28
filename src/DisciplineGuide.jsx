@@ -1,10 +1,12 @@
 import React from 'react';
 import { disciplineGuide, guideFields } from './discipline-guide';
 
-export default function DisciplineGuide({ discipline, championship, open, note }) {
+export default function DisciplineGuide({ discipline, championship, open, note, compact }) {
   const guide = disciplineGuide(discipline, championship);
   return <details className="discipline-guide" open={open}>
-    <summary>{discipline.name}: Waffe, Scheibe und Ablauf</summary>
+    <summary aria-label={compact ? `${discipline.name}: Waffe, Scheibe und Ablauf` : undefined}>
+      {!compact && `${discipline.name}: `}Waffe, Scheibe und Ablauf
+    </summary>
     {!guide ? <p>Für diesen Termin ist noch keine Disziplinbeschreibung hinterlegt. Bitte frage vor der Anmeldung bei der Wettkampfleitung nach.</p> : <>
       {note && <p>{note}</p>}
       <dl>

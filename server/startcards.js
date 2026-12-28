@@ -45,6 +45,7 @@ function card(doc, row, event) {
   text('KYFFHÄUSERBUND   /   STARTKARTE', 22, 24, 290, 12, true, green);
   text(event.title, 22, 45, 296, 15, true);
   text(`Nr. ${startNumber}`, 22, 67, 296, 22, true);
+  text(`Kartenversion ${row.cardVersion ?? 1}${row.cardVersion > 1 ? ' · ersetzt frühere Karten' : ''}`, 22, 86, 296, 8, true);
   line(22, 96, 397);
   text(member.name, 22, 105, width, 19, true);
   text(member.club, 22, 129, width, 12);

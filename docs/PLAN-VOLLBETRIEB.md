@@ -72,21 +72,27 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 
 - [x] Pro Disziplin eine Kurzfassung zu Sportgerät, Scheibe, Entfernung und Ablauf sowie einen aufklappbaren Originalauszug mit Fundstelle anbieten. Die 22 LM- und 26 BM-Vorlagen von 2026 sind hinterlegt. Eigene oder neuere Wettkämpfe können eigene Texte pflegen.
 - [ ] Mehrere Tage und Orte gemeinsam werten. Physische Stände, Entfernungen, Ausstattungen, Sperrzeiten, Pausen, Wechselzeiten und Kapazitäten pflegen.
-- [ ] Dauer je Disziplin und Klasse, Kontrollzeit sowie realistische Wege zwischen Bereichen berücksichtigen. Gemeinsame Waffen gegen Start- und Kontrollzeiten prüfen.
+- [x] Dauer je Disziplin und Klasse, Kontrollzeit sowie Wegezeiten je Verbindung berücksichtigen. Gemeinsame Waffen gegen Start- und Kontrollzeiten prüfen.
 - [ ] Meldeschluss, Vereinsprüfung, Weiterleitung und Nachmeldungen trennen. Widersprüchliche Fristen vor Veröffentlichung anzeigen.
-- [ ] Volle Durchgänge, Warteliste, Verschiebungen, Ausfall eines Standes und Absage eines Tages mit Ersatzvorschlägen, Nachrichten und aktualisierten Unterlagen abwickeln.
+- [x] Volle Durchgänge, Warteliste, Verschiebungen, Ausfall eines Standes und endgültige Tagesabsage mit Ersatzvorschlägen, Nachrichten und aktualisierten Unterlagen abwickeln.
 
-**Technischer Zwischenstand:** Gemeinsame Wertung mehrerer Tage und Orte, nummerierte Stände und Sperrzeiten sind vorhanden. Je Tag lassen sich die Kontrollzeit vor dem Start und eine Wegezeit zwischen Bereichen und Orten eintragen; beides wirkt zusammen mit dem Übergabepuffer auf die Buchung. Beim Verschieben innerhalb eines Tages bleibt die Startnummer erhalten und der aktuelle Plan liefert aktualisierte Karten. Offen sind insbesondere Wegezeiten je Verbindung, Klassendauer im Standplan, Warteliste, Verwaltung von Ausfällen und Absagen sowie die organisierte Ablösung bereits gedruckter Karten.
+**Technischer Zwischenstand:** Das Wettkampfbüro vergibt freie Wartelistenplätze je Tag und Disziplin in der Reihenfolge der Vormerkungen. Bei einem Ausfall werden passende Plätze an veröffentlichten Terminen derselben Meisterschaft vorgeschlagen. Startnummer und ausgestellte Rechnung bleiben erhalten, die neu ausgestellte Karte trägt eine höhere Versionsnummer. Bei einer endgültigen Tagesabsage entfallen die übrigen Starts. Gutschriften werden pro betroffener Originalrechnung ausgestellt; tatsächlich ausgeführte Rückzahlungen werden in der Kasse erfasst. Wegezeiten lassen sich für einzelne Verbindungen und Durchgangsdauern je Klasse festlegen.
+
+**Noch offen:** Gemeinsame Sperrung desselben physischen Standes in mehreren parallel geführten Plänen, Vorgehen für bereits begonnene Starts, Ausstattung je Standbereich und fachliche Abnahme der Fristen. Die tatsächlichen Wegezeiten und der Austausch alter Papierkarten sind vor Ort zu prüfen.
 
 **Abnahme:** Zwei Disziplinen teilen denselben Standbereich. Gleichzeitige Buchungen belegen jede Bahn höchstens einmal. Ein Ausfall zeigt alle Betroffenen; nach Umplanung gibt es keine veraltete gültige Karte.
 
 ### Phase 14 – Vollständige digitale Meldung und Qualifikation
 
-- [ ] Beide Meldebögen feldweise abgleichen: Verband, Kreis, Kameradschaft, Rückkontakt, Mitgliedsnummer, Name, Jahrgang, Klasse, Disziplin, Anschlag, Tag, Mannschaft und Waffenanzahl je Disziplin. Herkunft und Pflicht jedes Feldes festlegen.
-- [ ] Tatsächliche Waffenanzahl von der Zahl der Starts unterscheiden. Gemeinsam genutzte Waffen vereinsbezogen erfassen, ohne unnötige Waffendaten zu verlangen.
+- [x] Beide Meldebögen feldweise abgleichen: Verband, Kreis, Kameradschaft, Rückkontakt, Mitgliedsnummer, Name, Jahrgang, Klasse, Disziplin, Anschlag, Tag, Mannschaft und Waffenanzahl je Disziplin. Herkunft und Pflicht in [REGELABGLEICH-2026.md](REGELABGLEICH-2026.md) festhalten.
+- [x] Tatsächliche Waffenanzahl von der Zahl der Starts unterscheiden. Gemeinsam genutzte Waffen vereinsbezogen erfassen, ohne unnötige Waffendaten zu verlangen.
 - [ ] Vier einfache Schritte: „Was möchtest du schießen?“ → „Wann und wo?“ → „Mannschaft und gemeinsame Waffe“ → „Prüfen und abschicken“. Königsschießen einmal anbieten. Entwurf, Vertretung, Rückfrage und Rücknahme unterstützen.
 - [ ] Teilnahme am Vorwettkampf, Einzelgrenze, Mannschaftsgrenze und Sonderzulassung getrennt prüfen. Kein Ringlimit bedeutet nicht automatisch freie Teilnahme.
 - [ ] Externe Vorwettkampf-Nachweise für die LM mit erlaubten Abkürzungen abdecken; kreisfreie Kameradschaften berücksichtigen. Vorläufige LM-Einzelwerte nur nach ausdrücklicher Freigabe für die BM verwenden; bei Änderungen abhängige Meldungen erneut prüfen und Betroffene informieren.
+
+**Technischer Stand:** Die LM kann Teilnahmenachweise je Person und Disziplin verpflichtend machen. Reguläre Nachweise unterscheiden Kreis- und kreisfreie Vereinsmeisterschaft. Verkürzte Wege brauchen eine ausdrücklich bestätigte Entscheidung. Die BM akzeptiert ausdrücklich freigegebene vorläufige LM-Einzelwerte in derselben Disziplin und mit passendem Wertungsprogramm. Korrektur oder Rücknahme sperrt die abhängige Freigabe, solange kein gültiger Nachweis vorliegt; der Start bleibt zugeordnet und Betroffene erhalten Portalhinweis und im Mailbetrieb eine Nachricht. Königsschießen kann als einmaliger Wunsch je Meisterschaft aktiviert werden. Rückkontakt und tatsächliche Stückzahl je Disziplin sind tagesbezogen erfassbar.
+
+**Noch offen:** Fachliche Bestätigung der zulässigen verkürzten Wege und Zuständigkeiten; externe LM-Mannschaftsnachweise mit konkreter Besetzung, endgültige Freigabe der Feldpflichten für die offizielle Übergabe sowie die Abnahme mit Peter. Der Teilnahmewunsch für das Königsschießen ist noch keine eigene Standplanung, Ergebnisverarbeitung oder Klub-Übergabe.
 
 **Abnahme:** Für Gütersloh und Siegen lassen sich alle verlangten Angaben aus dem Portal nachvollziehen. Peter meldet sich selbst an, ein Vereinswart meldet ein zweites Mitglied stellvertretend. Die nächste Meisterschaft wird angeboten, aber nicht automatisch gebucht.
 
@@ -152,6 +158,8 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 
 ### Phase 21 – Betrieb, Ausfall und Jahreswechsel
 
+**Technischer Stand:** Das [Serverprofil](BETRIEB.md) und die Rücksicherung wurden isoliert geprüft. Kontoaktivierung, Vereinsfreigabe, Wiederzugang und der E-Mail-Ausgang für Wettkampfbenachrichtigungen sind umgesetzt. Produktive Stammdaten, Domain, SMTP-Konto und externe Sicherung bleiben einzurichten. Automatische Frist- und Terminerinnerungen sind noch offen.
+
 - [ ] Produktivserver, Domain, HTTPS, E-Mail, sichere Anmeldung, Wiederzugang, Benutzerverwaltung und Verantwortliche einrichten. Demo- und Echtdaten getrennt halten.
 - [ ] Veröffentlichung, Widerruf, Zugriffsrechte, Aufbewahrung und Löschung je Datenart abstimmen. Persönliche Unterlagen nur berechtigt anzeigen.
 - [ ] Internet an beiden Orten testen. Bei Ausfall Papierbetrieb und kontrollierte Nacherfassung vorsehen. Ist digitaler Weiterbetrieb erforderlich, lokalen Server mit eindeutigem Schreibrecht je Standort, geprüfter Rückübernahme und Konfliktliste einrichten.
@@ -161,6 +169,8 @@ Meldestatus, sportliche Wertung, Zahlung und offizielle Übermittlung werden get
 **Abnahme:** Internet fällt während der Auswertung aus. Der Wettkampf läuft nach Notfallanleitung weiter. Nach Rückkehr ist jeder Start genau einmal vorhanden. Ein Jahreswechsel verändert keine alten Karten, Rechnungen oder Platzierungen.
 
 ### Phase 22 – Generalprobe und Einführung
+
+**Technischer Stand:** Das [bebilderte Handbuch](../public/hilfe/index.html) ist im Portal erreichbar. Unter **Hilfe → Fehler melden** können Teilnehmende und Helfer Rückmeldungen mit Seiten- und Terminkontext hinterlassen. Die Bedienprobe mit Peter und der Vereinsvertretung sowie die reale Vor-Ort-Abnahme stehen noch aus.
 
 - [ ] **Fachprobe:** Von der Wettkampfleitung unabhängig erstellte Sollwerte für Klassen, Berechtigungen, Gebühren, Platzierungen und Qualifikationen gegen das Portal prüfen.
 - [ ] **Bedienprobe:** Peter meldet sich ohne Hilfe an, ändert einen Entwurf, findet Karte und Ergebnis. Ein unerfahrener Helfer übernimmt eine Karte und klärt einen Fehler. Stolperstellen beheben und erneut testen.

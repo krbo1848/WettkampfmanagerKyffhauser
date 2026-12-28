@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { formatDate } from './demo';
 import { formatRings, programLabel } from './scoring';
 import { download } from './Operations';
+import AwardEditor from './AwardEditor';
 
 const stages = { internal: 'Interne Wertung', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
 const empty = { mine: false, kind: '', club: '', name: '', category: '', search: '' };
@@ -93,6 +94,7 @@ function Publication({ demo, command }) {
           [!c.open, `${c.total - c.open} von ${c.total} Starts bearbeitet · ${c.scored} Ergebnisse · ${c.absent} Nichtantritte`],
           [!c.active, `${c.active} Starts in Bearbeitung`], [!c.questions, `${c.questions} offene Rückfragen`],
           [!c.invalid, `${c.teams} Mannschaften · ${c.invalid} fehlerhafte Aufstellungen · ${c.unranked} ohne vollständiges Ergebnis`],
+          [!c.qualificationPending, c.qualificationPending ? `${c.qualificationPending} Starts mit erneut zu prüfender LM-Qualifikation` : 'Keine offenen Nachweise aus der LM'],
           [!c.waiting && !c.missingDate && !c.invalidDate, c.invalidDate ? 'Frist liegt vor dem letzten Wettkampftag' :
             c.missingDate ? 'Offizielles BM-Veröffentlichungsdatum fehlt oder liegt vor dem letzten Wettkampftag' : c.waiting ? 'Frist läuft noch' : 'Keine laufende Frist'],
           [!c.ties.length, c.ties.length ? 'Ringgleichheit prüfen, gegebenenfalls Scheiben und Teiler vergleichen' : 'Keine ungeklärten Gleichstände'],
@@ -116,28 +118,13 @@ function Publication({ demo, command }) {
   </section>;
 }
 
-function AwardTemplate({ demo, command }) {
-  const [saved, setSaved] = useState(false);
-  const template = demo.awardTemplate;
-  return <details className="panel spaced print-controls">
+export function AwardTemplate({ demo, command }) {
+  const [opened, setOpened] = useState(false);
+  return <details className="panel spaced print-controls" onToggle={(event) => {
+    if (event.currentTarget.open) setOpened(true);
+  }}>
     <summary>Urkunden für die Meisterschaft einrichten</summary>
-    <form onChange={() => setSaved(false)} onSubmit={async (e) => {
-      e.preventDefault();
-      const data = Object.fromEntries(new FormData(e.currentTarget));
-      setSaved(!!await command('/template', { ...data, places: Number(data.places) }));
-    }}>
-      <p>Für Einzel- und Mannschaftswertungen. Bei geteilten Plätzen erhalten alle auf diesem Platz eine Urkunde.</p>
-      <div className="fields">
-        <label>Bis einschließlich Platz (0 = keine)<input type="number" min="0" max="999" required name="places" defaultValue={template.places} /></label>
-        <label>Vorlage<select name="style" defaultValue={template.style}>
-          <option value="green">Turm · Grün und Gold</option><option value="blue">Turm · Blau und Gold</option>
-        </select></label>
-        {[['association', 'Verband'], ['left', 'Unterschrift links'], ['right', 'Unterschrift rechts']].map(([key, title]) =>
-          <label key={key}>{title}<input required maxLength={70} name={key} defaultValue={template[key]} /></label>)}
-      </div>
-      <button className="button">Vorlage speichern</button>
-      {saved && <p role="status">Vorlage gespeichert.</p>}
-    </form>
+    {opened && <AwardEditor key={demo.eventId} demo={demo} command={command} />}
   </details>;
 }
 

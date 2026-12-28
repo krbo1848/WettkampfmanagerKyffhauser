@@ -40,6 +40,21 @@ export function ruleProfile(championship) {
       : 'LV Aktuell II/2026 S. 2–3 · Qualifikationstabelle Januar 2026'}` };
 }
 
+export function classCatalog(profile, id) {
+  const template = profile.templates.find((item) => item.id === id);
+  if (template) return { classes: template.classes, source: `${template.reference} · KB-Sportordnung 28.02.2023` };
+
+  const base = kyffhaeuserTemplates.find((item) => item.id === id);
+  // Lichtpunkt and Freie Pistole need the applicable Ausschreibung for their age groups.
+  if (!base || ['lipu', 'fp'].includes(id)) return null;
+  const section = id === 'lpa' ? 'VIII/9 d)' : id.startsWith('gk-') || id === 'uhr' ? 'IX, S. 42 b' : 'IX, S. 42 a';
+  return {
+    source: `KB-Sportordnung 28.02.2023 · ${section}`,
+    classes: base.classes.map(({ name, min, max, division, minAgeOnDate, manual }) =>
+      ({ name, min, max, division, minAgeOnDate, manual })),
+  };
+}
+
 // Paper targets exclude practice targets. A booking slot may include extra changeover time.
 function course(regional, d, c) {
   const { id } = d;
@@ -73,7 +88,8 @@ export function inspectDiscipline(profile, d) {
   const t = profile.templates.find((item) => item.id === d.id);
   const issues = new Set();
   const conditions = [];
-  if (!t) return { issues: [disciplineGuide(d, profile)
+  const reference = d.reference ?? d.definition?.source ?? t?.reference;
+  if (!t) return { reference, issues: [disciplineGuide(d, profile)
     ? 'Eigene Disziplin: Fundstelle und Bedingungen bestätigen.'
     : 'Eigene Disziplin: Kurzfassung und Originaltext mit Fundstelle fehlen.'], conditions };
   if (d.id === 'fp') issues.add('Freie Pistole: 15 oder 18 Jahre? Altersliste und § 7.8 widersprechen sich.');
@@ -93,14 +109,14 @@ export function inspectDiscipline(profile, d) {
     if (!details.minutes || !details.targets) issues.add('Zeit oder Scheibenzahl laut ergänzender Ausschreibung klären.');
     if (d.duration < details.minutes) issues.add(`Durchgang kürzer als ${details.minutes} Minuten.`);
     if (!sameProgram(programFor(d, c.name), programFor(t, c.name))) issues.add(`${c.name}: Schusszahl, Serien oder Wertung abweichend.`);
-    if (['min', 'max', 'division', 'minAgeOnDate', 'manual'].some((k) => (c[k] ?? false) !== (ref[k] ?? false)))
+    if (c.birthYears || ['min', 'max', 'division', 'minAgeOnDate', 'manual'].some((k) => (c[k] ?? false) !== (ref[k] ?? false)))
       issues.add(`${c.name}: Alter, Wertungsgruppe oder Nachweispflicht abweichend.`);
     if (['minimum', 'teamMinimum'].some((k) => (c[k] ?? 0) !== (ref[k] ?? 0))) issues.add(`${c.name}: abweichende Qualifikationsgrenzen.`);
     const price = ref.fee ?? t.fee;
     if (price != null && (c.fee ?? d.fee) !== price) issues.add(`Startgeld abweichend (Vorlage: ${price / 100} €).`);
   }
   if (t.classes.some((ref) => !d.classes.some((c) => c.name === ref.name))) issues.add('Nicht alle Vorlagenklassen angeboten.');
-  return { reference: t.reference, issues: [...issues], conditions };
+  return { reference, issues: [...issues], conditions };
 }
 
 export function inspectRules(profile, config) {

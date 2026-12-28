@@ -42,21 +42,47 @@ export const statusLabels = {
   released: 'Startplan freigegeben',
 };
 
+export function classAgeBounds(rule, year) {
+  if (!rule.birthYears) return { min: rule.min, max: rule.max };
+  const { from, to } = rule.birthYears;
+  return { min: to == null ? 0 : year - to, max: from == null ? null : year - from };
+}
+
+export function classAgeLabel(rule) {
+  if (rule.birthYears) {
+    const { from, to } = rule.birthYears;
+    if (from == null) return `Geburtsjahr bis ${to}`;
+    if (to == null) return `Geburtsjahr ab ${from}`;
+    return `Geburtsjahr ${from === to ? from : `${from}–${to}`}`;
+  }
+  return rule.max == null ? `ab ${rule.min} Jahren` : `${rule.min}–${rule.max} Jahre`;
+}
+
 export function eligibleClass(discipline, eventDate, { birthDate, division }) {
-  const age = Number(eventDate.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  const year = Number(eventDate.slice(0, 4));
+  const age = year - Number(birthDate.slice(0, 4));
   const birthdayAge = age - Number(eventDate.slice(5) < birthDate.slice(5));
-  const matches = discipline.classes?.filter((rule) =>
-    !rule.manual && age >= rule.min && (rule.max == null || age <= rule.max) &&
-    (!rule.division || rule.division === 'offen' || rule.division === division) &&
-    (rule.minAgeOnDate == null || birthdayAge >= rule.minAgeOnDate)
-  );
+  const matches = discipline.classes?.filter((rule) => {
+    const { min, max } = classAgeBounds(rule, year);
+    return !rule.manual && age >= min && (max == null || age <= max) &&
+      (!rule.division || rule.division === 'offen' || rule.division === division) &&
+      (rule.minAgeOnDate == null || birthdayAge >= rule.minAgeOnDate);
+  });
   return matches?.length === 1 ? matches[0].name : null;
+}
+
+export function durationFor(discipline, category) {
+  if (category) return discipline.classes?.find((rule) => rule.name === category)?.duration ??
+    discipline.classDurations?.[category] ?? discipline.duration;
+  return Math.max(discipline.duration, ...Object.values(discipline.classDurations ?? {}),
+    ...(discipline.classes ?? []).map((rule) => rule.duration ?? 0));
 }
 
 export function resolveEntry(entry, config) {
   const slot = config.slots.find(({ id }) => id === entry.slotId);
   const discipline = config.disciplines.find(({ id }) => id === slot.disciplineId);
-  return { ...entry, slot, discipline: entry.fee == null ? discipline : { ...discipline, fee: entry.fee } };
+  return { ...entry, slot, discipline: { ...discipline, fee: entry.fee ?? discipline.fee,
+    duration: durationFor(discipline, entry.category) } };
 }
 
 function overlaps(first, second) {
@@ -69,8 +95,18 @@ export function hasLane({ firstLane = 1, capacity }, lane) {
   return Number.isInteger(lane) && lane >= firstLane && lane < firstLane + capacity;
 }
 
-export function occupiedLanes(slot, { config, registrations, occupiedBySlot, external = [] }, memberNumber) {
-  const target = resolveEntry({ slotId: slot.id }, config);
+export function outageMatches(outage, { slot, discipline, lane }) {
+  return !outage.range || (rangeKey(outage.range) === rangeKey(discipline.range) &&
+    (outage.lane == null || outage.lane === lane) &&
+    slot.minutes < outage.end && outage.start < slot.minutes + discipline.duration);
+}
+
+export function startOutage(entry, { config, outages = [] }) {
+  return outages.length ? outages.find((outage) => outageMatches(outage, resolveEntry(entry, config))) : undefined;
+}
+
+export function occupiedLanes(slot, { config, registrations, occupiedBySlot, external = [], outages = [], eligibleClasses }, memberNumber, category = eligibleClasses?.[slot.disciplineId]) {
+  const target = resolveEntry({ slotId: slot.id, category }, config);
   const occupied = new Set(occupiedBySlot?.[slot.id]);
   for (const other of external) {
     if (other.range && rangeKey(other.range) === rangeKey(target.discipline.range) &&
@@ -85,12 +121,15 @@ export function occupiedLanes(slot, { config, registrations, occupiedBySlot, ext
       if (!block.lane || block.lane === lane) occupied.add(lane);
     }
   }
+  for (let i = 0; outages.length && i < target.discipline.capacity; i++) {
+    const lane = (target.discipline.firstLane ?? 1) + i;
+    if (outages.some((outage) => outageMatches(outage, { ...target, lane }))) occupied.add(lane);
+  }
   const blocks = (entry) => rangeKey(entry.discipline.range) === rangeKey(target.discipline.range) && overlaps(entry, target);
   if (!occupiedBySlot) {
     for (const other of config.slots) {
       if (!other.occupied.length) continue;
-      const discipline = config.disciplines.find(({ id }) => id === other.disciplineId);
-      if (blocks({ slot: other, discipline })) other.occupied.forEach((lane) => occupied.add(lane));
+      if (blocks(resolveEntry({ slotId: other.id }, config))) other.occupied.forEach((lane) => occupied.add(lane));
     }
   }
   for (const [number, registration] of Object.entries(registrations)) {
@@ -107,15 +146,25 @@ export const weaponKey = (code) => code.trim().toUpperCase();
 export const controlTime = (slot, event) => slot.minutes - (event.controlLead ?? 30);
 
 export function startTiming({ slot, discipline }, event) {
-  const { place, buffer, controlLead, travel } = event;
-  return { minutes: slot.minutes, duration: discipline.duration, range: discipline.range, place, buffer, controlLead, travel };
+  const { place, buffer, controlLead, travel, routes } = event;
+  return { minutes: slot.minutes, duration: discipline.duration, range: discipline.range, place, buffer, controlLead, travel, routes };
+}
+
+export const routeEndpoint = (place = '', range = '') => JSON.stringify([rangeKey(place), rangeKey(range)]);
+export function routeKey(route) {
+  return JSON.stringify([routeEndpoint(route.fromPlace, route.fromRange), routeEndpoint(route.toPlace, route.toRange)].sort());
 }
 
 export function startConflicts(first, second) {
   const [before, after] = first.minutes <= second.minutes ? [first, second] : [second, first];
   const differentArea = ['range', 'place'].some((key) =>
     before[key] && after[key] && rangeKey(before[key]) !== rangeKey(after[key]));
-  const travel = differentArea ? Math.max(before.travel ?? 0, after.travel ?? 0) : 0;
+  let travel = 0;
+  if (differentArea) {
+    const key = routeKey({ fromPlace: before.place, fromRange: before.range, toPlace: after.place, toRange: after.range });
+    const routes = [...(before.routes ?? []), ...(after.routes ?? [])].filter((route) => routeKey(route) === key);
+    travel = routes.length ? Math.max(...routes.map(({ minutes }) => minutes)) : Math.max(before.travel ?? 0, after.travel ?? 0);
+  }
   const gap = after.minutes - (after.controlLead ?? 0) - before.minutes - before.duration;
   return {
     own: gap < travel,
@@ -123,9 +172,9 @@ export function startConflicts(first, second) {
   };
 }
 
-export function timeConflict(slot, entries, { config, weaponBookings = [], external = [] }, weapon = '') {
+export function timeConflict(slot, entries, { config, weaponBookings = [], external = [], eligibleClasses }, weapon = '', category = eligibleClasses?.[slot.disciplineId]) {
   const timing = (entry) => startTiming(resolveEntry(entry, config), config.event);
-  const target = timing({ slotId: slot.id });
+  const target = timing({ slotId: slot.id, category });
   if (entries.some((entry) => startConflicts(target, timing(entry)).own)) return 'Eigener Start, Kontrolle oder Wegezeit';
   const code = weaponKey(weapon);
   for (const other of external) {
@@ -139,22 +188,23 @@ export function timeConflict(slot, entries, { config, weaponBookings = [], exter
   return '';
 }
 
-export function bookingError(slot, lane, entries, demo, memberNumber, weapon) {
+export function bookingError(slot, lane, entries, demo, memberNumber, weapon, category = demo.eligibleClasses?.[slot?.disciplineId]) {
   const { config } = demo;
   if (!slot) return 'Bitte wähle eine Startzeit.';
   const target = resolveEntry({ slotId: slot.id }, config);
   if (!hasLane(target.discipline, lane)) return 'Bitte wähle einen Stand.';
+  if (startOutage({ slotId: slot.id, lane, category }, demo)) return `Stand ${lane} ist für diesen Durchgang gesperrt.`;
   const resolved = entries.map((entry) => resolveEntry(entry, config));
   if (resolved.some(({ discipline }) => discipline.id === slot.disciplineId)) return 'Diese Disziplin ist bereits in deiner Meldung.';
-  const conflict = timeConflict(slot, entries, demo, weapon);
+  const conflict = timeConflict(slot, entries, demo, weapon, category);
   if (conflict) return `${formatTime(slot.minutes)} Uhr: ${conflict}. Bitte wähle eine andere Startzeit.`;
-  return occupiedLanes(slot, demo, memberNumber).has(lane) ? `Stand ${lane} ist bereits belegt.` : '';
+  return occupiedLanes(slot, demo, memberNumber, category).has(lane) ? `Stand ${lane} ist bereits belegt.` : '';
 }
 
 export function submissionError(entries, demo) {
   for (const entry of entries) {
     const slot = demo.config.slots.find(({ id }) => id === entry.slotId);
-    const error = bookingError(slot, entry.lane, entries.filter((other) => other !== entry), demo, undefined, entry.weapon);
+    const error = bookingError(slot, entry.lane, entries.filter((other) => other !== entry), demo, undefined, entry.weapon, entry.category);
     if (error) return error;
   }
   return entries.length ? '' : 'Bitte wähle mindestens einen Start.';
@@ -177,6 +227,20 @@ export function parseTime(time) {
 
 export function formatDate(date) {
   return date ? date.split('-').reverse().join('.') : '–';
+}
+
+export function registrationPeriod({ reportFrom, reportUntil }) {
+  if (reportFrom && reportUntil) return `Anmeldung vom ${formatDate(reportFrom)} bis ${formatDate(reportUntil)}`;
+  if (reportFrom) return `Anmeldung ab ${formatDate(reportFrom)}`;
+  if (reportUntil) return `Anmeldung bis ${formatDate(reportUntil)}`;
+  return '';
+}
+
+export function registrationStartError({ reportFrom, reportUntil, reviewUntil, date }) {
+  if (reportFrom && (reportFrom > date || (reportUntil && reportFrom > reportUntil) || (reviewUntil && reportFrom > reviewUntil))) {
+    return 'Der Anmeldebeginn darf nicht nach dem Meldeschluss, der Vereinsprüffrist oder dem Wettkampftag liegen.';
+  }
+  return '';
 }
 
 function localDate(date) {

@@ -10,7 +10,7 @@ export function standardProgram(id) {
 export function programFor(discipline, category) {
   const rule = discipline.classes?.find((c) => c.name === category);
   const base = discipline.program;
-  return { ...base, blocks: rule?.blocks ?? base.blocks, mode: rule?.mode ?? base.mode };
+  return { ...base, blocks: rule?.blocks ?? base.blocks, size: rule?.size ?? base.size, mode: rule?.mode ?? base.mode };
 }
 
 export const maxBlock = (p) => p.size * (p.mode === 'tenth' ? 109 : 100) / 10;

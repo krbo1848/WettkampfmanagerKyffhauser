@@ -10,6 +10,7 @@ services:
       KYFF_ADMIN_EMAIL: ${KYFF_ADMIN_EMAIL:?Verwaltungsadresse fehlt}
       KYFF_FROM: ${KYFF_FROM:?Absender fehlt}
       KYFF_SMTP_URL: ${KYFF_SMTP_URL:?SMTP-Zugang fehlt}
+      KYFF_DOMAIN: ${KYFF_DOMAIN:?Domain fehlt}
   backup:
     environment:
       COPY_EXTERNAL: "1"

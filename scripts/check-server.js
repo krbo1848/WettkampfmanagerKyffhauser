@@ -60,7 +60,11 @@ try {
   assert.equal(first.headers['cache-control'], 'no-store');
   assert.ok(first.headers['strict-transport-security']);
   const credentials = { number: env.KYFF_ADMIN_NUMBER, birthDate: env.KYFF_ADMIN_BIRTHDATE };
-  assert.equal((await api('login', credentials)).data.challenge, true);
+   const challenge = await api('login', credentials);
+   assert.equal(challenge.data.challenge, true);
+   const challengeHeader = challenge.headers['set-cookie'][0];
+   for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict']) assert.ok(challengeHeader.includes(flag));
+   cookie = challengeHeader.split(';')[0];
   let message;
   for (let i = 0; i < 30 && !message; i++) {
     const inbox = await (await fetch(`${mailbox}/messages`)).json();
