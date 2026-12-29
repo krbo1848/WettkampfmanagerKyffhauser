@@ -15,7 +15,9 @@ compose('config', '--quiet');
 try {
   compose('up', '--build', '--wait', '--wait-timeout', '180');
   const address = compose('port', 'web', '8080');
-  const response = await fetch(`http://${address}/api/state`);
+  // Synchronous Compose calls can outlast the HTTP keep-alive timeout.
+  const headers = { Connection: 'close' };
+  const response = await fetch(`http://${address}/api/state`, { headers });
   assert.ok(response.ok);
   const state = await response.json();
   assert.equal(state.championships.length, 2);
@@ -34,7 +36,18 @@ try {
       (SELECT count(*) FROM members), (SELECT count(DISTINCT number) FROM starts), (SELECT count(*) FROM score_series)`);
   assert.equal(counts('wettkampf'), '2|6|5|6|6');
   assert.equal(counts('restore_test'), counts('wettkampf'));
-  console.log('Compose, Saison und Wiederherstellung erfolgreich geprüft.');
+  const login = await fetch(`http://${address}/api/login`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ number: '1001', birthDate: '1980-01-01' }),
+  });
+  assert.equal((await login.json()).session.number, '1001');
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  compose('restart', 'db');
+  compose('up', '-d', '--wait', '--wait-timeout', '90', 'db');
+  const resumed = await fetch(`http://${address}/api/state`, { headers: { ...headers, cookie } });
+  assert.ok(resumed.ok);
+  assert.equal((await resumed.json()).session?.number, '1001', 'Sitzung ging beim Datenbankneustart verloren.');
+  console.log('Compose, Saison, Wiederherstellung und Sitzung nach Datenbankneustart erfolgreich geprüft.');
 } finally {
   compose('down', '--volumes');
 }

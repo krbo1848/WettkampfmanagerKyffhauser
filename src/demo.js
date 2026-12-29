@@ -243,14 +243,13 @@ export function registrationStartError({ reportFrom, reportUntil, reviewUntil, d
   return '';
 }
 
-function localDate(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
+const berlin = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short' });
+export const berlinDate = () => berlin.format(new Date());
 
 export function releasePlan(demo, nextNumber) {
-  const issued = new Date();
-  const due = new Date(issued);
-  due.setDate(due.getDate() + demo.config.issuer.paymentDays);
+  const issued = berlinDate();
+  const due = new Date(`${issued}T00:00:00Z`);
+  due.setUTCDate(due.getUTCDate() + demo.config.issuer.paymentDays);
   const registrations = { ...demo.registrations };
   let sequence = Object.values(registrations).filter(({ invoice }) => invoice).length;
   for (const [number, registration] of Object.entries(registrations)) {
@@ -260,9 +259,9 @@ export function releasePlan(demo, nextNumber) {
       ...registration,
       status: 'released',
       invoice: {
-        number: `DEMO-${issued.getFullYear()}-${String(nextNumber ? nextNumber() : sequence).padStart(4, '0')}`,
-        date: localDate(issued),
-        due: localDate(due),
+        number: `DEMO-${issued.slice(0, 4)}-${String(nextNumber ? nextNumber() : sequence).padStart(4, '0')}`,
+        date: issued,
+        due: due.toISOString().slice(0, 10),
       },
     };
   }

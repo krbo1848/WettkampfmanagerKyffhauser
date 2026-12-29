@@ -6,7 +6,7 @@ Weiterentwicklung: [Plan für den vollständigen Wettkampfbetrieb – Phasen 11�
 
 - **Mitgliedskonten und Mail:** Aktivierung per E-Mail-Code, bei abweichender oder fehlender Stammadresse mit Vereinsfreigabe. Danach Anmeldung per E-Mail und Passwort, Wiederherstellung per Code und Zusatzcode für Organisationsrollen. Wettkampfbenachrichtigungen liegen bis zum Versand in der Datenbank. Einzelheiten und Bedienpfade stehen unter [HTTPS-Server und Sicherungen](BETRIEB.md#konten-und-mail).
 - **Hilfe und Fehlermeldungen:** Das [bebilderte Handbuch](../public/hilfe/index.html) wird unter `/hilfe/` ausgeliefert. Im angemeldeten Portal erfasst **Hilfe → Fehler melden** Betreff, Beschreibung, Seite und ausgewählten Wettkampftag. Nur die Verwaltung kann Meldungen einsehen und als erledigt markieren.
-- **Technische Abnahme dieses Stands:** je 55 API-Tests mit SQLite und PostgreSQL 17, Produktionsbuild, Browserprobe für Registrierung und Wiederzugang, isoliertes HTTPS-/SMTPS-Profil mit Testpostfach, Rücksicherung und Lastprobe. Der lokale Demodatenstand blieb bei der Aktualisierung erhalten.
+- **Technischer Prüfstand:** je 59 Tests mit SQLite und PostgreSQL 17, Produktionsbuild, Browserproben bei 390 und 1280 Pixeln, isoliertes HTTPS-/SMTPS-Profil mit Testpostfach und Rücksicherung. Geprüft wurden unter anderem die stellvertretende Anmeldung, Meldefristen, die Rücknahme für einen einzelnen Tag, die Kontrollzeit und die schreibgeschützte Ansicht.
 - **Ausstehende Abnahmen:** offizielles Klub-Verfahren, echte Drucker/Scanner und Geräteexporte, Bedienprobe mit Peter und Vereinsvertretung sowie die fachlichen und organisatorischen Freigaben. Der [Vollbetriebsplan](PLAN-VOLLBETRIEB.md) führt die offenen Aufgaben.
 
 ## Phase 13 – Disziplinbeschreibungen und Zeitplanung
@@ -19,7 +19,9 @@ Vor der Wahl einer Disziplin öffnet „Waffe, Scheibe und Ablauf“ die Kurzfas
 
 **Stand- und Tagesausfall:** Unter **Wettkampfbüro → Stand- oder Tagesausfall** zeigt das Portal die betroffenen Starts vor dem Speichern. Bis zur Klärung sind betroffene Karten gesperrt. **Freie Ersatzplätze suchen** zeigt passende Plätze auch an anderen veröffentlichten Tagen derselben Meisterschaft. Stand, Zeiten, Klasse, Programm, Qualifikation und Meldestatus werden bei der Übernahme erneut geprüft. Die Startnummer bleibt erhalten, die Karte erhält eine neue Version und ausgestellte Rechnungen bleiben am ursprünglichen Termin.
 
-**Warteliste:** Ist kein passender Platz frei, können Mitglieder eine Vormerkung in der Anmeldung abgeben. Unter **Wettkampfbüro → Warteliste** prüft und vergibt die Leitung den ersten Platz je Disziplin, solange die Vereinsprüfung offen ist. Die Zuteilung geht in die Vereinsprüfung. Vor der Planfreigabe sind übrige Vormerkungen mit Begründung zu schließen.
+**Ersatztermin:** Ein bereits freigegebener Start kann nur zu einem passenden Tag ohne offene Vereinsprüfungen, bestätigte, aber noch nicht freigegebene Meldungen oder Vormerkungen wechseln. Für einen noch ungeprüften Start muss die Vereinsprüffrist am Zieltag offen sein. Wurde der Zieltermin seit der Suche geändert, bitte erneut suchen.
+
+**Warteliste:** Ist kein passender Platz frei, können Mitglieder eine Vormerkung in der Anmeldung abgeben. Unter **Wettkampfbüro → Warteliste** prüft und vergibt die Leitung den ersten Platz je Disziplin, solange die Vereinsprüfung offen ist. Die Zuteilung geht in die Vereinsprüfung. Vor der Planfreigabe sind übrige Vormerkungen mit Begründung zu schließen. Eine offene Vormerkung sperrt die Grundeinstellungen des Tages. Vor Vereinswechsel, Austritt, Änderung der Wertungsgruppe oder Löschung zuerst die Vormerkungen des Mitglieds klären.
 
 **Endgültige Tagesabsage:** Nach einer Tagessperrung und der möglichen Ersatzplanung zeigt **Endgültige Absage vorbereiten** die noch betroffenen Starts. Diese entfallen. Die betreffenden Startgelder werden per PDF-Gutschrift von der ursprünglichen Rechnung abgezogen. Nur eine Überzahlung wird als Rückzahlungsbetrag angezeigt. In **Kasse → Rechnungen** wird eine tatsächlich ausgeführte Rückzahlung verbucht. Hat eine betroffene Mannschaft verbleibende Mitglieder, die nur als Mannschaft qualifiziert sind, muss die Leitung vor der Absage deren Startberechtigung klären. Der Ablauf ist für noch nicht begonnene Starts vorgesehen.
 
@@ -160,7 +162,9 @@ Die Meldung hält Name und Kameradschaft ab der Startplanfreigabe fest, zusätzl
 
 Der Kassenwart sieht die Meisterschaftssummen sowie die Posten des ausgewählten Tages. Der vorgeschlagene Zahlungsbetrag kann für eine Teilzahlung verringert werden. Eine Vereinszahlung gleicht alle verbleibenden Posten dieser Kameradschaft am gewählten Tag aus. Korrekturen buchen den erhaltenen Betrag mit Begründung zurück; anschließend den richtigen Betrag erfassen. Vollstorno erzeugt einen Gegenbeleg. Bereits erhaltenes Geld bleibt als Rückzahlungsbedarf sichtbar, bis die erfolgte Rücküberweisung erfasst ist. PDF-Erinnerungen für einzelne oder alle offenen Posten können ausgedruckt werden. Das Portal führt keine Bankbewegungen aus.
 
-**CSV-Kontoauszug:** UTF-8, maximal 2 MB und 1.000 Buchungen, Trennzeichen Semikolon, Komma oder Tabulator. Beispiel:
+Rechnungsdatum, Jahr der Rechnungsnummer und Zahlungsfrist richten sich nach dem Kalendertag in Berlin. Bei mehreren Teilzahlungen zählt das jüngste Buchungsdatum, auch wenn der Kontoauszug absteigend sortiert ist. Die Vereinsübersicht berücksichtigt Gutschriften und weist noch zu erstattende Beträge aus.
+
+**CSV-Kontoauszug:** UTF-8, maximal 2 MB und 1.000 Buchungen, Trennzeichen Semikolon, Komma oder Tabulator. Die Vorschau sperrt alle Zeilen mit derselben Buchungs-ID sowie ungültige oder zukünftige Buchungstage. Beispiel:
 
 ```csv
 Buchungs-ID;Buchungstag;Verwendungszweck;Betrag;Währung

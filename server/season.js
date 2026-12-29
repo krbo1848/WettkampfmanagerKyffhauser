@@ -1,11 +1,10 @@
-import { eligibleClass, initialDemo, parseTime, resolveEntry, startConflicts, startTiming } from '../src/demo.js';
+import { berlinDate, eligibleClass, initialDemo, parseTime, resolveEntry, startConflicts, startTiming } from '../src/demo.js';
 import { kyffhaeuserTemplates } from '../src/kyffhaeuser-rules.js';
 import { standplans } from '../src/standplans.js';
 import { siegenDemo } from './siegen.js';
 import { programFor, validScore } from '../src/scoring.js';
 
-const berlin = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short' });
-export const today = () => berlin.format(new Date());
+export const today = berlinDate;
 export const expired = (date) => Boolean(date && date < today());
 
 function guetersloh(date, level) {

@@ -82,7 +82,8 @@ function book(reg, day, user, amount, details = {}) {
     'Betrag oder Rechnung hat sich geändert. Bitte nochmals prüfen.', 409);
   const history = invoice.payments ?? (received ? [{ date: invoice.paid, amount: received, type: 'Altbestand' }] : []);
   invoice.payments = [...history, { date: today(), actor: user.number, amount, ...details }];
-  invoice.paid = !invoice.cancelled && amount === open ? today() : null;
+  invoice.paid = !invoice.cancelled && amount === open
+    ? invoice.payments.reduce((latest, payment) => payment.date > latest ? payment.date : latest, '') : null;
 }
 
 function nextInvoice(root) {
@@ -233,7 +234,7 @@ function addMembers(demo, additions, organizers) {
   const keys = ['name', 'street', 'postalCode', 'city', 'club'];
   for (const member of additions) {
     requireRule(typeof member?.number === 'string' && /^\d{1,20}$/.test(member.number) &&
-      isDate(member.birthDate) && keys.every((key) => isText(member[key])) &&
+      isDate(member.birthDate) && member.birthDate <= today() && keys.every((key) => isText(member[key])) &&
       (member.email == null || typeof member.email === 'string') &&
       [undefined, '', 'w', 'm', 'd'].includes(member.division), 'Ungültige Mitgliedsdaten.');
     requireRule(!seen.has(member.number), `Mitgliedsnummer ${member.number} steht mehrfach in der Datei.`, 409);
@@ -245,6 +246,9 @@ function addMembers(demo, additions, organizers) {
       requireRule(previous && demo.members.includes(previous) && previous.birthDate === member.birthDate &&
         previous.club === member.club.trim() && (previous.profileVersion ?? 0) === member.profileVersion,
       `Mitglied ${member.number}: Geburtsdatum, Kameradschaft oder Datenstand prüfen. Wechsel separat erfassen.`, 409);
+      requireRule(!previous.account || !needsMailCode(previous) || previous.role === 'disabled' ||
+        previous.account.email === emailAddress(email),
+      `Mitglied ${member.number}: Bei Organisationsaufgaben müssen Stamm- und Konto-Adresse übereinstimmen.`, 409);
       Object.assign(previous, Object.fromEntries(keys.filter((key) => key !== 'club').map((key) => [key, member[key].trim()])),
         { email, profileVersion: (previous.profileVersion ?? 0) + 1 });
       continue;
@@ -283,6 +287,7 @@ function archiveReady(day) {
 }
 
 function checkArchive(day, root) {
+  requireRule(day.unpublished || archiveReady(day), 'Dieser Wettkampftag ist noch nicht abgeschlossen.', 409);
   requireRule(!affectedStarts(day).length, 'Bitte zuerst die vom Ausfall betroffenen Starts klären.', 409);
   requireRule(!day.archived || (!anotherPlanOutage(day, root) &&
     !day.outages?.some((outage) => outage.range && competingPlan(day, root, outage))),
@@ -330,6 +335,13 @@ function replacementCheck(day, target, root, number, reg, entry) {
   const nextReg = target.registrations[number];
   if (target.series !== day.series || target.unpublished || target.archived || target.publication || target.cancelled) return null;
   if (target !== day) {
+    if (reg.status === 'submitted' && expired(target.config.event.reviewUntil)) return null;
+    // A replacement may not silently close a day with outstanding registrations,
+    // or add an unconfirmed start to a plan that has already been released.
+    const registrations = Object.values(target.registrations);
+    if (reg.status === 'released'
+      ? target.waitlist?.length || registrations.some((r) => ['submitted', 'confirmed'].includes(r.status))
+      : registrations.some((r) => r.status === 'released')) return null;
     if ((nextReg?.entries.length || nextReg?.invoice) && nextReg.status !== reg.status) return null;
     if (root.mailLogin && expired(target.config.event.date)) return null;
     if (nextReg?.ruleCheck || reg.ruleCheck || (nextReg?.identity && reg.identity && !isDeepStrictEqual(nextReg.identity, reg.identity))) return null;
@@ -372,17 +384,38 @@ function classFor(demo, member, discipline) {
 }
 
 function federalSources(demo, root) {
-  const first = root.events.filter((day) => day.series === demo.series)
-    .reduce((date, day) => day.config.event.date < date ? day.config.event.date : date, demo.config.event.date);
+  const first = firstCompetitionDate(demo, root);
   const sources = new Map();
   for (const day of root.events) {
-    if (day.unpublished || day.config.event.date >= first || day.config.event.date.slice(0, 4) !== first.slice(0, 4)) continue;
+    if (day.unpublished || day.cancelled || day.config.event.date >= first || day.config.event.date.slice(0, 4) !== first.slice(0, 4)) continue;
     if (!sources.has(day.series) && root.championships.some((c) => c.id === day.series && c.kind === 'Landesmeisterschaft') &&
-      !root.events.some((d) => d.series === day.series && !d.unpublished && d.config.event.date >= first)) {
+      !root.events.some((d) => d.series === day.series && !d.unpublished && !d.cancelled && d.config.event.date >= first)) {
       sources.set(day.series, day);
     }
   }
   return [...sources.values()];
+}
+
+function firstCompetitionDate(day, root) {
+  return root.events.filter((d) => d.series === day.series && !d.unpublished && !d.cancelled)
+    .map((d) => d.config.event.date).sort()[0] ?? day.config.event.date;
+}
+
+function checkQualificationDates(day, root) {
+  const proofs = root.lmParticipation?.[day.series]?.proofs;
+  if (proofs) {
+    const first = firstCompetitionDate(day, root);
+    requireRule(Object.values(proofs).every((list) => Object.values(list).every((proof) => proof.date < first)),
+      'Der neue Termin liegt vor oder auf einem bereits bestätigten Vorwettkampf. Bitte die Nachweise prüfen.', 409);
+  }
+  for (const bm of root.events) {
+    if (!bm.source || bm.cancelled || !isFederal(bm, root) ||
+      !Object.values(bm.registrations).some((reg) => reg.status !== 'draft' && reg.entries.length)) continue;
+    const source = root.events.find((d) => d.id === bm.source);
+    if (day.series !== bm.series && day.series !== source?.series) continue;
+    requireRule(qualificationSource(bm, root),
+      'Dieser Termin würde die bereits verwendete LM-Qualifikation ungültig machen. Die LM muss vor der BM liegen.', 409);
+  }
 }
 
 function federalQualification(day, root) {
@@ -483,7 +516,7 @@ function dependentQualifications(day, root, path) {
   const federal = path === '/preliminary-proof';
   if (!federal && (!['/result', '/publish'].includes(path) || !isLand(day, root))) return [];
   return root.events.flatMap((target) => {
-    if (target.archived || target.publication === 'final' ||
+    if (target.archived || target.cancelled || target.publication === 'final' ||
         (federal ? target.series !== day.series : qualificationSource(target, root)?.series !== day.series)) return [];
     return Object.entries(target.registrations).flatMap(([number, reg]) => {
       if (reg.status === 'draft') return [];
@@ -516,7 +549,7 @@ function updateDependentQualifications(items, root) {
 function saveRegistration(demo, member, payload, root, late = false, append = false) {
   requireRule(!demo.cancelled, 'Dieser Wettkampftag wurde endgültig abgesagt.', 409);
   requireRule(!root?.mailLogin || portalChampionship(demo, root), 'Anmeldungen gibt es nur für Landes- und Bundesmeisterschaften.', 409);
-  requireRule(!member.membership?.at(-1)?.until, 'Dieses Mitglied ist ausgetreten.', 409);
+  requireRule(activeAccount(member), 'Dieses Mitglied ist gesperrt oder ausgetreten.', 409);
   requireRule(!root?.events.some((d) => d.series === demo.series && d.publication === 'final'),
     'Die Meisterschaft ist bereits abgeschlossen.', 409);
   const previous = demo.registrations[member.number] ?? emptyRegistration;
@@ -612,6 +645,19 @@ function saveSelection(current, member, { days, status }, root) {
     changed.push({ day, reg });
   }
   const used = new Set(changed.flatMap(({ reg }) => reg.entries.map((e) => e.startNumber)));
+  if (status === 'draft') {
+    // Two tabs may have saved different days since the selection was opened.
+    // Check the final set, so moving a draft between days remains atomic.
+    const selected = new Set(changed.flatMap(({ day, reg }) =>
+      reg.entries.map((e) => resolveEntry(e, day.config).discipline.id)));
+    for (const other of root.events) {
+      const reg = other.registrations[member.number];
+      if (other.series !== current.series || other.archived || other.cancelled || reg?.status !== 'draft' ||
+        registrationExpired(other.config.event) || Object.values(other.registrations).some((r) => r.status === 'released')) continue;
+      requireRule(!reg.entries.some((e) => selected.has(resolveEntry(e, other.config).discipline.id)),
+        'Für diese Disziplin ist schon ein Entwurf an einem anderen Tag gespeichert. Bitte die Auswahl erneut prüfen.', 409);
+    }
+  }
   for (const { day, reg } of changed) {
     reg.status = status;
     for (const entry of reg.entries) {
@@ -628,7 +674,7 @@ function waitingOptions(day, root, wish) {
   const member = root.members.find(({ number }) => number === wish.number);
   const discipline = day.config.disciplines.find(({ id }) => id === wish.discipline);
   const reg = day.registrations[wish.number] ?? emptyRegistration;
-  if (!member || member.membership?.at(-1)?.until || !discipline || day.archived || day.cancelled || day.publication ||
+  if (!activeAccount(member) || !discipline || day.archived || day.cancelled || day.publication ||
     registrationUpcoming(day.config.event) || expired(day.config.event.reviewUntil) || reg.status === 'released' ||
     Object.values(day.registrations).some(({ status }) => status === 'released')) return null;
   const category = classFor(day, member, discipline);
@@ -679,8 +725,9 @@ function clubReports(day, root, club) {
 function kingInterest(day, user, root) {
   const setup = root.kingShooting?.[day.series];
   if (!setup?.enabled || !user) return undefined;
-  const days = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.archived && !d.cancelled);
-  const open = !days.some((d) => d.publication === 'final') && days.some((d) =>
+  const series = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.cancelled);
+  const days = series.filter((d) => !d.archived);
+  const open = !series.some((d) => d.publication === 'final') && days.some((d) =>
     !registrationUpcoming(d.config.event) && !registrationExpired(d.config.event) &&
     !Object.values(d.registrations).some((reg) => reg.status === 'released'));
   if (user.role === 'member') return { open, requested: setup.members?.includes(user.number) ?? false };
@@ -720,7 +767,7 @@ function clubTasks(day, reviewer, root) {
   for (const member of day.members) {
     if (member.club !== reviewer.club) continue;
     const reg = day.registrations[member.number];
-    if (reg?.status === 'draft' && reg.question) questions[member.number] = reg.question;
+    if (!day.cancelled && reg?.status === 'draft' && reg.question) questions[member.number] = reg.question;
   }
   for (const r of rows) {
     if (r.day.id !== day.id) continue;
@@ -735,7 +782,7 @@ function clubTasks(day, reviewer, root) {
   for (const r of rows) {
     if (r.day.id === day.id && r.registration.ruleCheck) issues[r.member.number] = 'Regelnachtrag einzeln prüfen';
   }
-  const summary = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.archived).map((d) => {
+  const summary = root.events.filter((d) => d.series === day.series && !d.unpublished && !d.archived && !d.cancelled).map((d) => {
     const registrations = root.members.filter((m) => m.club === reviewer.club)
       .map((m) => d.registrations[m.number]).filter(Boolean);
     return { id: d.id, date: d.config.event.date, place: d.config.event.place,
@@ -767,6 +814,7 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
     checkUnlocked(demo, registration, root);
     requireRule(!expired(demo.config.event.reviewUntil), 'Die Prüffrist ist abgelaufen.', 409);
     registration.status = 'submitted';
+    registration.version = (registration.version ?? 0) + 1;
     return;
   }
   if (sendBack && ['submitted', 'confirmed'].includes(registration?.status)) {
@@ -799,11 +847,13 @@ function reviewRegistration(demo, reviewer, { number, slotId, team, confirm, sen
   requireRule(!team.startsWith('G') || mixedBand(resolveEntry(entry, demo.config).discipline.id, entry.category),
     'Für diese Klasse ist keine automatische gemischte Mannschaft vorgesehen.');
   entry.team = team;
+  registration.version = (registration.version ?? 0) + 1;
   requireRule(!teams(championshipStarts(demo, root)).some((group) => group.length > 3 && group.some((r) => r.entry === entry)), 'Die Mannschaft ist bereits voll.', 409);
 }
 
 function teamProblems(day, root) {
   const problems = [];
+  if (day.cancelled) return problems;
   for (const member of root.members) {
     const reg = day.registrations[member.number];
     if (reg?.status !== 'confirmed') continue;
@@ -924,6 +974,16 @@ function personalDay(day, number) {
   };
 }
 
+function configurationLock(day) {
+  if (day.archived) return 'Dieser Tag ist archiviert.';
+  if (day.cancelled) return 'Dieser Tag wurde endgültig abgesagt.';
+  if (day.outages?.length) return 'Für diesen Tag ist eine Sperrung aktiv. Du kannst sie im Wettkampfbüro bearbeiten.';
+  if (day.waitlist?.length) return 'Für diesen Tag gibt es Vormerkungen. Bitte zuerst die Warteliste im Wettkampfbüro klären.';
+  if (Object.values(day.registrations).some((reg) => reg.entries.length || reg.invoice))
+    return 'Für diesen Tag sind bereits Starts oder Rechnungen gespeichert. Deshalb kannst du die Grundeinstellungen nur ansehen.';
+  return '';
+}
+
 // A read snapshot owns fresh registration objects. Only occupancy is viewer-independent.
 const lanePlans = new WeakMap();
 function lanePlan(day, eligibleClasses) {
@@ -1006,7 +1066,7 @@ function snapshot(demo, user, root) {
   };
   const registrations = Object.fromEntries(members.flatMap(({ number }) => {
     const registration = demo.registrations[number];
-    if (!registration || (role !== 'member' && registration.status === 'draft') ||
+    if (!registration || (demo.cancelled && role === 'club') || (role !== 'member' && registration.status === 'draft') ||
       (role === 'club' && registration.identity && registration.identity.club !== user.club)) return [];
     if (internal) return [[number, { ...registration, invoice: admin ? registration.invoice : undefined, entries: registration.entries.map(officeEntry) }]];
     if (office) return [[number, { status: registration.status, identity: registration.identity, invoice: role === 'cashier' ? registration.invoice : undefined,
@@ -1025,6 +1085,7 @@ function snapshot(demo, user, root) {
   const eligibleClasses = role === 'member' ? Object.fromEntries(demo.config.disciplines.map((discipline) =>
     [discipline.id, classFor(demo, user, discipline)])) : {};
   const allRegistrations = Object.values(demo.registrations);
+  const lock = configurationLock(demo);
   const finalSeries = new Set(root.events.filter((d) => d.publication === 'final').map((d) => d.series));
   const visibleDays = root.events.filter((day) => admin || (!day.unpublished &&
     (!root.mailLogin || portalChampionship(day, root) || !!day.publication)));
@@ -1057,7 +1118,7 @@ function snapshot(demo, user, root) {
     clubReports: internal || role === 'club' ? clubReports(demo, root, role === 'club' ? user.club ?? '' : undefined) : undefined,
     kingSetup: admin ? root.kingShooting?.[demo.series]?.enabled ?? false : undefined,
     kingInterest: kingInterest(demo, user, root),
-    ...resultView(demo, user, root, internal),
+    ...resultView(demo, user, root, internal, teamIssue),
     recentScores: admin || role === 'scorer' ? [...new Set(root.audit.filter((a) => a.event === demo.id &&
       a.action === '/result' && a.actor === user.number).reverse().map((a) => a.startNumber))].slice(0, 5) : undefined,
     mailLogin: !!root.mailLogin,
@@ -1118,12 +1179,14 @@ function snapshot(demo, user, root) {
     members: members.map(({ number, name, club, street, postalCode, city, division, email, account, role: access, roles, membership, profileVersion }) => {
       if (role === 'member') return { number, name, club, street, postalCode, city, year: user.birthDate.slice(0, 4) };
       return admin ? { number, name, club, division, street, postalCode, city, email, accountEmail: account?.email, access, roles, membership, profileVersion } :
-        { number, name, club, ...(role !== 'club' && demo.registrations[number]?.identity), inactive: !!membership?.at(-1)?.until };
+        { number, name, club, ...(role !== 'club' && demo.registrations[number]?.identity), inactive: !activeAccount({ role: access, membership }) };
     }),
-    configurationLocked: !!demo.archived || !!demo.outages?.length || allRegistrations.some(({ entries }) => entries.length > 0),
-    closed: !!demo.archived || (!!root.mailLogin && !portalChampionship(demo, root)) ||
+    configurationLocked: !!lock,
+    configurationLockReason: admin ? lock : undefined,
+    closed: !!demo.archived || !!demo.cancelled || finalSeries.has(demo.series) ||
+      (!!root.mailLogin && !portalChampionship(demo, root)) ||
       allRegistrations.some(({ status }) => status === 'released'),
-    pending: role === 'state' ? allRegistrations.filter(({ status }) => status === 'submitted').length : 0,
+    pending: role === 'state' && !demo.cancelled ? allRegistrations.filter(({ status }) => status === 'submitted').length : 0,
     occupiedBySlot: lanePlan(demo),
   };
 }
@@ -1200,6 +1263,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     return { root, demo };
   }
   const app = express();
+  // Transaction and permission checks use the canonical route name.
+  app.enable('case sensitive routing');
+  app.enable('strict routing');
   if (process.env.KYFF_PROXY === '1') app.set('trust proxy', 1);
   app.disable('x-powered-by');
   const sessions = new Map();
@@ -1329,7 +1395,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
         let { root, demo } = load(req, data);
         const user = userFor(req, demo);
         requireRule(user && [role].flat().includes(user.role), 'Für diese Aktion fehlt die Berechtigung.', user ? 403 : 401);
-         requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/statement', '/members', '/membership', '/organization', '/member-division', '/access'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
+         requireRule(!demo.archived || ['/archive', '/copy', '/reset', '/payment', '/club-payment', '/statement', '/members', '/membership', '/organization', '/member-division', '/access', '/device', '/invoice-sequence'].includes(req.path), 'Dieser Wettkampftag ist archiviert.', 409);
          requireRule(!demo.cancelled || !['/outage', '/review', '/withdraw', '/confirm-ready', '/release', '/club-report',
            '/config', '/rule-note', '/suggest'].includes(req.path), 'Dieser Wettkampftag wurde endgültig abgesagt.', 409);
         const dependent = dependentQualifications(demo, root, req.path);
@@ -1475,7 +1541,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(member && (user?.role === 'state' || user?.role === 'club' && member.club === user.club), 'Fremder Verein.', 403);
     const disciplines = demo.config.disciplines.filter((d) => {
       const category = classFor(demo, member, d);
-      return category && !member.membership?.at(-1)?.until && qualification(demo, member, d, category, root).passed;
+      return category && activeAccount(member) && qualification(demo, member, d, category, root).passed;
     }).map((d) => d.id);
     res.json(disciplines);
   });
@@ -1693,8 +1759,10 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   }));
   app.post('/withdraw', mutate('member', (day, user, body, root) => {
     const reg = day.registrations[user.number];
+    requireRule(body.version === undefined || body.version === (reg?.version ?? 0),
+      'Deine Meldung wurde inzwischen geändert. Bitte prüfe alle Starts erneut.', 409);
     requireRule(['confirmed', 'submitted'].includes(reg?.status) && !registrationUpcoming(day.config.event) &&
-      !expired(day.config.event.reportUntil), 'Rücknahme nicht möglich.', 409);
+      !registrationExpired(day.config.event), 'Rücknahme nicht möglich.', 409);
     checkUnlocked(day, reg, root);
     reg.version = (reg.version ?? 0) + 1;
     reg.status = 'draft';
@@ -1861,7 +1929,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       const next = target.config.disciplines.find(({ id }) => id === discipline.id);
       const { date, place } = target.config.event;
       return freeOptions(target, next, problem, target === day ? 6 : 3, previous.minutes)
-        .map((option) => ({ ...option, targetEvent: target.id, date, place }));
+        .map((option) => ({ ...option, targetEvent: target.id, targetVersion: target.configVersion ?? 0, date, place }));
     });
     res.json({ revision: entry.revision ?? 0, options });
   });
@@ -1873,7 +1941,9 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(canMoveStart(entry) && reg.status !== 'draft' && next && next.disciplineId === resolveEntry(entry, day.config).discipline.id &&
       !day.publication && !day.cancelled && !root.events.some((item) => item.series === day.series && item.publication === 'final'),
     'Dieser Start kann nicht verschoben werden.', 409);
-    requireRule((target === day && body.revision === undefined) || body.revision === (entry.revision ?? 0),
+    requireRule((body.startNumber === undefined || body.startNumber === entry.startNumber) &&
+      (body.targetVersion === undefined || body.targetVersion === (target.configVersion ?? 0)) &&
+      ((target === day && body.revision === undefined) || body.revision === (entry.revision ?? 0)),
       'Dieser Start wurde inzwischen geändert. Bitte den Startplan neu öffnen.', 409);
     requireRule(target !== day || next.id !== entry.slotId || body.lane !== entry.lane, 'Bitte einen anderen Durchgang oder Stand wählen.');
     const check = replacementCheck(day, target, root, body.number, reg, entry);
@@ -1947,7 +2017,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.post('/king-interest', mutate(['member', 'club'], (day, user, { number, requested }, root) => {
     const member = user.role === 'member' ? user : root.members.find((m) => m.number === number && m.club === user.club);
     requireRule(member && typeof requested === 'boolean' && kingInterest(day, user, root)?.open &&
-      root.events.some((d) => d.series === day.series && !d.unpublished && !d.archived &&
+      root.events.some((d) => d.series === day.series && !d.unpublished && !d.archived && !d.cancelled &&
         d.registrations[member.number]?.entries.length && (user.role === 'member' || d.registrations[member.number].status !== 'draft') &&
         (user.role === 'member' || !d.registrations[member.number].identity || d.registrations[member.number].identity.club === user.club)),
     'Der Wunsch ist nur bei einer gespeicherten Meldung und offener Frist möglich.', 409);
@@ -1964,13 +2034,16 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       if (!groups.has(key)) groups.set(key, { used: new Set(), waiting: [] });
       const group = groups.get(key);
       if (row.team) group.used.add(row.team);
-      else if (!row.day.archived && row.teamRequested && row.registration.status === 'submitted') group.waiting.push(row.entry);
+      else if (!row.day.archived && row.teamRequested && row.registration.status === 'submitted') group.waiting.push(row);
     }
     let assigned = 0;
     for (const { used, waiting } of groups.values()) {
       for (let n = 1; waiting.length >= 3 && n <= 20; n++) {
         if (used.has(`M${n}`)) continue;
-        for (const entry of waiting.splice(0, 3)) entry.team = `M${n}`;
+        for (const { entry, registration } of waiting.splice(0, 3)) {
+          entry.team = `M${n}`;
+          registration.version = (registration.version ?? 0) + 1;
+        }
         assigned++;
       }
     }
@@ -2024,8 +2097,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.put('/config', mutate('admin', (demo, user, { configVersion, review, ...config }, root) => {
     requireRule(configVersion === undefined || configVersion === (demo.configVersion ?? 0),
       'Die Einstellungen wurden inzwischen geändert. Bitte öffne den Termin erneut.', 409);
-    requireRule(!Object.values(demo.registrations).some(({ entries }) => entries.length), 'Die Konfiguration ist gesperrt, solange Starts vorliegen.', 409);
-    requireRule(!demo.outages?.length, 'Solange ein Ausfall aktiv ist, können die Grundeinstellungen nicht geändert werden.', 409);
+    const lock = configurationLock(demo);
+    requireRule(!lock, lock, 409);
     validateConfig(config);
     requireRule(!anotherPlanOutage(demo, root, config), 'Der neue Plan überschneidet sich mit einem aktiven Ausfall am gleichen Ort.', 409);
     for (const other of root.events.filter((d) => d.id !== demo.id && d.series === demo.series && !d.unpublished)) {
@@ -2062,6 +2135,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     demo.config = config;
     demo.configVersion = (demo.configVersion ?? 0) + 1;
     delete demo.unpublished;
+    checkQualificationDates(demo, root);
     for (const list of Object.values(demo.exceptions ?? {})) {
       for (const [id, exception] of Object.entries(list)) {
         const discipline = config.disciplines.find((d) => d.id === id);
@@ -2087,8 +2161,10 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       isDate(date) && date <= today() && isText(reason) &&
       (organization === '' || target && (target.name !== member.club || member.membership?.at(-1)?.until)),
     'Bitte Mitglied, Kameradschaft, Wirksamkeitsdatum und Begründung prüfen.');
-    requireRule(!root.events.some((d) => ['submitted', 'confirmed'].includes(d.registrations[number]?.status)),
+    requireRule(!root.events.some((d) => !d.cancelled && ['submitted', 'confirmed'].includes(d.registrations[number]?.status)),
       'Vor einem Wechsel oder Austritt bitte laufende Meldungen zurücknehmen oder den Startplan freigeben.', 409);
+    requireRule(!root.events.some((d) => d.waitlist?.some((wish) => wish.number === number)),
+      'Vor einem Wechsel oder Austritt bitte die Vormerkungen auf der Warteliste klären.', 409);
     const currentOrganization = root.organizations.find((org) => org.kind === 'club' && org.name === member.club);
     const history = member.membership ?? [{ club: member.club, organization: currentOrganization?.id }];
     const last = history.at(-1);
@@ -2121,11 +2197,21 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     const member = demo.members.find((m) => m.number === number);
     requireRule(member && number !== user.number && typeof role === 'string', 'Ungültiges Benutzerkonto.');
     if (role === 'delete') {
-      requireRule(!root.events.some((d) => d.registrations[number]?.entries.length), 'Konto mit Starts kann nur gesperrt werden.');
+      requireRule(!root.events.some((d) => d.registrations[number]?.entries.length || d.registrations[number]?.invoice),
+        'Konten mit Starts oder Rechnungen können nur gesperrt werden.');
+      requireRule(!root.events.some((d) => d.waitlist?.some((wish) => wish.number === number)),
+        'Bitte vor dem Löschen die Vormerkungen auf der Warteliste klären.', 409);
       for (const day of root.events) {
         delete day.registrations[number];
         if (day.exceptions) delete day.exceptions[number];
       }
+      for (const policy of Object.values(root.lmParticipation ?? {})) {
+        if (policy.proofs) delete policy.proofs[number];
+      }
+      for (const setup of Object.values(root.kingShooting ?? {})) {
+        if (setup.members) setup.members = setup.members.filter((value) => value !== number);
+      }
+      if (root.mailQueue) root.mailQueue = root.mailQueue.filter((job) => job.number !== number);
       root.members.splice(root.members.indexOf(member), 1);
       return;
     }
@@ -2141,7 +2227,8 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
   app.patch('/member-division', mutate('admin', (demo, user, { number, division } = {}, root) => {
     const member = demo.members.find((entry) => entry.number === number);
     requireRule(member && ['', 'w', 'm', 'd'].includes(division), 'Ungültige Zuordnung.');
-    requireRule(!root.events.some((day) => day.registrations[number]?.entries.length), 'Die Wertungsgruppe kann bei vorhandenen Starts nicht geändert werden.', 409);
+    requireRule(!root.events.some((day) => day.registrations[number]?.entries.length || day.waitlist?.some((wish) => wish.number === number)),
+      'Die Wertungsgruppe kann bei vorhandenen Starts oder Vormerkungen nicht geändert werden.', 409);
     member.division = division;
   }));
   app.post('/reset', mutate('admin', () => {}));
@@ -2302,7 +2389,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     if (participation !== undefined) {
       const { date, route, authority } = participation ?? {};
       const days = root.events.filter((d) => d.series === day.series);
-      const firstDate = days.map((d) => d.config.event.date).sort()[0];
+      const firstDate = firstCompetitionDate(day, root);
       requireRule(isLand(day, root) && isDate(date) && date < firstDate && date <= today() &&
         date.slice(0, 4) === firstDate.slice(0, 4) && ['regular', 'authorized'].includes(route) && isText(authority) &&
         !days.some((d) => d.registrations[number]?.entries.some((e) => resolveEntry(e, d.config).discipline.id === disciplineId)),
@@ -2464,7 +2551,7 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
     requireRule(reopen || (from === 'internal' && stage === 'preliminary') ||
       (from === 'preliminary' && ['internal', 'final'].includes(stage)), 'Diese Freigabe ist nicht möglich.', 409);
     if (whole) {
-      const check = closingReview(day, root, days, board(day, days));
+      const check = closingReview(day, root, days, board(day, days), teamIssue);
       requireRule(!check.archived && version === check.version, 'Archiv oder geänderte Wertung. Bitte die Abschlussprüfung erneut öffnen.', 409);
       if (reopen) {
         requireRule(isText(reason), 'Bitte die Wiedereröffnung begründen.');
@@ -2530,7 +2617,6 @@ export function createApi(databasePath = process.env.KYFF_DATABASE ?? '.data/por
       requireRule(reg && invoice.number === row.number && remaining.get(row.number) === row.expected,
         'Zuordnung oder Restbetrag hat sich geändert. Auszug erneut prüfen.', 409);
       book(reg, day, user, row.amount, { type: 'Kontoauszug', bankId, date: row.date });
-      if (invoice.paid) invoice.paid = row.date;
     }
   }));
 

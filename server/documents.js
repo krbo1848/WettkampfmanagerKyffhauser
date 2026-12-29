@@ -41,10 +41,13 @@ export function pdf(res, day, user, kind, query) {
       doc.fontSize(15).text(club).fontSize(11).text('Sammelübersicht der Einzelrechnungen · keine zusätzliche Rechnung').moveDown();
       let open = 0;
       for (const { member, registration } of entries.values()) {
-        const { number, paid, cancelled } = registration.invoice;
+        const { number, cancelled } = registration.invoice;
         const amounts = balance(registration, day.config);
         open += amounts.open;
-        doc.text(`${number} · ${member.name} · ${formatFee(amounts.amount)} · ${cancelled ? 'storniert' : paid ? 'bezahlt' : `offen: ${formatFee(amounts.open)}`}`);
+        const status = cancelled ? 'storniert' : amounts.open ? `offen: ${formatFee(amounts.open)}` :
+          amounts.billed ? 'bezahlt' : 'kein offener Betrag';
+        doc.text(`${number} · ${member.name} · ${formatFee(amounts.billed)} · ${status}` +
+          (amounts.refund ? ` · zurückzuzahlen: ${formatFee(amounts.refund)}` : ''));
       }
       doc.moveDown().fontSize(15).text(`Offene Startgelder: ${formatFee(open)}`);
     }

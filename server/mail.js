@@ -88,6 +88,7 @@ export function queueNotice(root, mail, day, action, actor, body) {
     '/qualification-update': body.pending ? 'Ein LM-Nachweis für eine BM-Meldung ist nicht mehr gültig. Bitte prüfe die Anmeldung im Portal.'
       : 'Der LM-Nachweis für die BM-Meldung ist wieder gültig. Der aktuelle Stand steht im Portal.',
     '/registration': body.status === 'submitted' ? 'Deine Meldung ist eingegangen – die Vereinsprüfung ist offen.' : '',
+    '/withdraw': 'Du hast deine Meldung zurückgezogen. Die Reservierungen für diesen Tag sind aufgehoben.',
     '/proxy': 'Deine Meldung wurde in Stellvertretung eingereicht – die Vereinsprüfung ist offen.',
     '/selection': action === '/selection' && body.status === 'submitted' ? (body.days.some((day) => day.append === true)
       ? 'Deine Meldung wurde ergänzt. Bestehende Reservierungen bleiben erhalten. Die Vereinsprüfung ist offen.'
@@ -102,7 +103,7 @@ export function queueNotice(root, mail, day, action, actor, body) {
       action === '/rule-note' ? !day.registrations[member.number]?.entries.some((e) => day.ruleNotes.at(-1).affected.includes(e.startNumber))
       : action === '/confirm-ready' ? !body.items.some((item) => item.number === member.number)
       : ['/release', '/publish'].includes(action) ? day.registrations[member.number]?.status !== 'released'
-      : member.number !== (['/registration', '/selection'].includes(action) ? actor.number : body.number)) continue;
+      : member.number !== (['/registration', '/selection', '/withdraw'].includes(action) ? actor.number : body.number)) continue;
     const self = action === '/planning-update' && body.number === member.number;
     let text = messages[action];
     if (self && body.kind === 'move') text += `\nBisher: ${body.previous}\nNeu: ${body.next}`;

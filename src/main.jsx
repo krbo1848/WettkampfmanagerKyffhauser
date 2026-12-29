@@ -107,9 +107,7 @@ function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
     <section className="panel admin-context" aria-label="Wettkampftag und Schnellzugriff">
       <p>Wähle hier den Tag, den du bearbeiten möchtest. Für eine neue Meisterschaft oder einen zusätzlichen Tag wähle <strong>Wettkampf anlegen</strong>.</p>
       {dayPicker}
-      {demo.configurationLocked && <small className="admin-lock">{demo.archived ? 'Dieser Tag ist archiviert.' : demo.outages.length
-        ? 'Für diesen Tag ist eine Sperrung aktiv. Du kannst sie im Wettkampfbüro bearbeiten.'
-        : 'Für diesen Tag sind bereits Starts gespeichert. Deshalb kannst du die Grundeinstellungen nur ansehen.'}</small>}
+      {demo.configurationLocked && <small className="admin-lock">{demo.configurationLockReason}</small>}
       <div className="admin-actions">
         <button type="button" className="button" onClick={() => navigate('calendar')}>Wettkampf anlegen</button>
         <button type="button" className="secondary" onClick={() => navigate('configuration')}>
@@ -192,12 +190,15 @@ function longDate(date) {
 
 function DayCard({ day, selectDay, results, featured }) {
   const released = day.status === 'released';
+  const control = controlTime({ minutes: day.firstStart }, day);
   const draft = day.status === 'draft';
   const period = registrationPeriod(day);
   const message = day.cancelled && !results ? 'Dieser Wettkampftag wurde abgesagt.'
     : results ? day.publication === 'final' ? 'Endgültige Ergebnisse' : 'Unter Vorbehalt'
+    : released && !day.count ? 'Deine Rechnung bleibt bei diesem Termin.'
+    : released && !day.hasInvoice ? 'Deine Ersatzstartkarte ist bereit. Die Rechnung findest du beim ursprünglichen Termin.'
     : day.registrationUpcoming && !released ? 'Anmeldung noch nicht geöffnet.'
-    : day.closed && !released ? 'Anmeldung geschlossen.'
+    : day.closed && (!day.status || draft) ? 'Anmeldung geschlossen.'
     : day.question ? 'Dein Verein hat eine Rückfrage.'
     : day.unfinished ? 'Dein Stand ist noch nicht reserviert.'
     : memberMessages[day.status] ?? 'Anmeldung geöffnet.';
@@ -218,12 +219,12 @@ function DayCard({ day, selectDay, results, featured }) {
       {!results && !day.cancelled && day.count > 0 && <div className="day-summary">
         <strong>{day.count} {day.count === 1 ? 'Start' : 'Starts'} · {formatFee(day.amount)}</strong>
         {!day.hasOutage && <div><Clock3 size={19} />{day.count > 1 ? 'Erster Start' : 'Start'}: {formatTime(day.firstStart)} Uhr</div>}
-        {released && !day.hasOutage && <div>Waffenkontrolle: {formatTime(day.firstStart - 30)} Uhr{day.firstStart < 30 && ' am Vortag'}</div>}
+        {released && !day.hasOutage && <div>Waffenkontrolle: {formatTime(control)} Uhr{control < 0 && ' am Vortag'}</div>}
       </div>}
     </div>
     <div className="day-actions">
       {!results && (released ? <>
-         {day.count > 0 && !day.cancelled && <button className="button" onClick={() => selectDay(day.id, 'schedule')}>Meine Startkarten</button>}
+          {day.count > 0 && !day.cancelled && <button className="button" onClick={() => selectDay(day.id, 'schedule')}>Meine Startkarten</button>}
          {day.hasInvoice && <button className="secondary" onClick={() => selectDay(day.id, 'invoice')}><FileText size={20} />Rechnung ansehen</button>}
       </> : <button className="button" onClick={() => selectDay(day.id, !day.status && day.closed ? 'schedule' : 'registration')}>{action} <ArrowRight size={20} /></button>)}
       {day.publication && <button className={results ? 'button' : 'text-button'} onClick={() => selectDay(day.id, 'results')}>
@@ -645,12 +646,14 @@ function Registration({ demo: portal, member, command, navigate }) {
             onClick={() => command('/king-interest', { requested: !portal.kingInterest.requested })}>
             {portal.kingInterest.requested ? 'Teilnahmewunsch zurücknehmen' : 'Teilnahme vormerken'}</button>}
         </div>}
-        {['submitted', 'confirmed'].includes(status) && !closed && <details className="office-row"><summary>Gemeldete Starts für diesen Tag ändern oder entfernen</summary>
-          <p>Deine Reservierung wird aufgehoben. Danach musst du die Anmeldung erneut abschicken.</p>
-          <button className="text-button" onClick={async () => {
-            if (window.confirm('Anmeldung zurückziehen und Stand freigeben?') && await command('/withdraw')) { setSent(''); go(4); }
-          }}>Anmeldung zurückziehen</button>
-        </details>}
+        {!closed && days.filter((d) => ['submitted', 'confirmed'].includes(reg(d).status)).map((day) =>
+          <details className="office-row" key={day.eventId}><summary>Starts am {formatDate(day.config.event.date)} · {day.config.event.place} ändern oder entfernen</summary>
+            <p>Alle Reservierungen für diesen Termin werden aufgehoben. Danach musst du die Anmeldung erneut abschicken.</p>
+            <button className="text-button" onClick={async () => {
+              if (window.confirm(`Anmeldung für ${day.config.event.title} am ${formatDate(day.config.event.date)} zurückziehen und Stände freigeben?`) &&
+                await command('/withdraw', { version: reg(day).version }, 'POST', day.eventId)) { setSent(''); go(4); }
+            }}>Anmeldung zurückziehen</button>
+          </details>)}
       </section>}
       {notice && <p className="notice" role="status">{notice}</p>}
     </>
@@ -724,7 +727,7 @@ function ClubReview({ demo, review, command, selectDay }) {
            <RuleNotes demo={demo} entries={reg.entries} />
            <PlanNotices demo={demo} entries={reg.entries} />
           <EntryTable entries={reg.entries} config={demo.config} updateTeam={canEdit && reg.status === 'submitted'
-            ? (slotId, team) => review({ number, slotId, team }) : undefined} />
+            ? (slotId, team) => review({ number, slotId, team, version: reg.version }) : undefined} />
           {reg.status === 'released' && reg.entries.map((entry) => <div key={entry.startNumber}>
             <strong>{resolveEntry(entry, demo.config).discipline.name}</strong>
             {!startOutage(entry, demo) && <CardPrint demo={demo} start={entry.startNumber} />}
@@ -733,7 +736,7 @@ function ClubReview({ demo, review, command, selectDay }) {
             {reg.status === 'submitted' ? <button className="button" onClick={async () => {
               if (issues[number] && !window.confirm(reg.ruleCheck ? 'Nachtrag gelesen und Anmeldung erneut geprüft?' : `${issues[number]}. Trotzdem einzeln bestätigen?`)) return;
               if (await review({ number, confirm: true, ruleCheck: reg.ruleCheck, version: reg.version })) setNotice(`${name}: Anmeldung bestätigt.`);
-            }}>Anmeldung bestätigen</button> : <button className="text-button" onClick={() => review({ number, reopen: true })}>Mannschaft erneut prüfen</button>}
+            }}>Anmeldung bestätigen</button> : <button className="text-button" onClick={() => review({ number, reopen: true, version: reg.version })}>Mannschaft erneut prüfen</button>}
              {!demo.registrationUpcoming && !demo.expired && <button className="text-button" onClick={() => setAsking(asking === number ? null : number)}>Rückfrage stellen</button>}
           </div>}
            {asking === number && canEdit && !demo.registrationUpcoming && !demo.expired && <form onSubmit={async (event) => {
@@ -822,10 +825,11 @@ function Review({ demo, release, navigate, command }) {
   const confirmed = submittedMembers.filter((m) => demo.registrations[m.number].status === 'confirmed');
   const count = confirmed.reduce((sum, m) => sum + demo.registrations[m.number].entries.length, 0);
   const [filter, setFilter] = useState('');
-  const ready = !demo.closed && !pending && !teamProblems.length && !demo.planBlocked && count > 0;
-  const advice = demo.archived ? 'Dieser Tag ist archiviert.' : demo.planBlocked
+  const ready = !demo.closed && !pending && !teamProblems.length && !demo.planBlocked && !demo.waitlist.length && count > 0;
+  const advice = demo.cancelled ? 'Dieser Tag wurde abgesagt.' : demo.archived ? 'Dieser Tag ist archiviert.' : demo.planBlocked
     ? `${demo.planBlocked} Starts sind vom Ausfall betroffen. Bitte im Wettkampfbüro klären.` : demo.closed
-    ? `Der Startplan ist freigegeben. Noch ${progress?.open ?? 0} Starts ohne Ergebnis.`
+    ? progress ? `Der Startplan ist freigegeben. Noch ${progress.open} Starts ohne Ergebnis.` : 'Die Anmeldung ist geschlossen.'
+    : demo.waitlist.length ? 'Bitte zuerst die Warteliste im Wettkampfbüro klären.'
     : pending ? 'Bitte die unten genannten Vereine um Prüfung ihrer Anmeldungen.'
     : teamProblems.length ? 'Bitte die folgenden Punkte vor der Freigabe klären.'
     : ready ? 'Alle Vereine haben bestätigt. Prüfe jetzt die Standbelegung.' : 'Es liegen noch keine Anmeldungen vor.';
@@ -1105,7 +1109,7 @@ function App() {
     visibleNavigation.find(({ id }) => id === currentPage)?.label ||
     { calendar: 'Wettkampf anlegen', schedule: 'Startplan', configuration: 'Wettkampf einrichten',
       members: 'Mitglieder', results: 'Ergebnisse' }[currentPage] || 'Wettkampfportal';
-  const globalSettings = canConfigure && ['members', 'deviceSettings', 'invoiceSettings', 'audit'].includes(currentPage);
+  const globalSettings = canConfigure && ['members', 'accountSettings', 'deviceSettings', 'invoiceSettings', 'audit'].includes(currentPage);
   const activeGroups = !member && championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   const archivedSelection = !member && demo.events.find((day) => day.id === demo.eventId && inEventArchive(day));
   const dayPicker = !member && <label>{canConfigure && currentPage === 'calendar' ? 'Vorlage für den neuen Termin' : 'Wettkampftag'}<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>

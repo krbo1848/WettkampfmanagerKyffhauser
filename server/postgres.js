@@ -131,6 +131,9 @@ function importSource(path, seed) {
 
 export async function postgresStore(options, seed, path) {
   const pool = new pg.Pool(options);
+  // pg removes disconnected idle clients itself, but an unhandled pool error
+  // would stop the HTTP server and invalidate every session during a DB restart.
+  pool.on('error', (error) => console.error('PostgreSQL-Verbindung unterbrochen:', error.code ?? error.message));
   async function transaction(fn) {
     const client = await pool.connect();
     try {
@@ -187,9 +190,13 @@ export async function postgresStore(options, seed, path) {
       } else await client.query('SELECT pg_advisory_xact_lock(27021)');
       const root = await read(client);
       const before = split(root);
+      const lastAudit = root.audit.at(-1);
       const result = change(root);
       if (req.path === '/reset') await client.query('DELETE FROM announcements; DELETE FROM audit_log');
-      await persist(client, before, split(result.root), req.path === '/reserve' ? [] : result.root.audit.slice(-1));
+      // Delivery, reports, leases and password changes do not append an audit event.
+      // Compare object identity: the rolling window keeps the same length at 2,000.
+      const latest = result.root.audit.at(-1);
+      await persist(client, before, split(result.root), latest && latest !== lastAudit ? [latest] : []);
       if (result.pdf) await client.query('INSERT INTO announcements VALUES ($1,$2) ON CONFLICT(event) DO UPDATE SET pdf=excluded.pdf',
         [result.demo.id, result.pdf]);
       return result;

@@ -17,7 +17,7 @@ const memberColumns = {
 
 function importMembers(text, existing) {
   const parsed = Papa.parse(text, { header: true, skipEmptyLines: 'greedy', transformHeader: (name) => name.trim() });
-  if (parsed.errors.length) throw new Error('Die CSV-Datei konnte nicht vollständig gelesen werden.');
+  if (parsed.errors.length || parsed.meta.renamedHeaders) throw new Error('Die CSV-Datei konnte nicht vollständig gelesen werden. Bitte auch doppelte Spalten prüfen.');
   if (Object.keys(memberColumns).some((column) => !parsed.meta.fields?.includes(column))) {
     throw new Error('Die CSV-Spalten stimmen nicht mit der Vorlage überein.');
   }
@@ -741,9 +741,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
           setDirty(true);
           if (e.target.name) setValues({ ...values, [e.target.name]: e.target.value });
       }}>
-         {locked && <p className="notice spaced">{demo.outages.length
-           ? 'Die Grundeinstellungen sind bei einem aktiven Ausfall nur lesbar. Den Ausfall verwaltest du im Wettkampfbüro.'
-           : 'Dieser Termin ist archiviert oder hat bereits Anmeldungen. Du kannst die Angaben ansehen oder im Kalender eine Kopie anlegen.'}</p>}
+         {locked && <p className="notice spaced">{demo.configurationLockReason}</p>}
         <fieldset className="configuration-set" disabled={locked}>
           <section className="panel spaced" data-section="Wettkampf" hidden={section !== 'Wettkampf'}>
             <h2>Wann und wo findet der Wettkampf statt?</h2>

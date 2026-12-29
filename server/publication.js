@@ -19,7 +19,7 @@ export function plusFortnight(date) {
   return start.toISOString().slice(0, 10);
 }
 
-export function closingReview(day, root, days, overall) {
+export function closingReview(day, root, days, overall, teamIssue) {
   const period = root.resultPeriods?.[day.series] ?? {};
   const federal = isFederal(day, root);
   const rows = days.flatMap((d) => starts({ ...d, members: root.members }));
@@ -27,7 +27,8 @@ export function closingReview(day, root, days, overall) {
     (d.waitlist?.length || Object.values(d.registrations).some((r) => ['submitted', 'confirmed'].includes(r.status))));
   const groups = teams(rows);
   const invalid = groups.filter((g) => g.length !== 3 || new Set(g.map((r) => r.member.number)).size !== 3 ||
-    g.some((r) => !sameProgram(r.program, g[0].program) || r.program.version !== g[0].program.version));
+    g.some((r) => !sameProgram(r.program, g[0].program) || r.program.version !== g[0].program.version) ||
+    teamIssue(g, root));
   const ties = overall.groups.flatMap((g) => g.scores.filter((s) => s.review).map((s) =>
     `${g.name} · ${g.category} · ${g.kind} · Platz ${s.rank}: ${s.name} (${s.club})`));
   const current = today();
@@ -42,6 +43,7 @@ export function closingReview(day, root, days, overall) {
   // Bind the confirmation to exactly the starts and deadlines displayed for review.
   const version = createHash('sha256').update(JSON.stringify([
     days.map((d) => [d.id, d.publication, d.publicationRevision, d.archived]), period.revision, pending.map((d) => d.id),
+    invalid.map((group) => group.map((r) => r.startNumber)),
     rows.map((r) => [r.startNumber, r.revision, r.team, r.teamClass, r.district, r.member.name, r.member.club, r.qualificationPending]),
   ])).digest('hex');
   return {
@@ -55,7 +57,7 @@ export function closingReview(day, root, days, overall) {
   };
 }
 
-export function resultView(day, user, root, internal) {
+export function resultView(day, user, root, internal, teamIssue) {
   if (!user || (!internal && !day.publication)) return { standings: [], progress: null, combined: null };
   const days = resultDays(day, root).filter((d) => internal || d.publication);
   const daily = board(day, [day], user.number);
@@ -73,7 +75,7 @@ export function resultView(day, user, root, internal) {
     standings: ranked(daily), waiting: waiting(daily), progress: days.some((d) => d.id === day.id) ? daily.progress : null,
     combined: overall !== daily ? ranked(overall) : null,
     overall: overall !== daily ? { days: overall.days, stage: overall.stage, progress: overall.progress, waiting: waiting(overall) } : null,
-    closing: user.role === 'state' && days.length ? closingReview(day, root, days, overall) : undefined,
+    closing: user.role === 'state' && days.length ? closingReview(day, root, days, overall, teamIssue) : undefined,
     resultPeriod: root.resultPeriods?.[day.series] ?? {}, refreshedAt: new Date().toISOString(),
   };
 }

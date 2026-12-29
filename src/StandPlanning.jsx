@@ -53,10 +53,11 @@ function Replacement({ demo, row, command }) {
     {error && <p className="notice" role="alert">{error}</p>}
     {result && !result.options.length && <p role="status">Kein passender Ersatzplatz an den Terminen dieser Meisterschaft.</p>}
     {!!result?.options.length && <ul>
-      {result.options.map(({ minutes, nextSlot, lane, targetEvent, date, place }) => <li key={`${targetEvent}:${nextSlot}:${lane}`}>
+      {result.options.map(({ minutes, nextSlot, lane, targetEvent, targetVersion, date, place }) => <li key={`${targetEvent}:${nextSlot}:${lane}`}>
         <button type="button" className="text-button" onClick={async () => {
           if (!window.confirm(`Start ${row.startNumber} nach ${place} am ${formatDate(date)} um ${formatTime(minutes)} Uhr auf Stand ${lane} verschieben?`)) return;
-          const saved = await command('/move', { number: row.member.number, slotId: row.slot.id, revision: result.revision, nextSlot, lane, targetEvent });
+          const saved = await command('/move', { number: row.member.number, startNumber: row.startNumber, slotId: row.slot.id,
+            revision: result.revision, nextSlot, lane, targetEvent, targetVersion });
           if (!saved) setResult(null);
         }}>{formatDate(date)} · {place} · {formatTime(minutes)} Uhr · Stand {lane} übernehmen</button>
       </li>)}

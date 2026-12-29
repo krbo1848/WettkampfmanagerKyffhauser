@@ -170,7 +170,7 @@ export function EventDocuments({ demo, command }) {
           <button className="button" disabled={demo.archived}>PDF hinterlegen</button>
         </form>
         <p role="status">{message}</p>
-        <button className="text-button" onClick={() => {
+        <button className="text-button" disabled={!demo.unpublished && !demo.events.find((day) => day.id === demo.eventId)?.archiveReady} onClick={() => {
           if (window.confirm(`${event.title} am ${formatDate(event.date)} ${demo.archived ? 'wieder öffnen' : 'archivieren'}?`)) command('/archive');
         }}>{demo.archived ? 'Archivierung aufheben' : 'Wettkampftag archivieren'}</button>
     </details>
@@ -354,7 +354,15 @@ export function ProxyForm({ demo, command }) {
   const [qualified, setQualified] = useState(null);
   const qualificationRequired = demo.requireLmQualification || demo.requireParticipation;
   const available = demo.members.filter((member) => !member.inactive && !demo.registrations[member.number]);
-  const selectedNumber = available.some((m) => m.number === number) ? number : available[0]?.number;
+  const selectedNumber = available.some((m) => m.number === number) ? number : '';
+  useEffect(() => {
+    if (number && !selectedNumber) {
+      setEntries([]);
+      setNumber('');
+      setQualified(null);
+      setNotice('Das gewählte Mitglied ist nicht mehr verfügbar. Bitte erneut auswählen.');
+    }
+  }, [number, selectedNumber]);
   useEffect(() => {
     if (!qualificationRequired || !number || number !== selectedNumber) return;
     const controller = new AbortController();
@@ -367,27 +375,30 @@ export function ProxyForm({ demo, command }) {
     });
     return () => controller.abort();
   }, [demo.eventId, qualificationRequired, number, selectedNumber]);
-  if (!available.length || demo.closed) return null;
+  if (!available.length || demo.closed || demo.outages.some((outage) => !outage.range)) return null;
   if (demo.registrationUpcoming || (demo.session.role === 'club' && demo.expired)) {
     return <p className="notice spaced">{demo.registrationUpcoming ? `${registrationPeriod(demo.config.event)}.` : 'Die Meldefrist ist abgelaufen.'}</p>;
   }
-  const eligible = qualified?.number === number && qualified.event === demo.eventId ? qualified.ids : [];
+  const eligible = qualified?.number === selectedNumber && qualified.event === demo.eventId ? qualified.ids : [];
   const championship = demo.championships.find((c) => c.id === demo.series);
   const disciplines = demo.config.disciplines.filter((d) => !qualificationRequired || eligible.includes(d.id));
   return <details className="panel spaced">
     <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
     <form onSubmit={async (e) => {
       const v = data(e);
+      if (!selectedNumber || v.number !== selectedNumber) return;
       const next = entries.map((_, i) => ({ slotId: v[`slot${i}`], lane: Number(v[`lane${i}`]), weapon: v[`weapon${i}`], teamRequested: !!v[`team${i}`] }));
       if (await command('/proxy', { number: v.number, entries: next })) {
         setEntries([]);
+        setNumber('');
+        setQualified(null);
         setNotice('Meldung zur Vereinsprüfung eingereicht.');
       }
     }}>
-      <label>Mitglied <select required name="number" value={qualificationRequired ? number : selectedNumber} onChange={(e) => {
+      <label>Mitglied <select required name="number" value={selectedNumber} onChange={(e) => {
         setNumber(e.target.value); setEntries([]); setQualified(null); setNotice('');
       }}>
-        {qualificationRequired && <option value="">Bitte auswählen</option>}
+        <option value="">Bitte auswählen</option>
         {available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}
       </select></label>
       {qualificationRequired && number && qualified && !eligible.length && <p>Für dieses Mitglied ist noch keine Disziplin freigegeben.</p>}
@@ -408,8 +419,8 @@ export function ProxyForm({ demo, command }) {
         <button type="button" className="text-button" onClick={() => setEntries(entries.filter((k) => k !== key))}>Entfernen</button>
       </div>)}
       <div className="import-form">
-        <button type="button" className="text-button" disabled={qualificationRequired && !eligible.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
-        <button className="button" disabled={!entries.length}>Einreichen</button>
+        <button type="button" className="text-button" disabled={!selectedNumber || !disciplines.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
+        <button className="button" disabled={!selectedNumber || !entries.length}>Einreichen</button>
       </div>
       <p role="status">{notice}</p>
     </form>
@@ -641,7 +652,7 @@ export function Operations({ demo, command, offline }) {
           locked={demo.archived || demo.publication === 'final'} />}
         {canPlan && !demo.archived && demo.publication === 'internal' && !demo.outages.some((outage) => !outage.range) && <form onSubmit={(e) => {
           const v = data(e);
-          command('/move', { number: r.member.number, slotId: r.slot.id, revision: r.revision ?? 0, nextSlot: v.nextSlot, lane: Number(v.lane) });
+          command('/move', { number: r.member.number, startNumber: r.startNumber, slotId: r.slot.id, revision: r.revision ?? 0, nextSlot: v.nextSlot, lane: Number(v.lane) });
         }}>
           <div className="fields">
             <label>Neuer Durchgang<select name="nextSlot" defaultValue={r.slot.id}>{demo.config.slots.filter((s) => s.disciplineId === r.discipline.id)
