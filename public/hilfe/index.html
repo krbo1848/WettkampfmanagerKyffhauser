@@ -4,27 +4,32 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hilfe &amp; Handbuch – Kyffhäuser Wettkampfportal</title>
+  <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="handbuch.css">
+  <script src="handbuch.js" defer></script>
 </head>
 <body>
   <main>
     <header>
-      <a class="portal-link" href="/">← Zum Wettkampfportal</a>
+      <div class="tools">
+        <a class="portal-link" href="/">← Zum Wettkampfportal</a>
+        <button type="button" id="theme" hidden></button>
+      </div>
       <p class="brand">Kyffhäuser Wettkampfportal</p>
       <h1>Hilfe &amp; Handbuch</h1>
       <p>Wähle, was du erledigen möchtest. Die Bilder zeigen die passenden Schaltflächen anhand von Beispieldaten.</p>
       <p class="print-tip">Zum Ausdrucken oder Speichern als PDF: <kbd>Strg</kbd> + <kbd>P</kbd> (Mac: <kbd>⌘</kbd> + <kbd>P</kbd>).</p>
     </header>
-    <nav aria-label="Inhalt">
-      <a href="#anmeldung">1. Einloggen</a>
-      <a href="#teilnehmen">2. Zum Wettkampf anmelden</a>
-      <a href="#verein">3. Meldungen prüfen und Startplan freigeben</a>
-      <a href="#verwaltung">4. Wettkampf einrichten</a>
-      <a href="#vor-ort">5. Karten und Ergebnisse bearbeiten</a>
-      <a href="#kasse">6. Rechnung und Zahlung finden</a>
-      <a href="#archiv">7. Abgeschlossene Wettkämpfe finden</a>
-      <a href="#urkunden">8. Urkunden gestalten und drucken</a>
-      <a href="#fehler">9. Einen Fehler melden</a>
+    <nav aria-label="Inhalt" id="inhalt">
+      <a href="#anmeldung"><span>1</span>Einloggen</a>
+      <a href="#teilnehmen"><span>2</span>Zum Wettkampf anmelden</a>
+      <a href="#verein"><span>3</span>Meldungen prüfen und Startplan freigeben</a>
+      <a href="#verwaltung"><span>4</span>Wettkampf einrichten</a>
+      <a href="#vor-ort"><span>5</span>Karten und Ergebnisse bearbeiten</a>
+      <a href="#kasse"><span>6</span>Rechnung und Zahlung finden</a>
+      <a href="#archiv"><span>7</span>Abgeschlossene Wettkämpfe finden</a>
+      <a href="#urkunden"><span>8</span>Urkunden gestalten und drucken</a>
+      <a href="#fehler"><span>9</span>Einen Fehler melden</a>
     </nav>
 
     <section id="anmeldung">
@@ -74,6 +79,7 @@
         <li><strong>Wettkampf ansehen:</strong> Die Grundeinstellungen sind schreibgeschützt. Unter dem ausgewählten Tag steht der Grund.</li>
       </ul>
       <p class="hint"><strong>Nur eine Einstellung ändern?</strong> Suche in der Verwaltung nach „Startgeld“ oder „Meldeschluss“ und öffne den Treffer.</p>
+      <p><strong>Mitglieder finden:</strong> Öffne „Mitglieder und Organisation“ → „Mitglieder, Verbände und Zugänge“. Gib bei „Mitglied suchen“ die Nummer, den Namen oder den Verein ein. Für eine CSV-Datei klappe „Mitglieder importieren“ auf.</p>
       <figure><img src="bilder/verwaltung.webp" alt="Verwaltung mit Wettkampftag, den Schaltflächen Wettkampf anlegen und Wettkampf bearbeiten sowie vier Themenbereichen" width="980"><figcaption>Der ausgewählte Tag bestimmt, welchen Wettkampf du bearbeitest.</figcaption></figure>
       <figure><img src="bilder/anlegen.webp" alt="Formular Wettkampf anlegen mit der Auswahl Gehört zu und dem Knopf Als Entwurf anlegen und weiter" width="980"><figcaption>Bei „Gehört zu“ entscheidest du, ob du eine neue Meisterschaft anlegst oder einen weiteren Tag hinzufügst.</figcaption></figure>
 
@@ -128,7 +134,7 @@
         <li>Wähle <strong>Text hinzufügen</strong> für eine eigene Zeile oder lade ein Logo, einen Stempel oder eine Unterschrift als PNG oder JPG hoch. Wenn du das Kyffhäuser-Turmsymbol durch ein eigenes Bild ersetzt, entferne das Häkchen bei <strong>Vorgegebenes Turm-Symbol anzeigen</strong>.</li>
         <li>Prüfe mit <strong>Muster-PDF erstellen</strong> das A4-Ergebnis, bevor du die <strong>Vorlage speicherst</strong>. Die Vorschau verwendet Beispieldaten. Nach dem endgültigen Abschluss findest du die fertigen Urkunden unter <strong>Ergebnisse → Urkunden der Auswahl (PDF)</strong>.</li>
       </ol>
-      <figure><img src="bilder/urkunden.webp" alt="Mannschaftsurkunde mit eigenem Hintergrund, Musterstempel und sechs Designvorlagen" width="980"><figcaption>Links wählst du das Design und siehst das A4-Blatt. Rechts kannst du den Hintergrund und einzelne Elemente anpassen.</figcaption></figure>
+      <figure><img src="bilder/urkunden.webp" alt="Mannschaftsurkunde mit eigenem Hintergrund, Musterstempel und sechs Designvorlagen" width="980"><figcaption>Unter der Designauswahl siehst du das A4-Blatt. Die Einstellungen für Hintergrund und Elemente stehen daneben, auf schmalen Bildschirmen darunter.</figcaption></figure>
     </section>
     <section id="fehler">
       <h2>9. Einen Fehler melden</h2>

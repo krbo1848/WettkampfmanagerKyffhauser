@@ -8,7 +8,9 @@ import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 import { maxBlock, modes, programFor, programLabel, standardProgram } from './scoring';
 import { classCatalog, inspectDiscipline, inspectRules, ruleProfile } from './rulebook';
 import { disciplineGuide, guideFields } from './discipline-guide';
-import { matchesDiscipline } from './search';
+import { CalendarDays, Clock3, FileText, MapPin, Target, UsersRound } from 'lucide-react';
+import { matchesDiscipline, matchesSearch } from './search';
+import { SearchField, SectionTitle } from './PortalUI';
 import { DisciplineDecision, ReviewRecord, RuleAmendment, RuleNotes, RuleReview } from './RuleReview';
 
 const memberColumns = {
@@ -113,6 +115,8 @@ function Membership({ demo, member, command }) {
 }
 
 function Members({ demo, save, validate, changeDivision, command }) {
+  const [query, setQuery] = useState('');
+  const visible = demo.members.filter((m) => matchesSearch(`${m.number} ${m.name} ${m.club}`, query));
   const [notice, setNotice] = useState('');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -143,8 +147,11 @@ function Members({ demo, save, validate, changeDivision, command }) {
   }
 
   return (
-    <><Organizations demo={demo} command={command} /><section className="panel spaced">
-      <h2>Mitglieder importieren</h2>
+    <>
+      <div className="page-heading"><h1>Mitglieder und Zugänge</h1></div>
+      <Organizations demo={demo} command={command} />
+      <details className="panel spaced">
+      <summary>Mitglieder importieren</summary>
       <p>UTF-8-CSV. In „Aktion“ für vorhandene Nummern „Aktualisieren“ eintragen. Das aktualisiert Name, Anschrift und eine angegebene E-Mail. Wechsel und Austritt erfasst du in der Mitgliederliste.</p>
       <p><a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFMitgliedsnummer;Geburtsdatum;Name;Verein;Straße;PLZ;Ort;Geschlecht;E-Mail;Aktion\r\n2001;1985-01-15;Chris Test;Testverein;Musterweg 1;33330;Gütersloh;w;test@example.org;Neu\r\n')} download="mitglieder-vorlage.csv">CSV-Vorlage herunterladen</a></p>
       <form className="import-form" onSubmit={submit}>
@@ -154,20 +161,26 @@ function Members({ demo, save, validate, changeDivision, command }) {
         </details>}
         <button className="button" disabled={!file || busy}>{preview ? 'Import bestätigen' : 'Datei prüfen'}</button>
       </form>
-      {notice && <p role="status">{notice}</p>}
-      <div className="table-scroll"><table>
-        <thead><tr><th>Mitgliedsnummer</th><th>Name</th><th>Verein / Kameradschaft</th><th>Geschlecht</th><th>Portalzugang</th></tr></thead>
-        <tbody>{demo.members.map((member) => (
+      </details>
+      {notice && <p className="notice spaced" role="status">{notice}</p>}
+      <section className="panel spaced">
+      <SectionTitle icon={UsersRound}>Mitglieder ({visible.length})</SectionTitle>
+      <SearchField label="Mitglied suchen" placeholder="Nummer, Name oder Verein" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {!visible.length && <p role="status">{query ? 'Kein passendes Mitglied gefunden.' : 'Noch keine Mitglieder vorhanden.'}</p>}
+      {!!visible.length && <div className="table-scroll entry-table members-table"><table>
+        <thead><tr><th>Mitglied</th><th>Verein / Kameradschaft</th><th>Geschlecht</th><th>Portalzugang</th></tr></thead>
+        <tbody>{visible.map((member) => (
           <tr key={member.number}>
-            <td>{member.number}</td><td>{member.name}</td><td><Membership demo={demo} member={member} command={command} /></td>
-            <td><select aria-label={`Geschlecht für ${member.name}`} value={member.division ?? ''}
+            <td><strong>{member.name}</strong><small>Nr. {member.number}</small></td>
+            <td><Membership demo={demo} member={member} command={command} /></td>
+            <td data-label="Geschlecht"><select aria-label={`Geschlecht für ${member.name}`} value={member.division ?? ''}
               onChange={(event) => changeDivision({ number: member.number, division: event.target.value })}>
               <option value="">Nicht hinterlegt</option>
               <option value="w">Weiblich</option>
               <option value="m">Männlich</option>
               <option value="d">Divers</option>
             </select></td>
-            <td>{member.number === demo.session.number ? 'Eigenes Konto' : <details>
+            <td data-label="Portalzugang">{member.number === demo.session.number ? 'Eigenes Konto' : <details>
               <summary>{(member.roles ?? [member.access ?? 'member']).map((r) => roleNames[r] ?? 'Gesperrt').join(', ')}</summary>
               <form key={JSON.stringify([member.email, member.roles])} onSubmit={async (e) => {
               e.preventDefault();
@@ -192,7 +205,7 @@ function Members({ demo, save, validate, changeDivision, command }) {
             </form></details>}</td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></div>}
     </section></>
   );
 }
@@ -490,8 +503,8 @@ function DisciplineCatalog({ rows, templates, apply }) {
   return <details className="config-options config-catalog discipline-catalog" ref={panel} onChange={(event) => event.stopPropagation()}>
     <summary>Disziplinen für diesen Tag an- und abwählen <small>· {rows.length} im Entwurf</small></summary>
     <p>Hake die Disziplinen an, die an diesem Tag angeboten werden. Änderungen gelten nur für den oben ausgewählten Wettkampftag. Wo keine passende Jahresvorlage vorliegt, werden nur Name und Kennung übernommen.</p>
-    <label>Katalog durchsuchen<input type="search" value={query} placeholder="z. B. Luftgewehr oder Ordonnanz"
-      onChange={(event) => setQuery(event.target.value)} /></label>
+    <SearchField label="Katalog durchsuchen" value={query} placeholder="z. B. Luftgewehr oder Ordonnanz"
+      onChange={(event) => setQuery(event.target.value)} />
     {!visible.length && <p role="status">Keine Disziplin im Katalog gefunden.</p>}
     <div className="config-catalog-list">{visible.map(({ id, name }) =>
       <label key={id}><input type="checkbox" checked={changes.get(id) ?? configured.has(id)}
@@ -703,16 +716,15 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
           </select>
         </label>}
       </div>
-      {demo.unpublished && <p>Entwurf · Nur für die Verwaltung sichtbar.</p>}
-      {dirty && !locked && <p role="status">In diesem Tab vorgemerkt. Erst nach der Freigabe für Mitglieder sichtbar.</p>}
+      {step >= 0 && !initialSection && <progress className="progress" value={step + 1} max={sections.length} aria-label="Wettkampf einrichten" />}
+      {demo.unpublished && <p className="draft-info"><span className="status">Entwurf</span> Nur für die Verwaltung sichtbar.</p>}
+      {dirty && !locked && <p className="draft-info" role="status">In diesem Tab vorgemerkt. Erst nach der Freigabe für Mitglieder sichtbar.</p>}
        {section === 'Fertig' && <section className="panel"><h2>{wasUnpublished ? 'Der Termin ist veröffentlicht.' : 'Die Änderungen sind gespeichert und veröffentlicht.'}</h2>
          <p>{demo.config.event.title} · {formatDate(demo.config.event.date)} · {demo.config.event.place}</p>
           <button className="button" onClick={() => navigate('overview')}>Zur Verwaltung</button></section>}
        {section === 'Disziplinen' && <div className="panel">
-          <label>Disziplinen dieses Termins durchsuchen
-           <input type="search" value={disciplineQuery} placeholder="z. B. Ordonnanz oder GK-L2"
-             onChange={(event) => setDisciplineQuery(event.target.value)} />
-         </label>
+          <SearchField label="Disziplinen dieses Termins durchsuchen" value={disciplineQuery}
+            placeholder="z. B. Ordonnanz oder GK-L2" onChange={(event) => setDisciplineQuery(event.target.value)} />
           {!rows.some(disciplineMatches) && <p role="status">Keine Disziplin dieses Termins passt zur Suche.</p>}
        </div>}
       {section === 'Standpläne 2026' && <div>
@@ -752,11 +764,11 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
          {locked && <p className="notice spaced">{demo.configurationLockReason}</p>}
         <fieldset className="configuration-set" disabled={locked}>
           <section className="panel spaced" data-section="Wettkampf" hidden={section !== 'Wettkampf'}>
-            <h2>Wann und wo findet der Wettkampf statt?</h2>
+            <SectionTitle icon={MapPin}>Wann und wo findet der Wettkampf statt?</SectionTitle>
             <div className="fields">{fields('event', [['title', 'Veranstaltung'], ['place', 'Austragungsort'], ['date', 'Wettkampftag', 'date']].map(([key, label, type]) => [key, label, type, { defaultValue: values[`event.${key}`] ?? config.event[key] }]))}</div>
           </section>
           <section className="panel spaced" data-section="Fristen" hidden={section !== 'Fristen'}>
-             <h2>Wann kann man sich anmelden?</h2>
+             <SectionTitle icon={CalendarDays}>Wann kann man sich anmelden?</SectionTitle>
              <p>Anmeldebeginn und Meldeschluss zählen mit (deutsche Zeit). Nach der Vereinsprüffrist werden ungeprüfte Reservierungen wieder zu Entwürfen.</p>
             <div className="fields">
                {fields('event', [['reportFrom', 'Anmeldebeginn'], ['reportUntil', 'Meldeschluss'], ['reviewUntil', 'Vereinsprüfung bis'], ['submitUntil', 'Offizielle Abgabe'], ['resultsUntil', 'Ergebnisabgabe']]
@@ -767,7 +779,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
             </details>
           </section>
           <section className="panel spaced" data-section="Stände" hidden={section !== 'Stände'}>
-            <h2>Standbereiche</h2>
+            <SectionTitle icon={Target}>Standbereiche</SectionTitle>
             <p>Jeden Bereich einmal anlegen. Alle zugeordneten Disziplinen teilen sich dieselben Standnummern, auch bei versetzten Startzeiten.</p>
             {ranges.map((area) => {
               const assigned = rows.filter((row) => row.area === area.id);
@@ -808,7 +820,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
             <button type="button" className="text-button" onClick={() => setBlocks([...blocks, { area: ranges[0].id, lane: 0, start: '12:00', end: '12:30' }])}>+ Pause oder Sperrzeit hinzufügen</button>
           </section>
           <section className="panel spaced" data-section="Disziplinen" hidden={section !== 'Disziplinen'}>
-             <h2>Disziplinen und Klassen</h2>
+             <SectionTitle icon={Target}>Disziplinen und Klassen</SectionTitle>
              <p><strong>{formatDate(values['event.date'] ?? config.event.date)} · {values['event.place'] ?? config.event.place}</strong></p>
              {!locked && <DisciplineCatalog rows={rows} templates={templates} apply={applyDisciplines} />}
               <p>Öffne eine Disziplin: Unter <strong>Wertungsklassen</strong> änderst du die Klassenauswahl. Bei <strong>Standard-Startgeld</strong> steht der Preis für einen Start, sofern bei der Klasse kein anderer Preis eingetragen ist.</p>
@@ -930,7 +942,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
               {!locked && <button type="button" className="secondary" onClick={() => applyDisciplines([{ id: crypto.randomUUID(), name: '' }])}>Eigene Disziplin hinzufügen</button>}
           </section>
            <section className="panel spaced" data-section="Startzeiten" hidden={section !== 'Startzeiten'}>
-             <h2>Startzeiten</h2>
+            <SectionTitle icon={Clock3}>Startzeiten</SectionTitle>
              <button type="button" className="text-button" onClick={() => go('Standpläne 2026')}>Zeiten aus einem Standplan von 2026 übernehmen</button>
              <p>Gleiche Zeiten sind bei verschiedenen Disziplinen möglich. Jede Standnummer ist während eines Starts nur einmal buchbar.</p>
              <h3>Kontrollzeiten und Zeitpuffer</h3>
@@ -993,7 +1005,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
             </fieldset>)}
           </section>
            <section className="panel spaced" data-section="Abrechnung" hidden={section !== 'Abrechnung'}>
-             <h2>Rechnung und Überweisung</h2>
+             <SectionTitle icon={FileText}>Rechnung und Überweisung</SectionTitle>
             <div className="fields">{fields('issuer', issuerFields.map(([key, label, type, options]) => [key, label, type, { ...options, defaultValue: values[`issuer.${key}`] ?? config.issuer[key] ?? '' }]))}</div>
           </section>
         </fieldset>

@@ -1,4 +1,6 @@
 import React, { lazy, Suspense, useState } from 'react';
+import { Printer, Trophy } from 'lucide-react';
+import { SearchField, SectionTitle, SummaryFigures } from './PortalUI';
 import { formatDate } from './demo';
 import { formatRings, programLabel } from './scoring';
 import { download } from './Operations';
@@ -13,7 +15,7 @@ function Ranking({ group, final }) {
   const rings = (n) => formatRings(n, group.program);
   return <article className="panel spaced ranking">
     <div className="eyebrow">{group.kind} · {group.scored} von {group.expected} {group.kind === 'Einzel' ? 'Starts' : 'Mannschaften'} gewertet</div>
-    <h2>{group.name} · {group.category}</h2>
+    <SectionTitle icon={Trophy}>{group.name} · {group.category}</SectionTitle>
     <p>{programLabel(group.program)} · {group.program.version}</p>
     <div className="rank-row rank-head"><span>Platz</span><span>{group.kind === 'Einzel' ? 'Name' : 'Team'}</span><span>Verein</span>
       <span className="rank-series">{group.kind === 'Einzel' ? 'Serien' : 'Einzelringe'}</span><span>Ringe</span></div>
@@ -24,7 +26,7 @@ function Ranking({ group, final }) {
           {s.review && <small>{final ? 'Geteilter Platz' : 'Gleichstand · Prüfung offen'}</small>}</span>
         <span>{s.club}</span>
         <span className="rank-series">{s.series?.map(rings).join(' · ')}</span>
-        <strong>{s.total != null ? rings(s.total) : '–'} <span className="print-controls" aria-hidden="true">⌄</span></strong>
+        <strong>{s.total != null ? rings(s.total) : '–'}</strong>
         {s.status && <small className="rank-status">{s.status}</small>}
       </summary>
       <div className="rank-breakdown">
@@ -163,15 +165,17 @@ export default function Results({ demo, command }) {
       {stage === 'preliminary' && <p className="notice">Unter Vorbehalt · Ergebnisse und Platzierungen können sich noch ändern.</p>}
       {stage === 'internal' && <p className="notice">Nur für die Wettkampfleitung · enthält unveröffentlichte Ergebnisse.</p>}
       {daily && demo.overall && <p className="notice">Die Plätze beziehen sich nur auf diesen Tag. Für die Meisterschaft zählt die Gesamtwertung.</p>}
-      {progress && <p><strong>{progress.scored} Ergebnisse · {progress.open} Starts offen</strong>
-        {' · '}{progress.absent} nicht angetreten{progress.excluded > 0 && ` · ${progress.excluded} abgebrochen oder disqualifiziert`}</p>}
+      {progress && <SummaryFigures items={[
+        ['Ergebnisse', progress.scored], ['Starts offen', progress.open], ['Nicht angetreten', progress.absent],
+        ...(progress.excluded > 0 ? [['Abbruch / Disq.', progress.excluded]] : []),
+      ]} />}
       {period?.correction && <p>Korrekturen bis einschließlich {formatDate(period.correction)}</p>}
       {period?.objection && <p>Einsprüche bis einschließlich {formatDate(period.objection)}</p>}
       {demo.refreshedAt && <small>Zuletzt aktualisiert: {new Date(demo.refreshedAt).toLocaleTimeString('de-DE')} Uhr</small>}
       <div className="import-form print-controls">
         {demo.overall && <button className="secondary" onClick={() => { setDaily(!daily); setFilter(empty); }}>
           {combined ? `Nur ${formatDate(config.event.date)} anzeigen` : 'Gesamte Meisterschaft anzeigen'}</button>}
-        {tables.length > 0 && <button className="text-button" onClick={() => window.print()}>Ergebnisliste drucken</button>}
+        {tables.length > 0 && <button className="secondary" onClick={() => window.print()}><Printer size={19} />Ergebnisliste drucken</button>}
         {stage === 'final' && tables.some((g) => g.scores.length) &&
           <a href={download(demo, 'results')}>Gesamtergebnis (PDF)</a>}
       </div>
@@ -193,7 +197,7 @@ export default function Results({ demo, command }) {
             {[...new Set([...choices[key], filter[key]].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de')).map((v) =>
               <option key={v}>{v}</option>)}
           </select></label>)}
-        <label>Schütze suchen<input type="search" value={filter.search} onChange={(e) => update({ search: e.target.value })} /></label>
+        <SearchField label="Schütze suchen" value={filter.search} onChange={(e) => update({ search: e.target.value })} />
       </div>
       <button className="text-button" onClick={() => setFilter(empty)}>Alle Ergebnisse anzeigen</button>
       {stage === 'final' && (!daily || !demo.overall) && <div className="import-form">

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CircleHelp, X } from 'lucide-react';
+import { BookOpen, CircleHelp, Inbox, MessageSquareWarning, X } from 'lucide-react';
+import { SectionTitle } from './PortalUI';
 import { formatDate } from './demo';
 import { roleNames } from './roles';
 
@@ -73,10 +74,10 @@ function IssueInbox({ request }) {
     {error && <p className="error" role="alert">{error}</p>}
     {!reports && !error && <p role="status">Fehlermeldungen werden geladen …</p>}
     {reports && <>
-      <div className="import-form" aria-label="Status der Fehlermeldungen">
-        <button type="button" className={showResolved ? 'secondary' : 'button'} aria-pressed={!showResolved}
+      <div className="config-nav spaced" role="group" aria-label="Status der Fehlermeldungen">
+        <button type="button" aria-pressed={!showResolved}
           onClick={() => setShowResolved(false)}>Offen ({reports.filter((report) => !report.resolvedAt).length})</button>
-        <button type="button" className={showResolved ? 'button' : 'secondary'} aria-pressed={showResolved}
+        <button type="button" aria-pressed={showResolved}
           onClick={() => setShowResolved(true)}>Erledigt ({reports.filter((report) => report.resolvedAt).length})</button>
       </div>
       {!visible.length && <p>Keine {showResolved ? 'erledigten' : 'offenen'} Fehlermeldungen.</p>}
@@ -119,16 +120,16 @@ export default function PortalHelp({ event, eventId, page, admin, request }) {
       }}>
       <summary ref={summary}><CircleHelp size={18} aria-hidden="true" /> Hilfe</summary>
       <div className="portal-help-links">
-        <a href="/hilfe/" target="_blank" rel="noopener" onClick={() => { menu.current.open = false; }}>Hilfe &amp; Handbuch</a>
-        <button type="button" onClick={() => show('report')}>Fehler melden</button>
-        {admin && <button type="button" onClick={() => show('inbox')}>Gemeldete Fehler</button>}
+        <a href="/hilfe/" target="_blank" rel="noopener" onClick={() => { menu.current.open = false; }}><BookOpen size={19} />Hilfe &amp; Handbuch</a>
+        <button type="button" onClick={() => show('report')}><MessageSquareWarning size={19} />Fehler melden</button>
+        {admin && <button type="button" onClick={() => show('inbox')}><Inbox size={19} />Gemeldete Fehler</button>}
       </div>
     </details>
     <dialog ref={dialog} className="issue-dialog" aria-labelledby="issue-heading" onClose={() => {
       setView(null);
       summary.current.focus();
     }}>
-      <div className="issue-heading"><h2 id="issue-heading">{view === 'inbox' ? 'Gemeldete Fehler' : 'Fehler melden'}</h2>
+      <div className="issue-heading"><SectionTitle icon={view === 'inbox' ? Inbox : MessageSquareWarning} id="issue-heading">{view === 'inbox' ? 'Gemeldete Fehler' : 'Fehler melden'}</SectionTitle>
         <button type="button" className="text-button" aria-label="Schließen" onClick={() => dialog.current.close()}><X size={21} /></button>
       </div>
       {view === 'report' && <IssueForm event={event} page={page} request={send} />}

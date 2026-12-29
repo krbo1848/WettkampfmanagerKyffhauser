@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { CalendarPlus, CalendarDays, ClipboardCheck, ReceiptText, ScanLine, Target, Trophy } from 'lucide-react';
+import { SearchField, SectionTitle, SummaryFigures } from './PortalUI';
 import { decisions, formatRings, modes, programLabel } from './scoring';
 import { ScoreDesk, ScoreOverview } from './ScoreDesk';
 import { roleNames } from './roles';
@@ -44,14 +46,16 @@ export function EventArchive({ demo, selectDay, command, busy }) {
   return <>
     <div className="page-heading"><div><h1>Wettkampfarchiv</h1>
       <p>Abgeschlossene, abgesagte und archivierte Wettkampftage, nach Meisterschaft und Jahr geordnet.</p></div></div>
-    {!groups.length && <p className="notice">Im Archiv sind noch keine Wettkampftage.</p>}
+    {!groups.length && <p className="panel empty">Im Archiv sind noch keine Wettkampftage.</p>}
     {groups.map((group) => {
       const days = group.days.filter(inEventArchive);
       return <details className="panel spaced" key={group.id}>
-        <summary><strong>{group.name}</strong> · {group.year} · {days.length} {days.length === 1 ? 'Tag' : 'Tage'}</summary>
+        <summary><span className="archive-title"><span className="icon-tile"><Trophy size={22} aria-hidden /></span>
+          <span><strong>{group.name}</strong><small>{group.year} · {days.length} {days.length === 1 ? 'Tag' : 'Tage'}</small></span>
+        </span></summary>
         {days.map((day) => <div key={day.id} className="office-row">
           <strong>{formatDate(day.date)} · {day.title}</strong>
-          <p>{day.place} · {day.archived ? 'Archiviert' : day.cancelled ? 'Abgesagt' : 'Endgültige Ergebnisse'}</p>
+          <p>{day.place} · <span className="status">{day.archived ? 'Archiviert' : day.cancelled ? 'Abgesagt' : 'Endgültige Ergebnisse'}</span></p>
           <div className="import-form">
             {day.publication && <button className="secondary" disabled={busy} onClick={() => selectDay(day.id, 'results')}>Ergebnisse ansehen</button>}
             {day.hasInvoice && <button className="text-button" disabled={busy} onClick={() => selectDay(day.id, 'invoice')}>Meine Rechnung</button>}
@@ -103,7 +107,7 @@ export function Calendar({ demo, command, selectDay, navigate, busy }) {
       ))}</div>
     </section>)}
     {admin && <section className="panel spaced new-event">
-         <h2>{selected ? 'Weiterer Wettkampftag' : 'Erster Wettkampftag'}</h2>
+          <SectionTitle icon={CalendarPlus}>{selected ? 'Weiterer Wettkampftag' : 'Erster Wettkampftag'}</SectionTitle>
          <form onSubmit={async (e) => {
            const values = data(e);
            if (!selected && !values.title.trim()) values.title = values.name.trim();
@@ -276,7 +280,7 @@ export function Qualifications({ demo, command }) {
   const discipline = demo.config.disciplines.find((d) => d.id === disciplineId);
   const [recordParticipation, setRecordParticipation] = useState(false);
   return <section className="panel spaced">
-    <h2>Qualifikation und Sonderfreigaben</h2>
+    <SectionTitle icon={ClipboardCheck}>Qualifikation und Sonderfreigaben</SectionTitle>
     <p>{demo.federal ? 'Für die Bundesmeisterschaft zählen Teilnahme und Qualifikation in derselben Disziplin. Ist genau eine frühere Landesmeisterschaft dieser Saison vorhanden, wird sie automatisch verwendet. Bei mehreren bitte die passende auswählen.'
       : 'Für externe Nachweise oder Klassenfreigaben bitte die Begründung hinterlegen.'} Für ein Mannschaftslimit ist dieselbe gewertete Dreiergruppe erforderlich.</p>
     <div className="fields"><label>Ergebnisse übernehmen aus<select disabled={demo.federal ? demo.sourceLocked : demo.configurationLocked} value={demo.source ?? ''} onChange={(e) => command('/qualification', { source: e.target.value })}>
@@ -617,6 +621,10 @@ function StationForm({ row, role, command, locked }) {
   </>;
 }
 
+const officeViews = [
+  ['Standplan', Target], ['Kontrolle & Ringe', ScanLine], ['Rechnungen', ReceiptText], ['Qualifikation', ClipboardCheck],
+];
+
 export function Operations({ demo, command, offline }) {
   const { role } = demo.session;
   const admin = role === 'admin';
@@ -640,8 +648,10 @@ export function Operations({ demo, command, offline }) {
       .some((value) => value.toLowerCase().includes(search)));
   return <>
     <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
-    {admin && <nav className="config-nav spaced" aria-label="Wettkampfbüro">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
-      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
+    {admin && <nav className="config-nav office-nav spaced" aria-label="Wettkampfbüro">{officeViews.map(([name, Icon]) =>
+      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>
+        <Icon size={20} aria-hidden />{name}
+      </button>)}</nav>}
     {view === 'Standplan' && canPlan && <StandPlanning demo={demo} rows={rows} command={command} />}
     {view === 'Standplan' && canPlan && !demo.archived && !demo.cancelled && <WaitingList demo={demo} command={command} />}
     {view === 'Standplan' && canPlan && <ClubReports demo={demo} />}
@@ -651,23 +661,23 @@ export function Operations({ demo, command, offline }) {
     </p>}
     {view === 'Kontrolle & Ringe' ? <ScoreDesk demo={demo} rows={active} command={command} offline={offline} /> :
       view === 'Qualifikation' ? <Qualifications demo={demo} command={command} /> : <section className="panel spaced">
-      <div className="import-form">
-        {canPlan && !!active.length && <CardPrint demo={demo} />}
-         {admin && Object.values(demo.registrations).some((reg) => reg.invoice) && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
-      </div>
+      {view === 'Standplan' && canPlan && !!active.length && <CardPrint demo={demo} primary />}
       {!rows.length && <p>{station || role === 'scorer' ? 'Für diesen Tag sind keine Starts freigegeben.' : 'Noch keine eingereichten Meldungen.'}</p>}
       {view === 'Standplan' && !station && !!released.length && <ScoreOverview rows={released} />}
       {view === 'Standplan' && !station && <LaneTable demo={demo} rows={rows} />}
       {view === 'Standplan' && !!released.length && <>
-        <h2>Wettkampftag · {formatDate(demo.config.event.date)}</h2>
-        <p>Starts: {released.length} · Anwesend: {released.filter((r) => r.present).length} · Waffe geprüft: {released.filter((r) => r.checked).length}
-          {' '}· Nicht angetreten: {released.filter((r) => r.absent).length} · Übergeben: {released.filter((r) => r.handedOver).length}</p>
+        <SectionTitle icon={CalendarDays}>Wettkampftag · {formatDate(demo.config.event.date)}</SectionTitle>
+        <SummaryFigures items={[
+          ['Starts', released.length], ['Anwesend', released.filter((r) => r.present).length],
+          ['Waffe geprüft', released.filter((r) => r.checked).length], ['Nicht angetreten', released.filter((r) => r.absent).length],
+          ['Übergeben', released.filter((r) => r.handedOver).length],
+        ]} />
         {station && <label className="checkbox"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} />
           Nur offene {role === 'control' ? 'Kontrollen' : 'Übergaben'} ({released.filter(open).length})</label>}
       </>}
       {view !== 'Rechnungen' && <>
-        <div className="fields"><label>Startnummer oder Name<input type="search" placeholder="z. B. 000123" value={filter}
-          onFocus={(e) => e.target.select()} onChange={(e) => setFilter(e.target.value)} /></label></div>
+        <SearchField label="Startnummer oder Name" placeholder="z. B. 000123" value={filter}
+          onFocus={(e) => e.target.select()} onChange={(e) => setFilter(e.target.value)} />
         {search && !visible.length && <p role="status">Kein passender Start. Bitte Wettkampftag und Startnummer prüfen.</p>}
       </>}
       {view === 'Standplan' && visible.map((r) => <details className="office-row" key={r.startNumber} open={exact}>
@@ -761,10 +771,13 @@ function Payments({ demo, command }) {
   const open = invoices.filter((i) => i.open);
   const clubs = [...new Set(open.map((i) => i.member.club))];
   return <>
-    <h2>{demo.championships.find((c) => c.id === demo.series)?.name} · alle Tage</h2>
+    <SectionTitle icon={ReceiptText}>{demo.championships.find((c) => c.id === demo.series)?.name} · alle Tage</SectionTitle>
+    <SummaryFigures items={[
+      ['Gesamt', formatFee(totals.billed)], ['Eingegangen', formatFee(totals.received)], ['Offen', formatFee(totals.open)],
+      ...(totals.refund > 0 ? [['Zurückzuzahlen', formatFee(totals.refund)]] : []),
+    ]} />
+    {demo.session.role === 'admin' && !!invoices.length && <a href={download(demo, 'invoice')}>Alle Rechnungen (PDF)</a>}
     <InvoiceSequence demo={demo} command={command} />
-    <p>Gesamt {formatFee(totals.billed)} · Eingegangen {formatFee(totals.received)} · <strong>Offen {formatFee(totals.open)}</strong>
-      {totals.refund > 0 && ` · Zurückzuzahlen ${formatFee(totals.refund)}`}</p>
     <h3>{formatDate(demo.config.event.date)} · {open.length} offen · {formatFee(open.reduce((sum, i) => sum + i.open, 0))}</h3>
     {!!open.length && <><Statement invoices={invoices} command={command} />
       <a href={download(demo, 'reminder')}>Zahlungserinnerungen für offene Rechnungen (PDF)</a></>}
@@ -778,7 +791,7 @@ function Payments({ demo, command }) {
         }}>Vereinszahlung verbuchen</button></p>;
       })}
     </details>}
-    <label>Name, Verein oder Rechnungsnummer<input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+    <SearchField label="Name, Verein oder Rechnungsnummer" value={search} onChange={(e) => setSearch(e.target.value)} />
     <label className="checkbox"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOpen(e.target.checked)} /> Nur offene Posten</label>
     {(onlyOpen ? open : invoices).filter((i) => [i.member.name, i.member.club, i.number].some((s) =>
       s.toLowerCase().includes(search.trim().toLowerCase()))).map((item) => {

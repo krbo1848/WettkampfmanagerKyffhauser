@@ -1,34 +1,42 @@
-:root {
-  color-scheme: light;
-  font: 110%/1.6 system-ui, sans-serif;
-  color: #242328;
-  background: #f5f4f2;
-}
-
-body { margin: 0; }
-main { max-width: 62rem; margin: auto; padding: 1.25rem; }
-header, nav, section { padding: clamp(1rem, 3vw, 2rem); background: white; border-radius: .6rem; }
-nav, section { margin-top: 1rem; }
-header { border-top: .4rem solid #a0192c; }
-a { color: #91182a; font-weight: 650; }
-a:focus-visible { outline: .15rem solid #91182a; outline-offset: .15rem; }
-.brand { margin: 1.25rem 0 0; font-weight: 700; }
-h1, h2, h3 { line-height: 1.2; margin-top: 0; }
-h1 { font-size: clamp(2rem, 6vw, 3rem); margin-bottom: .6rem; }
-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .5rem; }
-nav a { display: block; padding: .5rem; border: 1px solid #e4d7da; border-radius: .35rem; }
+body { margin: 0; overflow-wrap: anywhere; }
+main { max-width: 62rem; margin: auto; padding: clamp(.8rem, 3vw, 2rem); }
+header, section { padding: clamp(1rem, 3vw, 2rem); border-radius: 16px; }
+section, nav a { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--panel-shadow); }
+nav, section { margin-top: 1.2rem; scroll-margin-top: 1rem; }
+header { color: white; background: linear-gradient(90deg, #211e2a 54%, #211e2a00 80%), #211e2a url('/kyffhaeuser.svg') right 62% / 46% auto no-repeat; }
+header p { max-width: 60%; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.tools button { font: inherit; font-size: .9rem; border: 1px solid #ffffff66; background: #211e2a; color: white; border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+.portal-link, .brand { color: var(--gold); }
+a { color: var(--accent); font-weight: 650; text-underline-offset: .18rem; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.brand { margin: 1.25rem 0 .4rem; font-weight: 700; }
+h1, h2, h3 { line-height: 1.2; margin-top: 0; letter-spacing: -.025em; }
+h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-bottom: .6rem; }
+h2 { font-size: clamp(1.35rem, 3vw, 1.65rem); }
+nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+nav a { display: flex; align-items: center; gap: 12px; padding: 14px; color: var(--ink); text-decoration: none; border-radius: 14px; }
+nav a:hover { border-color: var(--accent); }
+nav a span { display: grid; place-items: center; width: 40px; height: 40px; flex: none; background: var(--tint); color: var(--accent); border-radius: 12px; }
+section > a { display: inline-block; padding-block: .6rem; }
+ol, ul { padding-left: 1.4rem; }
+li::marker { color: var(--accent); font-weight: 700; }
 li + li { margin-top: .45rem; }
 figure { margin: 1.3rem 0; }
-figure img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid #ccc9c6; border-radius: .35rem; box-sizing: border-box; }
-figcaption { margin-top: .45rem; font-size: .9rem; }
-.hint { background: #fbf3e5; border-left: .25rem solid #a76e22; padding: .65rem 1rem; }
+figure img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; box-sizing: border-box; }
+figcaption { margin-top: .45rem; font-size: .92rem; color: var(--muted); }
+.hint { background: var(--warning-bg); color: var(--warning); border-left: 4px solid var(--gold-line); border-radius: 10px; padding: .65rem 1rem; }
 .print-tip, .portal-link { font-size: .93rem; }
-section { scroll-margin-top: 1rem; }
+@media screen and (max-width: 720px) {
+  header { background: #211e2a; }
+  header p { max-width: none; }
+  nav a { padding: 10px; }
+}
 
 @media print {
-  :root { background: white; font-size: 11pt; }
-  main, header, nav, section { max-width: none; padding: 0; }
-  nav, .portal-link, .print-tip { display: none; }
+  :root { background: white; font-size: 11pt; line-height: 1.4; }
+  main, header, header p, .brand, section { max-width: none; padding: 0; background: none; color: black; border: 0; box-shadow: none; }
+  nav, .tools, .print-tip, section > a { display: none; }
   h2, h3 { break-after: avoid; }
   figure { break-inside: avoid; }
   figure img { max-height: 11cm; }

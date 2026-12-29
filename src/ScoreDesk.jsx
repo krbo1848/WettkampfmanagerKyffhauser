@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChartColumn, ScanLine } from 'lucide-react';
+import { SectionTitle } from './PortalUI';
 import { formatTime } from './demo';
 import { DeviceImport } from './DeviceImport';
 import { complete, decisions, duplicateTargets, finished, formatRings, maxBlock, needsReason, programLabel, shotSeries, sum, validScore } from './scoring';
@@ -26,13 +28,14 @@ export function ScoreOverview({ rows, open }) {
     groups.get(r.discipline.id).push(r);
   }
   return <>
-    <h2>Auswertung · {missing.length} von {rows.length} Starts offen</h2>
-    <div className="table-scroll"><table><thead><tr>
+    <SectionTitle icon={ChartColumn}>Auswertung · {missing.length} von {rows.length} Starts offen</SectionTitle>
+    {!!rows.length && <progress className="progress" value={rows.length - missing.length} max={rows.length} aria-label="Bearbeitete Starts" />}
+    <div className="table-scroll entry-table"><table><thead><tr>
       {['Disziplin', 'Starts', 'Erfasst', 'Nicht angetreten', 'Abbruch / Disq.', 'Offen'].map((s) => <th key={s}>{s}</th>)}
     </tr></thead><tbody>{[...groups.values()].map((group) => <tr key={group[0].discipline.id}>
-      <td>{group[0].discipline.name}</td><td>{group.length}</td><td>{group.filter(complete).length}</td>
-      <td>{group.filter((r) => r.absent).length}</td><td>{group.filter((r) => r.decision && finished(r)).length}</td>
-      <td>{group.filter((r) => !finished(r)).length}</td>
+      <td><strong>{group[0].discipline.name}</strong></td><td data-label="Starts">{group.length}</td><td data-label="Erfasst">{group.filter(complete).length}</td>
+      <td data-label="Nicht angetreten">{group.filter((r) => r.absent).length}</td><td data-label="Abbruch / Disq.">{group.filter((r) => r.decision && finished(r)).length}</td>
+      <td data-label="Offen">{group.filter((r) => !finished(r)).length}</td>
     </tr>)}</tbody></table></div>
     {[[questions, 'Rückfragen'], [missing, 'Fehlende Ergebnisse']].map(([list, label]) => <details className="office-row" key={label}>
       <summary>{label} ({list.length})</summary>
@@ -110,7 +113,7 @@ export function ScoreDesk({ demo, rows, command, offline }) {
 
   return <>
     <section className="panel spaced">
-      <h2>Startkarte scannen</h2>
+      <SectionTitle icon={ScanLine}>Startkarte scannen</SectionTitle>
       <form onSubmit={(e) => { e.preventDefault(); open(find(text.padStart(6, '0'))); }}>
         <div className="fields"><label>Startnummer oder Name
           <input autoFocus data-scan ref={scan} className="score-number" autoComplete="off" placeholder="z. B. 000123"

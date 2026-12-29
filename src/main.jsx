@@ -5,13 +5,14 @@ import QRCode from 'qrcode';
 import {
   ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
   Archive as ArchiveIcon, CircleHelp, Flag, LayoutDashboard, ListChecks, Moon, Printer, Sun, Trophy,
-  ChevronDown, Eye, LogOut, Pencil, Plus, Search, Target, UsersRound,
+  ChevronDown, Eye, LogOut, Pencil, Plus, Target, UsersRound, MessageCircleQuestion, Inbox,
 } from 'lucide-react';
 import {
   bookingError, classAgeLabel, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
   durationFor, occupiedLanes, rangeKey, registrationPeriod, resolveEntry, startOutage, startTiming, statusLabels, timeConflict, weaponKey,
 } from './demo';
 import { matchesDiscipline, matchesSearch } from './search';
+import { SearchField, SectionTitle } from './PortalUI';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
 import { AuditLog, Calendar, CardPrint, ClubReports, EventArchive, EventDocuments, InvoiceSequence, KingInterest,
@@ -127,10 +128,8 @@ function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
       {demo.configurationLocked && <small className="admin-lock">{demo.configurationLockReason}</small>}
     </section>
     <div className="admin-settings">
-      <label className="quick-search"><Search size={20} aria-hidden />
-        <input type="search" aria-label="Einstellung suchen" placeholder="Einstellung suchen, z. B. Startgeld" value={query}
-          onChange={(e) => setQuery(e.target.value)} />
-      </label>
+      <SearchField label="Einstellung suchen" hideLabel placeholder="Einstellung suchen, z. B. Startgeld"
+        value={query} onChange={(e) => setQuery(e.target.value)} />
       {query.trim() ? <div className="panel">
         {!matches.length && <p role="status">Keine passende Einstellung gefunden.</p>}
         {links(matches)}
@@ -283,7 +282,7 @@ function MemberHome({ demo, selectDay, page, navigate }) {
         {mine.slice(1).map((day) => <DayCard key={day.id} day={day} selectDay={selectDay} />)}
       </details>}
     </section> : <section className="panel first-task">
-      <h2>{open.length ? 'Wo möchtest du teilnehmen?' : 'Keine offene Anmeldung'}</h2>
+      <SectionTitle icon={Target}>{open.length ? 'Wo möchtest du teilnehmen?' : 'Keine offene Anmeldung'}</SectionTitle>
       {open.length ? open.map((group) => <div key={group.id} className="open-event">
         <div><strong>{group.name}</strong>
           <div>{[...new Set(group.days.map((d) => d.place))].join(' · ')} · {group.days.length === 1
@@ -295,8 +294,8 @@ function MemberHome({ demo, selectDay, page, navigate }) {
       </div>) : <p>Laufende Termine stehen unter Wettkämpfe. Abgeschlossene Termine findest du im Archiv.</p>}
     </section>}
     <div className="home-actions">
-      <button className="secondary" onClick={() => navigate('calendar')}><CalendarDays />Alle Wettkämpfe</button>
-      <button className="secondary" onClick={() => navigate('published')}><Trophy />Ergebnisse ansehen</button>
+      <button onClick={() => navigate('calendar')}><span className="icon-tile"><CalendarDays /></span>Alle Wettkämpfe<ChevronRight /></button>
+      <button onClick={() => navigate('published')}><span className="icon-tile"><Trophy /></span>Ergebnisse ansehen<ChevronRight /></button>
     </div>
     {!!demo.archive.length && <Archive demo={demo} />}
   </div>;
@@ -470,7 +469,7 @@ function Registration({ demo: portal, member, command, navigate }) {
 
   return (
     <>
-      <div className="registration-title"><strong>{championship?.name ?? config.event.title}</strong>
+      <div className="registration-title"><h1>{championship?.name ?? config.event.title}</h1>
         {(step === 3 || (days.length === 1 && step !== 2)) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
       {days.map((d) => <React.Fragment key={d.eventId}><RuleNotes demo={d} />
         <PlanNotices demo={d} entries={reg(d).entries} />
@@ -493,13 +492,12 @@ function Registration({ demo: portal, member, command, navigate }) {
       {!review && (
         <section className="panel spaced">
           {step === 1 && <>
-            <h2>Was möchtest du schießen?</h2>
+            <SectionTitle icon={Target}>Was möchtest du schießen?</SectionTitle>
             <p>{portal.requireLmQualification ? 'Du kannst nur Disziplinen auswählen, für die du ein gültiges LM-Ergebnis hast und qualifiziert bist.' :
               portal.requireParticipation ? 'Du kannst Disziplinen mit bestätigtem Vorwettkampf-Nachweis auswählen.' :
               'Wähle eine Disziplin. Weitere kannst du danach hinzufügen.'}</p>
-            {(selectable.length > 4 || query) && <label className="quick-search">Disziplin suchen
-              <input type="search" value={query} placeholder="Name oder Kürzel, z. B. LG" onChange={(e) => setQuery(e.target.value)} />
-            </label>}
+            {(selectable.length > 4 || query) && <SearchField label="Disziplin suchen" value={query}
+              placeholder="Name oder Kürzel, z. B. LG" onChange={(e) => setQuery(e.target.value)} />}
             {!!selectable.length && !filtered.length && <p role="status">Keine passende Disziplin.
               <button className="text-button" onClick={() => setQuery('')}>Alle anzeigen</button></p>}
             <div className="discipline-list">{filtered.map(({ id, name }) => {
@@ -510,7 +508,8 @@ function Registration({ demo: portal, member, command, navigate }) {
                 if (selectedId !== id) { setWeaponChoice(''); setNewCode(''); setTeamRequested(false); }
                 setDayId(first.eventId); setDisciplineId(id); clearTime(); go(2);
               }}>
-                 <span className="discipline-row-heading"><strong>{name}</strong><strong>{formatFee(q.fee)}</strong></span>
+                 <span className="discipline-row-heading"><strong>{name}</strong><strong>{formatFee(q.fee)}</strong>
+                   {q.passed && <ChevronRight size={19} aria-hidden />}</span>
                  <span>{first.eligibleClasses[id]} · {choices.length === 1 ? formatDate(first.config.event.date) : `${choices.length} Termine`} · {programLabel(q.program)}</span>
                 {(q.minimum > 0 || q.score != null) && <span>{q.proof}{q.score != null && `: ${formatRings(q.score, q.program)} Ringe`}
                   {q.minimum > 0 && ` · Einzellimit ${formatRings(q.minimum, q.program)}`}</span>}
@@ -698,10 +697,10 @@ function ClubReview({ demo, review, command, selectDay }) {
   const pending = people.filter((m) => m.reg?.status === 'submitted');
   const ready = pending.filter((m) => !issues[m.number]);
   const tabs = {
-    pending: ['Neue Anmeldungen', pending],
-    teams: ['Mannschaften', people.filter((m) => m.reg?.entries.some((e) => e.teamRequested || e.team))],
-    questions: ['Rückfragen', people.filter((m) => questions[m.number])],
-    confirmed: ['Bestätigt', people.filter((m) => ['confirmed', 'released'].includes(m.reg?.status))],
+    pending: ['Neue Anmeldungen', pending, Inbox],
+    teams: ['Mannschaften', people.filter((m) => m.reg?.entries.some((e) => e.teamRequested || e.team)), UsersRound],
+    questions: ['Rückfragen', people.filter((m) => questions[m.number]), MessageCircleQuestion],
+    confirmed: ['Bestätigt', people.filter((m) => ['confirmed', 'released'].includes(m.reg?.status)), CheckCircle2],
   };
   const [view, setView] = useState(() => {
     if (pending.length) return 'pending';
@@ -720,8 +719,10 @@ function ClubReview({ demo, review, command, selectDay }) {
         <button key={d.id} className="text-button" onClick={() => selectDay(d.id, 'review')}>
           {formatDate(d.date)} · {d.place}: {d.pending} zu prüfen · {d.questions} Rückfragen →</button>)}
     <div className="club-tasks spaced">
-      {Object.entries(tabs).map(([id, [label, rows]]) => <button key={id} aria-pressed={view === id}
-        onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{id === 'teams' ? roster.length : rows.length}</strong>{label}</button>)}
+      {Object.entries(tabs).map(([id, [label, rows, Icon]]) => <button key={id} aria-pressed={view === id}
+        onClick={() => { setView(id); setNotice(''); setAsking(null); }}>
+        <Icon size={21} aria-hidden /><strong>{id === 'teams' ? roster.length : rows.length}</strong><span>{label}</span>
+      </button>)}
     </div>
     <section className="panel spaced">
       <h2>{tabs[view][0]}</h2>
@@ -868,12 +869,12 @@ function Review({ demo, release, navigate, command }) {
       <PageHeading section="LANDESSCHIESSWART" title="Meine Aufgaben" description={demo.config.event.title} />
       <RuleNotes demo={demo} />
       <section className="panel spaced">
-        <h2>{demo.closed ? 'Wettkampftag' : 'Startplan prüfen'}</h2>
+        <SectionTitle icon={ListChecks}>{demo.closed ? 'Wettkampftag' : 'Startplan prüfen'}</SectionTitle>
         <p role="status">{advice}</p>
         {!demo.closed && <p>Offene Anmeldungen: {pending} · Bestätigte Starts: {count}</p>}
         {teamProblems.map((message) => <p className="notice" key={message}>{message}</p>)}
         <div className="panel-actions">
-          <button className="button" onClick={() => navigate('office')}>Standbelegung ansehen</button>
+          <button className={ready || progress ? 'secondary' : 'button'} onClick={() => navigate('office')}>Standbelegung ansehen</button>
           {ready && <button className="button" onClick={async () => {
             if (window.confirm(`${count} Starts am ${formatDate(demo.config.event.date)} freigeben? Die Anmeldung endet. Startkarten und Rechnungen werden erstellt.`)) await release();
           }}>Startplan freigeben</button>}
@@ -885,8 +886,8 @@ function Review({ demo, release, navigate, command }) {
       <StartContact demo={demo} command={command} />
       {!demo.archived && <Lineups lineups={demo.lineups} command={command} />}
       {submittedMembers.length > 0 && <section className="panel spaced">
-        <h2>Anmeldungen nach Verein</h2>
-        <div className="fields"><label>Name oder Verein suchen<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label></div>
+        <SectionTitle icon={UsersRound}>Anmeldungen nach Verein</SectionTitle>
+        <SearchField label="Name oder Verein suchen" value={filter} onChange={(e) => setFilter(e.target.value)} />
         {['submitted', 'confirmed', 'released'].map((status) => {
           const people = submittedMembers.filter((m) => demo.registrations[m.number].status === status &&
             `${m.name} ${m.club}`.toLowerCase().includes(filter.toLowerCase())).sort((a,b) => a.club.localeCompare(b.club, 'de'));
@@ -961,9 +962,9 @@ function Schedule({ demo, member, registration, invoice }) {
       {released && (
         <section className="panel print-panel">
           <div className="section-heading print-controls">
-            <div className="document-tabs" aria-label="Dokument wählen">
-              <button className="text-button" aria-pressed={document === 'cards'} onClick={() => setDocument('cards')}>Startkarten</button>
-               {registration.invoice && <button className="text-button" aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>}
+            <div className="config-nav" role="group" aria-label="Dokument wählen">
+              <button aria-pressed={document === 'cards'} onClick={() => setDocument('cards')}>Startkarten</button>
+               {registration.invoice && <button aria-pressed={document === 'invoice'} onClick={() => setDocument('invoice')}>Rechnung</button>}
             </div>
              {document === 'cards' ? printable.length > 0 && <CardPrint demo={demo} primary /> :
               <button className="button" onClick={() => window.print()}><Printer size={17} /> Drucken / als PDF speichern</button>}
@@ -1153,6 +1154,7 @@ function App() {
   const archivedSelection = !member && demo.events.find((day) => day.id === demo.eventId && inEventArchive(day));
   const dayPicker = !member && <label>Wettkampftag
     <span className="day-picker">
+      <CalendarDays size={20} aria-hidden />
       <span aria-hidden="true">{demo.unpublished && 'Entwurf · '}{formatDate(demo.config.event.date)} · {demo.config.event.title}{archivedSelection && ' · Archiv'}</span>
       <ChevronDown size={18} aria-hidden />
       <select aria-label="Wettkampftag" disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
@@ -1210,14 +1212,16 @@ function App() {
         </div></header>
         <main className="content" tabIndex={-1} key={`${demo.eventId}-${session.number}-${session.role}`}>
           {member && currentPage !== 'registration' && <RuleNotes demo={demo} entries={demo.registrations[member.number]?.entries ?? []} />}
-           {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>
+           <div className="context-bar">
+           {currentPage !== home && !memberHome && <button className="text-button" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>
              ← Zurück {canConfigure ? 'zur Verwaltung' : canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
-           {!memberHome && !adminHome && !globalSettings && !['archive', 'calendar'].includes(currentPage) && <div className="event-switch spaced">
+           {!memberHome && !adminHome && !globalSettings && !['archive', 'calendar'].includes(currentPage) && <div className="event-switch">
              {dayPicker}
              {!isAdminPage && demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
               {!isAdminPage && registrationPeriod(demo.config.event) && <small>{registrationPeriod(demo.config.event)}</small>}
            </div>}
-          {connection}
+           </div>
+           {connection}
           {busy && <p className="busy" role="status">Bitte warten …</p>}
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
           <Suspense fallback={<p role="status">Bereich wird geladen …</p>}>
