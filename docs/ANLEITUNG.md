@@ -1,5 +1,7 @@
 # Am Wettkampf teilnehmen
 
+Das Menü ist am Rechner links und am Handy unten. **Hilfe** und **Abmelden** stehen oben rechts. In der Demo findest du unter **Weitere Zugänge und Wettkampfbüro** weitere Mitglieder sowie die Testkonten für Kontrolle, Standaufsicht, Auswertung und Kasse.
+
 ## Ich möchte mich anmelden
 
 1. Öffne das Wettkampfportal. Wähle im Echtbetrieb beim ersten Besuch **Konto aktivieren**. Gib Mitgliedsnummer, Geburtsdatum und deine E-Mail-Adresse ein. Für den 15. März 1951 tippst du **15031951**.

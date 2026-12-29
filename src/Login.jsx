@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleUserRound, ClipboardCheck, SlidersHorizontal, UsersRound } from 'lucide-react';
 
 function BirthInput() {
   const [birth, setBirth] = useState('');
@@ -118,33 +118,52 @@ export function MailLogin({ submit, busy, clearError, children }) {
   </section>;
 }
 
-export default function Login({ onLogin, demoLogins, busy, children }) {
-  const groups = [
-    { title: 'Mitglieder', accounts: demoLogins?.filter(({ role }) => role === 'member') },
-    { title: 'Organisation und Wettkampftag', accounts: demoLogins?.filter(({ role }) => role !== 'member') },
-  ];
-  return <section className="panel">
-    <div className="section-heading"><h1>Anmelden</h1>{children}</div>
-    {demoLogins?.length > 0 && <section className="demo-logins" aria-labelledby="demo-login-heading">
-      <h2 id="demo-login-heading">Testzugänge</h2>
-      <p>Wähle ein Konto aus. Du bist sofort angemeldet.</p>
-      {groups.filter(({ accounts }) => accounts.length).map(({ title, accounts }) => <div key={title}>
-        <h3>{title}</h3>
-        <div className="demo-login-grid">
-          {accounts.map(({ number, birthDate, name }) => <button key={number} type="button" className="secondary" disabled={busy}
-            onClick={() => onLogin({ number, birthDate })}>{name} · {number}</button>)}
-        </div>
-      </div>)}
-    </section>}
-    {busy && <p className="busy" role="status">Anmeldung läuft …</p>}
-    <form onSubmit={(event) => { event.preventDefault(); onLogin(formValues(event)); }}>
+const demoRoles = [
+  ['member', CircleUserRound, 'Zum Wettkampf anmelden'],
+  ['club', UsersRound, 'Meldungen prüfen'],
+  ['state', ClipboardCheck, 'Startplan freigeben'],
+  ['admin', SlidersHorizontal, 'Wettkämpfe einrichten'],
+];
+
+export default function Login({ onLogin, demoLogins = [], busy, children }) {
+  const primary = demoRoles.map(([role]) => demoLogins.find((account) => account.role === role));
+  const more = demoLogins.filter((account) => !primary.includes(account));
+  const form = <form onSubmit={(event) => { event.preventDefault(); onLogin(formValues(event)); }}>
       <p>Gib deine Mitgliedsnummer und dein Geburtsdatum ein.</p>
       <div className="fields">
         <label>Mitgliedsnummer<input name="number" inputMode="numeric" autoComplete="username" required /></label>
         <BirthInput />
       </div>
       <button className="button" disabled={busy}>Anmelden <ArrowRight size={17} /></button>
-    </form>
-    <p className="spaced"><a href="/hilfe/#anmeldung" target="_blank" rel="noopener">Hilfe zur Anmeldung und Handbuch</a></p>
+    </form>;
+  return <section className="panel">
+    <div className="section-heading"><h1>{demoLogins.length ? 'Testzugänge' : 'Anmelden'}</h1>{children}</div>
+    {demoLogins.length ? <>
+      <p>Welche Aufgabe möchtest du testen?</p>
+      <div className="demo-logins">
+        {primary.map((account, i) => {
+          if (!account) return null;
+          const [role, Icon, description] = demoRoles[i];
+          const { name, number, birthDate } = account;
+          const title = role === 'member' ? 'Mitglied' : name;
+          return <button key={number} type="button" disabled={busy} aria-label={`${role === 'member' ? 'Mitglied · ' : ''}${name} · ${number} – ${description}`}
+            onClick={() => onLogin({ number, birthDate })}>
+            <span className="icon-tile"><Icon size={23} /></span>
+            <span><strong>{title}</strong><small>{description}</small></span>
+            <ChevronRight size={19} />
+          </button>;
+        })}
+      </div>
+      {!!more.length && <details className="login-more">
+        <summary>Weitere Zugänge und Wettkampfbüro</summary>
+        <div className="demo-login-grid">
+          {more.map(({ number, birthDate, name }) => <button key={number} type="button" disabled={busy}
+            onClick={() => onLogin({ number, birthDate })}>{name} · {number}</button>)}
+        </div>
+      </details>}
+      <details className="login-more"><summary>Mit Mitgliedsnummer anmelden</summary>{form}</details>
+    </> : form}
+    {busy && <p className="busy" role="status">Anmeldung läuft …</p>}
+    <a href="/hilfe/#anmeldung" target="_blank" rel="noopener">Hilfe zur Anmeldung und Handbuch</a>
   </section>;
 }

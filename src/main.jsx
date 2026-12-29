@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import {
   ArrowRight, CalendarDays, ChevronRight, ClipboardList, CheckCircle2, Clock3, MapPin, FileText,
   Archive as ArchiveIcon, CircleHelp, Flag, LayoutDashboard, ListChecks, Moon, Printer, Sun, Trophy,
+  ChevronDown, Eye, LogOut, Pencil, Plus, Search, Target, UsersRound,
 } from 'lucide-react';
 import {
   bookingError, classAgeLabel, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
@@ -80,7 +81,7 @@ function sharedSchedule(demo) {
 function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
   const [query, setQuery] = useState('');
   const groups = [
-    { id: 'plan', title: 'Termin und Standplanung', info: 'Ort, Stände, Startzeiten, Fristen', items: [
+    { id: 'plan', icon: CalendarDays, title: 'Termin und Standplanung', info: 'Ort, Stände, Startzeiten, Fristen', items: [
       ['eventSettings', 'Titel, Ort und Datum', 'Termin Wettkampftag Name Austragungsort Nachtrag'],
       ['rangeSettings', 'Stände und Sperrzeiten', 'Standbereich Standnummer Pause'],
       ['timeSettings', 'Start- und Kontrollzeiten', 'Startzeiten Puffer Wegezeit Waffenkontrolle'],
@@ -88,17 +89,17 @@ function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
       ['schedule', 'Startplan ansehen', 'Standplan Durchgänge'],
       ['office', 'Stand- oder Tagesausfall melden', 'Absage Ersatz Sperrung Warteliste Umplanung'],
     ] },
-    { id: 'rules', title: 'Disziplinen und Regeln', info: 'Klassen, Programme, Startgelder, Nachweise', items: [
+    { id: 'rules', icon: Target, title: 'Disziplinen und Regeln', info: 'Klassen, Startgelder, Nachweise', items: [
       ['disciplineSettings', 'Disziplinen und Klassen', 'Startgeld Preis Gebühr Wertungsklasse Programm Dauer Regeln'],
       ['qualificationSettings', 'Qualifikation, Sonderfreigaben und Königsschießen', 'Nachweis Vorwettkampf Ringlimit'],
     ] },
-    { id: 'documents', title: 'Unterlagen und Abrechnung', info: 'Ausschreibung, Kontakt, Urkunden, Rechnungen', items: [
+    { id: 'documents', icon: FileText, title: 'Unterlagen und Abrechnung', info: 'Ausschreibung, Urkunden, Rechnungen', items: [
       ['documentSettings', 'Ausschreibung, Kontakt und Archiv', 'PDF Unterlagen Rückfragen'],
       ['awardSettings', 'Urkunden gestalten', 'Logo Unterschrift Stempel'],
       ['billingSettings', 'Rechnung und Überweisung', 'Abrechnung IBAN Bankverbindung Zahlungsziel Steuer'],
       ['invoiceSettings', 'Rechnungsnummern'],
     ] },
-    { id: 'organization', title: 'Mitglieder und Organisation', info: 'Verbände, Zugänge, Geräte, Protokoll', items: [
+    { id: 'organization', icon: UsersRound, title: 'Mitglieder und Organisation', info: 'Verbände, Zugänge, Geräte, Protokoll', items: [
       ['members', 'Mitglieder, Verbände und Zugänge', 'Import CSV Rollen Verein Kameradschaft Austritt'],
       ...(demo.mailLogin ? [['accountSettings', 'Kontoaktivierungen und E-Mail-Ausgang']] : []),
       ['deviceSettings', 'Geräteliste'],
@@ -112,37 +113,42 @@ function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
       <strong>{name}</strong><ChevronRight size={18} aria-hidden />
     </button>
   </li>)}</ul>;
-  return <>
-    <div className="page-heading"><h1>Verwaltung</h1></div>
+  return <div className="admin-home">
+    <div className="page-heading">
+      <h1>Verwaltung</h1>
+      <button type="button" className="button" onClick={() => navigate('calendar')}><Plus size={20} />Wettkampf anlegen</button>
+    </div>
     <section className="panel admin-context" aria-label="Wettkampftag und Schnellzugriff">
       {dayPicker}
+      <button type="button" className="secondary" onClick={() => navigate('configuration')}>
+        {demo.configurationLocked ? <Eye size={19} /> : <Pencil size={18} />}
+        {demo.configurationLocked ? 'Wettkampf ansehen' : 'Wettkampf bearbeiten'}
+      </button>
       {demo.configurationLocked && <small className="admin-lock">{demo.configurationLockReason}</small>}
-      <div className="admin-actions">
-        <button type="button" className="button" onClick={() => navigate('calendar')}>Wettkampf anlegen</button>
-        <button type="button" className="secondary" onClick={() => navigate('configuration')}>
-          {demo.configurationLocked ? 'Wettkampf ansehen' : 'Wettkampf bearbeiten'}
-        </button>
-      </div>
     </section>
     <div className="admin-settings">
-      <label className="quick-search">Einstellung suchen
-        <input type="search" placeholder="z. B. Startgeld, Meldeschluss oder Urkunde" value={query}
+      <label className="quick-search"><Search size={20} aria-hidden />
+        <input type="search" aria-label="Einstellung suchen" placeholder="Einstellung suchen, z. B. Startgeld" value={query}
           onChange={(e) => setQuery(e.target.value)} />
       </label>
       {query.trim() ? <div className="panel">
         {!matches.length && <p role="status">Keine passende Einstellung gefunden.</p>}
         {links(matches)}
         <button type="button" onClick={() => setQuery('')}>Alle Bereiche anzeigen</button>
-      </div> : groups.map(({ id, title, info, items }) => <details key={id} open={area === id}>
+      </div> : groups.map(({ id, icon: Icon, title, info, items }) => <details key={id} open={area === id}>
       <summary onClick={(event) => {
         event.preventDefault();
         setArea(area === id ? '' : id);
-      }}><strong>{title}</strong><small>{info}</small></summary>
+      }}>
+        <span className="icon-tile"><Icon size={23} aria-hidden /></span>
+        <span><strong>{title}</strong><small>{info}</small></span>
+        <ChevronDown size={20} aria-hidden />
+      </summary>
       {links(items)}
     </details>)}
       <a href="/hilfe/#verwaltung" target="_blank" rel="noopener">Anleitung zur Verwaltung mit Bildern</a>
     </div>
-  </>;
+  </div>;
 }
 
 function PageHeading({ section, title, description, children }) {
@@ -985,9 +991,10 @@ function ThemeSwitch() {
     setDark(!dark);
     try { localStorage.setItem('kyff-theme', theme); } catch { /* Session-only when storage is disabled. */ }
   }
-  return <button type="button" className="theme-switch" onClick={toggle}>
+  const label = dark ? 'Hellmodus' : 'Dunkelmodus';
+  return <button type="button" className="theme-switch" onClick={toggle} title={label} aria-label={label}>
     {dark ? <Sun aria-hidden size={20} /> : <Moon aria-hidden size={20} />}
-    {dark ? 'Hellmodus' : 'Dunkelmodus'}
+    <span>{dark ? 'Hell' : 'Dunkel'}</span>
   </button>;
 }
 
@@ -1104,12 +1111,14 @@ function App() {
   const session = demo.session;
   if (!session) return <main className="welcome">
     <div className="welcome-brand"><Tower className="brand-mark" /><div>Kyffhäuser<strong>Wettkampfportal</strong></div></div>
+    <div className="login-content">
     {connection}
     {error && <p className="error" role="alert">{error}</p>}
     {demo.mailLogin
       ? <MailLogin submit={signIn} busy={busy} clearError={() => setError('')}><ThemeSwitch /></MailLogin>
       : <Login onLogin={(credentials) => signIn('/login', credentials)} demoLogins={demo.demoLogins} busy={busy}><ThemeSwitch /></Login>}
     {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
+    </div>
   </main>;
   const member = session?.role === 'member' ? demo.members[0] : null;
   const registration = demo.registrations[member?.number] ?? emptyRegistration;
@@ -1142,14 +1151,20 @@ function App() {
   const globalSettings = canConfigure && ['members', 'accountSettings', 'deviceSettings', 'invoiceSettings', 'audit'].includes(currentPage);
   const activeGroups = !member && championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   const archivedSelection = !member && demo.events.find((day) => day.id === demo.eventId && inEventArchive(day));
-  const dayPicker = !member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+  const dayPicker = !member && <label>Wettkampftag
+    <span className="day-picker">
+      <span aria-hidden="true">{demo.unpublished && 'Entwurf · '}{formatDate(demo.config.event.date)} · {demo.config.event.title}{archivedSelection && ' · Archiv'}</span>
+      <ChevronDown size={18} aria-hidden />
+      <select aria-label="Wettkampftag" disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
     {activeGroups.map((group) => <optgroup key={group.id} label={group.name}>
       {group.days.map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
     </optgroup>)}
     {archivedSelection && <optgroup label="Aus dem Archiv">
       <option value={archivedSelection.id}>{formatDate(archivedSelection.date)} · {archivedSelection.title}</option>
     </optgroup>}
-  </select></label>;
+      </select>
+    </span>
+  </label>;
 
   async function signIn(path, credentials) {
     const state = await command(path, credentials);
@@ -1165,9 +1180,13 @@ function App() {
         <nav aria-label="Hauptnavigation">
           <div className="nav-label">{member ? 'MEIN BEREICH' : session ? 'ORGANISATION' : 'WETTKAMPFPORTAL'}</div>
            {visibleNavigation.map(({ id, label, icon: Icon }) => {
-             const active = currentPage === id || (id === 'overview' && isAdminPage);
-             return <button key={id} aria-current={active ? 'page' : undefined} onClick={() => navigate(id)}>
-               <Icon size={19} /><span>{id === 'overview' && canConfigure ? 'Verwaltung' : label}</span>
+             const active = currentPage === id || (id === 'overview' && isAdminPage) ||
+               (member && ({ registration: 'calendar', results: 'published', schedule: 'overview', invoice: 'overview' })[currentPage] === id);
+             const title = id === 'overview' && canConfigure ? 'Verwaltung' : label;
+             const short = { office: 'Büro', review: 'Aufgaben', schedule: 'Plan' }[id];
+             return <button key={id} aria-label={title} aria-current={active ? 'page' : undefined} onClick={() => navigate(id)}>
+               <Icon size={20} /><span className={short ? 'wide-label' : undefined}>{title}</span>
+               {short && <span className="compact-label">{short}</span>}
                {active && <ChevronRight className="nav-chevron" size={16} />}
              </button>;
            })}
@@ -1176,14 +1195,16 @@ function App() {
         <div className="sidebar-footer"><Flag size={16} /><span>{demo.mailLogin ? 'Wettkampfportal' : 'Interne Projektvorschau'}</span></div>
       </aside>
       <div className="workspace">
-        <header className="topbar"><span>Wettkampfportal</span><div className="account">
+        <header className="topbar"><div className="account">
+          <span className="account-name" title={session.name}>{session.name}</span>
           {!demo.mailLogin && <span className="demo-badge"><span /> Demomodus</span>}
-          <span>{session.name}</span>
-          <ThemeSwitch />
           {session.roles?.length > 1 && <label>Meine Aufgabe <select disabled={busy} value={session.role} onChange={async (e) => {
             if (await command('/role', { role: e.target.value })) navigate('overview');
           }}>{session.roles.map((r) => <option key={r} value={r}>{roleNames[r]}</option>)}</select></label>}
-           <button className="text-button" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>Abmelden</button>
+          <ThemeSwitch />
+           <button className="logout" title="Abmelden" aria-label="Abmelden" onClick={async () => { if (await command('/logout')) navigate('overview'); }}>
+             <LogOut size={19} /><span>Abmelden</span>
+           </button>
            <PortalHelp key={`${session.number}:${session.role}`} event={demo.config.event} eventId={demo.eventId}
              page={helpPage} admin={canConfigure} request={request} />
         </div></header>
