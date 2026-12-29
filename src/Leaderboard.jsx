@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { formatDate } from './demo';
 import { formatRings, programLabel } from './scoring';
 import { download } from './Operations';
-import AwardEditor from './AwardEditor';
+
+const AwardEditor = lazy(() => import('./AwardEditor'));
 
 const stages = { internal: 'Interne Wertung', preliminary: 'Vorläufige Ergebnisse', final: 'Endgültige Ergebnisse' };
 const empty = { mine: false, kind: '', club: '', name: '', category: '', search: '' };
@@ -124,11 +125,13 @@ export function AwardTemplate({ demo, command }) {
     if (event.currentTarget.open) setOpened(true);
   }}>
     <summary>Urkunden für die Meisterschaft einrichten</summary>
-    {opened && <AwardEditor key={demo.eventId} demo={demo} command={command} />}
+    {opened && <Suspense fallback={<p role="status">Urkunden werden geladen …</p>}>
+      <AwardEditor key={demo.eventId} demo={demo} command={command} />
+    </Suspense>}
   </details>;
 }
 
-export function Results({ demo, command }) {
+export default function Results({ demo, command }) {
   const [daily, setDaily] = useState(false);
   const [filter, setFilter] = useState(empty);
   const combined = !daily && !!demo.overall;

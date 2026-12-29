@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ReviewRecord, RuleNotes } from './RuleReview';
 import { createRoot } from 'react-dom/client';
 import QRCode from 'qrcode';
@@ -10,13 +10,11 @@ import {
   bookingError, classAgeLabel, controlTime, emptyRegistration, formatDate, formatFee, formatTime,
   durationFor, occupiedLanes, rangeKey, registrationPeriod, resolveEntry, startOutage, startTiming, statusLabels, timeConflict, weaponKey,
 } from './demo';
-import Configuration from './Configuration';
+import { matchesDiscipline, matchesSearch } from './search';
 import { roleNames } from './roles';
 import Invoice from './Invoice';
 import { AuditLog, Calendar, CardPrint, ClubReports, EventArchive, EventDocuments, InvoiceSequence, KingInterest,
   Operations, ProxyForm, Qualifications, StartContact, championshipGroups, download, inEventArchive } from './Operations';
-import { Results } from './Leaderboard';
-import AwardEditor from './AwardEditor';
 import { DeviceSettings } from './DeviceImport';
 import './styles.css';
 import { programLabel, formatRings, mixedBand } from './scoring';
@@ -25,6 +23,10 @@ import Login, { MailLogin } from './Login';
 import AccountManagement from './AccountManagement';
 import PortalHelp from './PortalHelp';
 import { PlanNotices } from './StandPlanning';
+
+const Configuration = lazy(() => import('./Configuration'));
+const AwardEditor = lazy(() => import('./AwardEditor'));
+const Results = lazy(() => import('./Leaderboard'));
 
 const navigation = [
   { id: 'overview', label: 'Übersicht', icon: LayoutDashboard },
@@ -76,36 +78,43 @@ function sharedSchedule(demo) {
 }
 
 function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
+  const [query, setQuery] = useState('');
   const groups = [
     { id: 'plan', title: 'Termin und Standplanung', info: 'Ort, Stände, Startzeiten, Fristen', items: [
-      ['eventSettings', 'Titel, Ort und Datum'],
-      ['rangeSettings', 'Stände und Sperrzeiten'],
-      ['timeSettings', 'Start- und Kontrollzeiten'],
-      ['deadlineSettings', 'Melde- und Prüffristen'],
-      ['schedule', 'Startplan ansehen'],
-      ['office', 'Stand- oder Tagesausfall melden'],
+      ['eventSettings', 'Titel, Ort und Datum', 'Termin Wettkampftag Name Austragungsort Nachtrag'],
+      ['rangeSettings', 'Stände und Sperrzeiten', 'Standbereich Standnummer Pause'],
+      ['timeSettings', 'Start- und Kontrollzeiten', 'Startzeiten Puffer Wegezeit Waffenkontrolle'],
+      ['deadlineSettings', 'Melde- und Prüffristen', 'Anmeldung Anmeldezeitraum Anmeldebeginn Meldeschluss Vereinsprüfung Abgabe'],
+      ['schedule', 'Startplan ansehen', 'Standplan Durchgänge'],
+      ['office', 'Stand- oder Tagesausfall melden', 'Absage Ersatz Sperrung Warteliste Umplanung'],
     ] },
     { id: 'rules', title: 'Disziplinen und Regeln', info: 'Klassen, Programme, Startgelder, Nachweise', items: [
-      ['disciplineSettings', 'Disziplinen und Klassen'],
-      ['qualificationSettings', 'Qualifikation, Sonderfreigaben und Königsschießen'],
+      ['disciplineSettings', 'Disziplinen und Klassen', 'Startgeld Preis Gebühr Wertungsklasse Programm Dauer Regeln'],
+      ['qualificationSettings', 'Qualifikation, Sonderfreigaben und Königsschießen', 'Nachweis Vorwettkampf Ringlimit'],
     ] },
     { id: 'documents', title: 'Unterlagen und Abrechnung', info: 'Ausschreibung, Kontakt, Urkunden, Rechnungen', items: [
-      ['documentSettings', 'Ausschreibung, Kontakt und Archiv'],
-      ['awardSettings', 'Urkunden gestalten'],
-      ['billingSettings', 'Rechnung und Überweisung'],
+      ['documentSettings', 'Ausschreibung, Kontakt und Archiv', 'PDF Unterlagen Rückfragen'],
+      ['awardSettings', 'Urkunden gestalten', 'Logo Unterschrift Stempel'],
+      ['billingSettings', 'Rechnung und Überweisung', 'Abrechnung IBAN Bankverbindung Zahlungsziel Steuer'],
       ['invoiceSettings', 'Rechnungsnummern'],
     ] },
     { id: 'organization', title: 'Mitglieder und Organisation', info: 'Verbände, Zugänge, Geräte, Protokoll', items: [
-      ['members', 'Mitglieder, Verbände und Zugänge'],
+      ['members', 'Mitglieder, Verbände und Zugänge', 'Import CSV Rollen Verein Kameradschaft Austritt'],
       ...(demo.mailLogin ? [['accountSettings', 'Kontoaktivierungen und E-Mail-Ausgang']] : []),
       ['deviceSettings', 'Geräteliste'],
       ['audit', 'Änderungsprotokoll'],
     ] },
   ];
+  const matches = groups.flatMap(({ items }) => items).filter(([, name, keywords = '']) =>
+    matchesSearch(`${name} ${keywords}`, query));
+  const links = (items) => <ul>{items.map(([target, name]) => <li key={target}>
+    <button type="button" onClick={() => navigate(target)}>
+      <strong>{name}</strong><ChevronRight size={18} aria-hidden />
+    </button>
+  </li>)}</ul>;
   return <>
     <div className="page-heading"><h1>Verwaltung</h1></div>
     <section className="panel admin-context" aria-label="Wettkampftag und Schnellzugriff">
-      <p>Wähle hier den Tag, den du bearbeiten möchtest. Für eine neue Meisterschaft oder einen zusätzlichen Tag wähle <strong>Wettkampf anlegen</strong>.</p>
       {dayPicker}
       {demo.configurationLocked && <small className="admin-lock">{demo.configurationLockReason}</small>}
       <div className="admin-actions">
@@ -115,26 +124,24 @@ function AdminHome({ demo, navigate, dayPicker, area, setArea }) {
         </button>
       </div>
     </section>
-    <details className="panel spaced task-help">
-      <summary>Wo finde ich welche Einstellung?</summary>
-      <ul>
-        <li><strong>Anmeldezeitraum:</strong> Termin und Standplanung → Melde- und Prüffristen.</li>
-        <li><strong>Wertungsklassen und Startgeld:</strong> Disziplinen und Regeln → Disziplinen und Klassen.</li>
-        <li><strong>Ausschreibung:</strong> Unterlagen und Abrechnung → Ausschreibung, Kontakt und Archiv.</li>
-      </ul>
-      <a href="/hilfe/#verwaltung" target="_blank" rel="noopener">Anleitung zur Verwaltung mit Bildern</a>
-    </details>
-    <div className="admin-settings">{groups.map(({ id, title, info, items }) => <details key={id} open={area === id}>
+    <div className="admin-settings">
+      <label className="quick-search">Einstellung suchen
+        <input type="search" placeholder="z. B. Startgeld, Meldeschluss oder Urkunde" value={query}
+          onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      {query.trim() ? <div className="panel">
+        {!matches.length && <p role="status">Keine passende Einstellung gefunden.</p>}
+        {links(matches)}
+        <button type="button" onClick={() => setQuery('')}>Alle Bereiche anzeigen</button>
+      </div> : groups.map(({ id, title, info, items }) => <details key={id} open={area === id}>
       <summary onClick={(event) => {
         event.preventDefault();
         setArea(area === id ? '' : id);
       }}><strong>{title}</strong><small>{info}</small></summary>
-      <ul>{items.map(([target, name]) => <li key={target}>
-        <button type="button" onClick={() => navigate(target)}>
-          <strong>{name}</strong><ChevronRight size={18} aria-hidden />
-        </button>
-      </li>)}</ul>
-    </details>)}</div>
+      {links(items)}
+    </details>)}
+      <a href="/hilfe/#verwaltung" target="_blank" rel="noopener">Anleitung zur Verwaltung mit Bildern</a>
+    </div>
   </>;
 }
 
@@ -254,13 +261,11 @@ function MemberHome({ demo, selectDay, page, navigate }) {
     .map((day) => !day.closed && !day.status && sessionStorage.getItem(selectionKey(demo.session.number, day.id))
     ? { ...day, status: 'draft', unfinished: true } : day).sort((a, b) => a.date.localeCompare(b.date));
   const mine = days.filter((d) => d.status && !d.archived && !(d.closed && d.status === 'draft'));
-  const open = days.filter((d) => !d.status && !d.closed);
+  const open = championshipGroups({ ...demo, events: days.filter((d) => !d.status && !d.closed) });
   const results = page === 'published';
   const home = page === 'overview';
   const priority = (day) => day.question ? 0 : day.status === 'draft' ? 1 : day.id === demo.eventId ? 2 : day.publication === 'final' ? 4 : 3;
   const next = mine.sort((a, b) => priority(a) - priority(b))[0];
-  const groups = results ? [['Ergebnisse', days.filter((d) => d.publication).reverse()]]
-    : championshipGroups({ ...demo, events: days }).map((group) => [group.name, group.days]);
   if (home) return <div className="member-home">
     <h1>Hallo, {demo.session.name}!</h1>
     <p>{demo.session.club}</p>
@@ -272,15 +277,25 @@ function MemberHome({ demo, selectDay, page, navigate }) {
         {mine.slice(1).map((day) => <DayCard key={day.id} day={day} selectDay={selectDay} />)}
       </details>}
     </section> : <section className="panel first-task">
-      <h2>{open.length ? 'Du möchtest teilnehmen?' : 'Keine offene Anmeldung'}</h2>
-      <p>{open.length ? 'Wähle zuerst die Meisterschaft. Danach helfen wir dir bei jedem Schritt.' : 'Laufende Termine stehen unter Wettkämpfe. Abgeschlossene Termine findest du im Archiv.'}</p>
+      <h2>{open.length ? 'Wo möchtest du teilnehmen?' : 'Keine offene Anmeldung'}</h2>
+      {open.length ? open.map((group) => <div key={group.id} className="open-event">
+        <div><strong>{group.name}</strong>
+          <div>{[...new Set(group.days.map((d) => d.place))].join(' · ')} · {group.days.length === 1
+            ? formatDate(group.days[0].date) : `${group.days.length} Termine`}</div>
+        </div>
+        <button className="button" onClick={() => selectDay(group.days[0].id, 'registration')}>
+          Jetzt teilnehmen <ArrowRight size={20} />
+        </button>
+      </div>) : <p>Laufende Termine stehen unter Wettkämpfe. Abgeschlossene Termine findest du im Archiv.</p>}
     </section>}
     <div className="home-actions">
-      <button className={next ? 'secondary' : 'button'} onClick={() => navigate('calendar')}><CalendarDays />{open.length ? 'Wettkampf auswählen' : 'Alle Wettkämpfe'}</button>
+      <button className="secondary" onClick={() => navigate('calendar')}><CalendarDays />Alle Wettkämpfe</button>
       <button className="secondary" onClick={() => navigate('published')}><Trophy />Ergebnisse ansehen</button>
     </div>
-    <Archive demo={demo} />
+    {!!demo.archive.length && <Archive demo={demo} />}
   </div>;
+  const groups = results ? [['Ergebnisse', days.filter((d) => d.publication).reverse()]]
+    : championshipGroups({ ...demo, events: days }).map((group) => [group.name, group.days]);
   return <div className="member-home">
     <h1>{results ? 'Ergebnisse' : 'Wähle deine Meisterschaft'}</h1>
     {results && <Archive demo={demo} />}
@@ -338,6 +353,8 @@ function Registration({ demo: portal, member, command, navigate }) {
   const qualificationRequired = portal.requireLmQualification || portal.requireParticipation;
   const selectable = qualificationRequired ? available.filter(({ id }) =>
     days.some((day) => day.qualifications[id]?.passed)) : available;
+  const [query, setQuery] = useState('');
+  const filtered = query.trim() ? selectable.filter((item) => matchesDiscipline(item, query)) : selectable;
   const [editVersion, setEditVersion] = useState(saved?.editVersion);
   const [custom, setCustom] = useState(false);
   const original = rows.find((r) => r.startNumber === editing);
@@ -448,7 +465,7 @@ function Registration({ demo: portal, member, command, navigate }) {
   return (
     <>
       <div className="registration-title"><strong>{championship?.name ?? config.event.title}</strong>
-        {(step === 3 || days.length === 1) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
+        {(step === 3 || (days.length === 1 && step !== 2)) && <p>{longDate(config.event.date)} · {config.event.place}</p>}</div>
       {days.map((d) => <React.Fragment key={d.eventId}><RuleNotes demo={d} />
         <PlanNotices demo={d} entries={reg(d).entries} />
       </React.Fragment>)}
@@ -474,7 +491,12 @@ function Registration({ demo: portal, member, command, navigate }) {
             <p>{portal.requireLmQualification ? 'Du kannst nur Disziplinen auswählen, für die du ein gültiges LM-Ergebnis hast und qualifiziert bist.' :
               portal.requireParticipation ? 'Du kannst Disziplinen mit bestätigtem Vorwettkampf-Nachweis auswählen.' :
               'Wähle eine Disziplin. Weitere kannst du danach hinzufügen.'}</p>
-            <div className="discipline-list">{selectable.map(({ id, name }) => {
+            {(selectable.length > 4 || query) && <label className="quick-search">Disziplin suchen
+              <input type="search" value={query} placeholder="Name oder Kürzel, z. B. LG" onChange={(e) => setQuery(e.target.value)} />
+            </label>}
+            {!!selectable.length && !filtered.length && <p role="status">Keine passende Disziplin.
+              <button className="text-button" onClick={() => setQuery('')}>Alle anzeigen</button></p>}
+            <div className="discipline-list">{filtered.map(({ id, name }) => {
               const choices = options(id);
               const first = choices.find((d) => d.qualifications[id].passed) ?? choices[0];
               const q = first.qualifications[id];
@@ -518,13 +540,14 @@ function Registration({ demo: portal, member, command, navigate }) {
             if (!slot || !lane || conflict || occupied.has(lane)) suggest();
           }}>
             <h2>{discipline.name}</h2>
+            {options(disciplineId).length === 1 ? <p>{longDate(config.event.date)} · {config.event.place} · {formatFee(qualification.fee)}</p> :
             <fieldset className="choices day-choices"><legend>Wann und wo möchtest du starten?</legend>
               {options(disciplineId).map((d) => <button type="button" key={d.eventId} aria-pressed={current === d}
                 disabled={!d.qualifications[disciplineId].passed} onClick={() => { setDayId(d.eventId); clearTime(); }}>
                 {longDate(d.config.event.date)} · {d.config.event.place} · {formatFee(d.qualifications[disciplineId].fee)}
                 {!d.qualifications[disciplineId].passed && (d.qualifications[disciplineId].blocked ? ' · Regeln in Prüfung' : ' · Nachweis fehlt')}</button>)}
-            </fieldset>
-            <DisciplineGuide key={current.eventId} discipline={discipline} championship={championship} open />
+            </fieldset>}
+            <DisciplineGuide key={current.eventId} discipline={discipline} championship={championship} />
             {qualification.age != null && current.eligibleClasses[disciplineId] && <details className="office-row">
               <summary>Warum starte ich in dieser Klasse?</summary>
               <p>{current.eligibleClasses[disciplineId]} · {qualification.age} Jahre im Wettkampfjahr · {classAgeLabel(qualification)}
@@ -631,8 +654,8 @@ function Registration({ demo: portal, member, command, navigate }) {
             }}>Start entfernen</button></div>}
           </div>)}
         <div className="panel-actions">
-          {!closed && !!available.length && <button className={drafts.length ? 'secondary' : 'button'} onClick={() => {
-            setSent(''); setEditing(''); setDisciplineId(''); go(1);
+          {!closed && !!selectable.length && <button className={drafts.length ? 'secondary' : 'button'} onClick={() => {
+            setSent(''); setEditing(''); setDisciplineId(''); setQuery(''); go(1);
           }}>Weitere Disziplin hinzufügen</button>}
           {!closed && drafts.length > 0 && <button className="button" onClick={async () => {
             if (await change(drafts.map((d) => selection(d)), 'submitted')) { setSent('Anmeldung abgeschickt'); go(4); }
@@ -663,7 +686,6 @@ function Registration({ demo: portal, member, command, navigate }) {
 function ClubReview({ demo, review, command, selectDay }) {
   const { questions, issues } = demo.clubTasks ?? { questions: {}, issues: {} };
   const { roster, summary, count, teams } = demo.clubTasks;
-  const [view, setView] = useState(demo.closed ? 'confirmed' : 'pending');
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(null);
   const people = demo.members.map((m) => ({ ...m, reg: demo.registrations[m.number] }));
@@ -675,6 +697,11 @@ function ClubReview({ demo, review, command, selectDay }) {
     questions: ['Rückfragen', people.filter((m) => questions[m.number])],
     confirmed: ['Bestätigt', people.filter((m) => ['confirmed', 'released'].includes(m.reg?.status))],
   };
+  const [view, setView] = useState(() => {
+    if (pending.length) return 'pending';
+    if (tabs.questions[1].length) return 'questions';
+    return demo.closed || tabs.confirmed[1].length ? 'confirmed' : 'pending';
+  });
   const canEdit = !demo.archived && !demo.closed;
   async function confirmReady() {
     const items = ready.map(({ number, reg }) => ({ number, entries: reg.entries }));
@@ -682,16 +709,10 @@ function ClubReview({ demo, review, command, selectDay }) {
     if (await command('/confirm-ready', { items })) setNotice(`Bestätigte Anmeldungen: ${items.length}.`);
   }
   return <>
-    <PageHeading section="MEINE KAMERADSCHAFT" title={demo.session.club} description={`${demo.config.event.title} · ${formatDate(demo.config.event.date)}`} />
-    <section className="panel spaced">
-      <h2>{demo.championships.find((c) => c.id === demo.series)?.name}</h2>
-      <p>Teilnehmer: {demo.clubTasks.people} · Starts: {count} · Vollständige Dreiergruppen: {teams}</p>
-      {summary.filter((d) => d.id !== demo.eventId && (d.pending || d.questions)).map((d) =>
+    <PageHeading section="MEINE KAMERADSCHAFT" title={demo.session.club} description={demo.championships.find((c) => c.id === demo.series)?.name} />
+    {summary.filter((d) => d.id !== demo.eventId && (d.pending || d.questions)).map((d) =>
         <button key={d.id} className="text-button" onClick={() => selectDay(d.id, 'review')}>
           {formatDate(d.date)} · {d.place}: {d.pending} zu prüfen · {d.questions} Rückfragen →</button>)}
-    </section>
-    <ClubReports demo={demo} command={command} />
-    <KingInterest demo={demo} command={command} />
     <div className="club-tasks spaced">
       {Object.entries(tabs).map(([id, [label, rows]]) => <button key={id} aria-pressed={view === id}
         onClick={() => { setView(id); setNotice(''); setAsking(null); }}><strong>{id === 'teams' ? roster.length : rows.length}</strong>{label}</button>)}
@@ -756,6 +777,9 @@ function ClubReview({ demo, review, command, selectDay }) {
     {canEdit && <ProxyForm demo={demo} command={command} />}
     {people.some((m) => m.reg?.status === 'released') && <div className="import-form"><CardPrint demo={demo} />
       <a href={download(demo, 'clubs')}>Vereinsabrechnung (PDF)</a></div>}
+    <p className="spaced">Teilnehmer: {demo.clubTasks.people} · Starts: {count} · Vollständige Dreiergruppen: {teams}</p>
+    <ClubReports demo={demo} command={command} />
+    <KingInterest demo={demo} command={command} />
   </>;
 }
 
@@ -836,9 +860,7 @@ function Review({ demo, release, navigate, command }) {
   return (
     <>
       <PageHeading section="LANDESSCHIESSWART" title="Meine Aufgaben" description={demo.config.event.title} />
-      <ReviewRecord review={demo.ruleReview} />
       <RuleNotes demo={demo} />
-      <StartContact demo={demo} command={command} />
       <section className="panel spaced">
         <h2>{demo.closed ? 'Wettkampftag' : 'Startplan prüfen'}</h2>
         <p role="status">{advice}</p>
@@ -853,6 +875,8 @@ function Review({ demo, release, navigate, command }) {
             <button className="button" onClick={() => navigate('results')}>Zur Ergebnisliste</button></>}
         </div>
       </section>
+      <ReviewRecord review={demo.ruleReview} />
+      <StartContact demo={demo} command={command} />
       {!demo.archived && <Lineups lineups={demo.lineups} command={command} />}
       {submittedMembers.length > 0 && <section className="panel spaced">
         <h2>Anmeldungen nach Verein</h2>
@@ -1001,15 +1025,21 @@ function App() {
   }
 
   useEffect(() => {
-    let active = true;
+    let active = true, refreshing = false;
     let timer;
     async function poll() {
+      window.clearTimeout(timer);
+      if (document.hidden || refreshing) return;
+      refreshing = true;
       await refresh();
-      if (active) timer = window.setTimeout(poll, 3000);
+      refreshing = false;
+      if (active && !document.hidden) timer = window.setTimeout(poll, 3000);
     }
+    document.addEventListener('visibilitychange', poll);
     poll();
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', poll);
       window.clearTimeout(timer);
       refreshVersion.current += 1;
     };
@@ -1112,7 +1142,7 @@ function App() {
   const globalSettings = canConfigure && ['members', 'accountSettings', 'deviceSettings', 'invoiceSettings', 'audit'].includes(currentPage);
   const activeGroups = !member && championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   const archivedSelection = !member && demo.events.find((day) => day.id === demo.eventId && inEventArchive(day));
-  const dayPicker = !member && <label>{canConfigure && currentPage === 'calendar' ? 'Vorlage für den neuen Termin' : 'Wettkampftag'}<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
+  const dayPicker = !member && <label>Wettkampftag<select disabled={busy} value={demo.eventId} onChange={(e) => selectDay(e.target.value, currentPage)}>
     {activeGroups.map((group) => <optgroup key={group.id} label={group.name}>
       {group.days.map((day) => <option value={day.id} key={day.id}>{day.unpublished && 'Entwurf · '}{formatDate(day.date)} · {day.title}{day.archived && ' · Archiv'}</option>)}
     </optgroup>)}
@@ -1161,7 +1191,7 @@ function App() {
           {member && currentPage !== 'registration' && <RuleNotes demo={demo} entries={demo.registrations[member.number]?.entries ?? []} />}
            {currentPage !== home && !memberHome && <button className="text-button spaced" onClick={() => navigate(member && currentPage === 'results' ? 'published' : home)}>
              ← Zurück {canConfigure ? 'zur Verwaltung' : canReview ? 'zu meinen Aufgaben' : member && currentPage === 'results' ? 'zu den Ergebnissen' : 'zur Startseite'}</button>}
-           {!memberHome && !adminHome && !globalSettings && currentPage !== 'archive' && <div className="event-switch spaced">
+           {!memberHome && !adminHome && !globalSettings && !['archive', 'calendar'].includes(currentPage) && <div className="event-switch spaced">
              {dayPicker}
              {!isAdminPage && demo.announcement && <a href={`/api/announcement?event=${demo.eventId}`}>Ausschreibung (PDF)</a>}
               {!isAdminPage && registrationPeriod(demo.config.event) && <small>{registrationPeriod(demo.config.event)}</small>}
@@ -1169,6 +1199,7 @@ function App() {
           {connection}
           {busy && <p className="busy" role="status">Bitte warten …</p>}
           {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setError('')}>Schließen</button></div>}
+          <Suspense fallback={<p role="status">Bereich wird geladen …</p>}>
           {memberHome && <MemberHome demo={demo} selectDay={selectDay} page={currentPage} navigate={navigate} />}
           {currentPage === 'archive' && <EventArchive demo={demo} selectDay={selectDay} command={command} busy={busy} />}
            {!member && currentPage === 'calendar' && <Calendar demo={demo} selectDay={selectDay} command={command} navigate={navigate} busy={busy} />}
@@ -1177,8 +1208,8 @@ function App() {
             {adminHome && <AdminHome demo={demo} navigate={navigate} dayPicker={dayPicker} area={adminArea} setArea={setAdminArea} />}
            {adminTool && <>
              <PageHeading section="VERWALTUNG" title={adminTool.title} />
-               {currentPage === 'awardSettings'
-                 ? <section className="panel"><AwardEditor key={demo.eventId} demo={demo} command={command} /></section>
+                {currentPage === 'awardSettings'
+                  ? <section className="panel"><adminTool.Component demo={demo} command={command} /></section>
                  : <adminTool.Component demo={demo} command={command} />}
               {currentPage === 'audit' && !demo.mailLogin && <details className="panel spaced">
                 <summary>Demodaten zurücksetzen</summary>
@@ -1189,7 +1220,7 @@ function App() {
                 }}>Demo zurücksetzen</button>
               </details>}
            </>}
-          {currentPage === 'registration' && <Registration key={demo.eventId} demo={demo} member={member} navigate={navigate} command={command} />}
+           {currentPage === 'registration' && <Registration key={demo.eventId} demo={demo} member={member} navigate={navigate} command={command} />}
           {currentPage === 'review' && (session.role === 'club'
              ? <>
                {demo.activations && <AccountManagement demo={demo} command={command} />}
@@ -1197,12 +1228,14 @@ function App() {
              </>
             : <Review key={demo.eventId} demo={demo} command={command} release={() => command('/release')} navigate={navigate} />)}
           {['schedule', 'invoice'].includes(currentPage) && <Schedule key={currentPage} invoice={currentPage === 'invoice'} demo={demo} member={member} registration={registration} />}
-           {isAdminPage && (initialSection || ['configuration', 'members'].includes(currentPage)) && <Configuration key={currentPage} initialSection={initialSection}
+            {isAdminPage && (initialSection || ['configuration', 'members'].includes(currentPage)) &&
+             <Configuration key={currentPage} initialSection={initialSection}
              membersOnly={currentPage === 'members'} navigate={navigate} demo={demo} command={command} saveConfig={(next) => command('/config', next, 'PUT')}
             saveMembers={(members) => command('/members', members)}
             validateMembers={(members) => request('/members/preview', { method: 'POST', body: JSON.stringify(members),
               headers: { 'Content-Type': 'application/json' } }, demo.eventId)}
             changeDivision={(next) => command('/member-division', next, 'PATCH')} />}
+          </Suspense>
           <footer className="page-footer"><span>{demo.mailLogin ? 'Kyffhäuser Wettkampfportal' : 'Beispieldaten · gemeinsam auf dem Server gespeichert'}</span>
             {demo.privacy && <a href={demo.privacy} target="_blank" rel="noreferrer">Datenschutz und Kontakt</a>}
           </footer>

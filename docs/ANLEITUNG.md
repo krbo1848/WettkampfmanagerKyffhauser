@@ -4,7 +4,7 @@
 
 1. Öffne das Wettkampfportal. Wähle im Echtbetrieb beim ersten Besuch **Konto aktivieren**. Gib Mitgliedsnummer, Geburtsdatum und deine E-Mail-Adresse ein. Für den 15. März 1951 tippst du **15031951**.
 2. Wähle **Code anfordern** und bestätige den E-Mail-Code im selben Browser. Falls dein Verein die Adresse erst freigeben muss, erhältst du danach eine Nachricht und öffnest **Konto aktivieren** erneut. Setze dein Passwort. Künftig meldest du dich mit E-Mail-Adresse und Passwort an. In der Demo kannst du stattdessen einen **Testzugang** anklicken.
-3. Wähle die Meisterschaft, dann deine Disziplinen. Beantworte die Fragen zur Mannschaft und zur gemeinsam benutzten Waffe. Wer dieselbe Waffe benutzt, braucht dieselbe Kennung. Frage im Zweifel deinen Verein.
+3. Wähle auf der Startseite oder unter **Wettkämpfe** die Meisterschaft und **Jetzt teilnehmen**. Bei längeren Listen kannst du nach Name oder Kürzel der Disziplin suchen. Beantworte die Fragen zur Mannschaft und zur gemeinsam benutzten Waffe. Wer dieselbe Waffe benutzt, braucht dieselbe Kennung. Frage im Zweifel deinen Verein.
 4. Prüfe vorgeschlagene Zeiten und Standnummern. Tippe auf eine andere freie Kachel, wenn du lieber dort starten möchtest.
 5. Prüfe Datum, Ort, Kosten und Starts. **Reiche die Meldung ein.** Ein Entwurf reserviert keinen Platz. Warte auf die Bestätigung. Bei einer Rückfrage öffne die Meldung erneut.
 6. Nach der Freigabe findest du Startkarten und Rechnung auf deiner Startseite. Drucke für jeden Start eine Karte aus. Beachte die Kontrollzeit auf der Karte.
@@ -26,7 +26,7 @@
 - **Vereinsschießwart:** Öffne die Meldungen deines Vereins. Prüfe Zeiten und Mannschaften. Bestätige vollständige Meldungen. Schicke offene Fragen mit einer kurzen Erklärung zurück. Bei Bedarf kannst du für ein Mitglied melden.
 - **Landesschießwart:** Prüfe die Starts jedes Tages und die Mannschaften. Gib den Startplan frei. Schalte unter „Ergebnisse“ die vorläufige Anzeige ein. Prüfe vor dem endgültigen Abschluss alle Tage, fehlende Ergebnisse, Rückfragen, Gleichstände und Fristen.
 - **Kassenwart:** Prüfe den ausgewählten Tag und die Rechnungsnummer. Buche nur tatsächlich eingegangene Beträge. Bei einer Teilzahlung passe den Betrag an. Prüfe den offenen Rest.
-- **Verwaltung:** Lege Termine, Klassen und Programme vor der ersten Anmeldung fest. Ordne jeder Person nur die benötigten Aufgaben zu. Nutze bei mehreren Aufgaben oben „Meine Aufgabe“.
+- **Verwaltung:** Wähle den Tag und suche unter **Einstellung suchen** zum Beispiel nach „Startgeld“. Lege Termine, Klassen und Programme vor der ersten Anmeldung fest. Ordne jeder Person nur die benötigten Aufgaben zu. Nutze bei mehreren Aufgaben oben „Meine Aufgabe“.
 - **Hilfe:** Öffne oben rechts **Hilfe → Fehler melden**. Die Verwaltung bearbeitet den Eingang unter **Hilfe → Gemeldete Fehler**.
 
 ## Wo finde ich mein Ergebnis?

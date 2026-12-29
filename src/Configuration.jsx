@@ -8,6 +8,7 @@ import { kyffhaeuserTemplates } from './kyffhaeuser-rules';
 import { maxBlock, modes, programFor, programLabel, standardProgram } from './scoring';
 import { classCatalog, inspectDiscipline, inspectRules, ruleProfile } from './rulebook';
 import { disciplineGuide, guideFields } from './discipline-guide';
+import { matchesDiscipline } from './search';
 import { DisciplineDecision, ReviewRecord, RuleAmendment, RuleNotes, RuleReview } from './RuleReview';
 
 const memberColumns = {
@@ -474,11 +475,6 @@ function FeeChanges({ current, preview }) {
   </section>;
 }
 
-function matchesDiscipline({ id, name }, query) {
-  const alias = id.startsWith('gk-') || id === 'uhr' ? ' Ordonnanz' : '';
-  return `${name} ${id}${alias}`.toLocaleLowerCase('de').includes(query.trim().toLocaleLowerCase('de'));
-}
-
 function DisciplineCatalog({ rows, templates, apply }) {
   const [query, setQuery] = useState('');
   const [changes, setChanges] = useState(new Map());
@@ -539,6 +535,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
   const step = sections.indexOf(section);
   const [values, setValues] = useState(saved?.values ?? {});
   const [preview, setPreview] = useState(null);
+  const [beforeReview, setBeforeReview] = useState('Fristen');
   const [review, setReview] = useState(() => saved?.review ?? { decisions: Object.fromEntries(
     (demo.ruleReview?.disciplines ?? []).map(({ id, blocked }) => [id, { blocked }])) });
   const [dirty, setDirty] = useState(!!saved);
@@ -601,6 +598,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
   }
 
   function advance(toReview = false) {
+    if (toReview || step === 5) setBeforeReview(section);
     if (locked) {
       setPreview(config);
       return go(toReview ? 'Übersicht' : sections[step + 1]);
@@ -693,12 +691,20 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
   if (membersOnly) return <Members demo={demo} save={saveMembers} validate={validateMembers} changeDivision={changeDivision} command={command} />;
   return (
     <>
-      <div className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{step < 0 || initialSection ? section : 'Wettkampf einrichten'}</h1>
-        {step >= 0 && !initialSection && <p className="step-count">Schritt {step + 1} von 7 · {section}</p>}
-        {demo.unpublished && <p>Entwurf · Nur die Verwaltung sieht diesen Termin.</p>}
-         {dirty && !locked && <p>Änderungen in diesem Tab zwischengespeichert. {demo.unpublished
-           ? 'Der Termin ist noch nicht veröffentlicht.' : 'Für Teilnehmende gilt weiterhin der bisherige Stand.'}</p>}
-       </div></div>
+      <div className="page-heading">
+        <h1 ref={heading} tabIndex={-1}>{step < 0 || initialSection ? section : locked ? 'Wettkampf ansehen' : 'Wettkampf einrichten'}</h1>
+        {step >= 0 && <label className="step-jump">{initialSection ? 'Bereich wechseln' : `Schritt ${step + 1} von ${sections.length}`}
+          <select aria-label="Bereich wechseln" value={section} onChange={(e) => {
+            const target = e.target.value;
+            if (target === 'Übersicht') advance(true);
+            else go(target);
+          }}>
+            {sections.map((name, i) => <option key={name} value={name}>{i + 1}. {name === 'Übersicht' && !locked ? 'Prüfung und Freigabe' : name}</option>)}
+          </select>
+        </label>}
+      </div>
+      {demo.unpublished && <p>Entwurf · Nur für die Verwaltung sichtbar.</p>}
+      {dirty && !locked && <p role="status">In diesem Tab vorgemerkt. Erst nach der Freigabe für Mitglieder sichtbar.</p>}
        {section === 'Fertig' && <section className="panel"><h2>{wasUnpublished ? 'Der Termin ist veröffentlicht.' : 'Die Änderungen sind gespeichert und veröffentlicht.'}</h2>
          <p>{demo.config.event.title} · {formatDate(demo.config.event.date)} · {demo.config.event.place}</p>
           <button className="button" onClick={() => navigate('overview')}>Zur Verwaltung</button></section>}
@@ -709,7 +715,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
          </label>
           {!rows.some(disciplineMatches) && <p role="status">Keine Disziplin dieses Termins passt zur Suche.</p>}
        </div>}
-      <div hidden={section !== 'Standpläne 2026'}>
+      {section === 'Standpläne 2026' && <div>
         <button className="text-button" onClick={() => go('Startzeiten')}>← Zurück zu den Startzeiten</button>
         <PlanArchive rows={rows} locked={locked} useTimes={(id, times, gap) => {
           updateRow(id, { times });
@@ -717,11 +723,13 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
           go('Startzeiten');
           setNotice(`Zeiten übernommen. Bitte die Dauer prüfen (maximal ${gap} Minuten).`);
         }} />
-      </div>
+      </div>}
       {step === 0 && <section className="panel spaced">
-        <h2>{profile.title}</h2>
-        <p>{profile.source ?? 'Aktuelle Ausschreibung und Regelstand bitte selbst hinterlegen.'}</p>
-        <ReviewRecord review={demo.ruleReview} />
+        <details>
+          <summary>{profile.title} · Regelgrundlage</summary>
+          <p>{profile.source ?? 'Aktuelle Ausschreibung und Regelstand bitte selbst hinterlegen.'}</p>
+          <ReviewRecord review={demo.ruleReview} />
+        </details>
         <RuleNotes demo={demo} />
         <RuleAmendment demo={demo} command={command} />
         {demo.ruleReview?.disciplines.filter((d) => d.blocked).map((d) => <form key={d.id} onSubmit={(e) => {
@@ -732,7 +740,7 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
           {!demo.archived && !demo.ruleStarts?.some((s) => s.status === 'released') && <><label>Entscheidung mit Fundstelle und zuständiger Stelle<input name="reason" required maxLength={250} /></label>
             <button className="button">Unveränderte Disziplin freigeben</button></>}
         </form>)}
-        {changed && <p className="notice">Regelstand geändert. Zum Bearbeiten den Termin erneut im Kalender öffnen.</p>}
+        {changed && <p className="notice">Regelstand geändert. Zum Bearbeiten den Termin in der Verwaltung erneut öffnen.</p>}
       </section>}
       <form ref={form} hidden={step < 0} noValidate onSubmit={(e) => { e.preventDefault(); if (step < 6) advance(!!initialSection); }}
         onClick={(e) => { if (e.target.closest('fieldset button')) setDirty(true); }}
@@ -749,12 +757,14 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
           </section>
           <section className="panel spaced" data-section="Fristen" hidden={section !== 'Fristen'}>
              <h2>Wann kann man sich anmelden?</h2>
-             <p>Der Termin ist nach der Freigabe sichtbar. Meldungen sind ab dem Anmeldebeginn bis einschließlich Meldeschluss möglich (deutsche Zeit).</p>
-             <p>Ohne Anmeldebeginn öffnet die Anmeldung mit der Freigabe. Ohne Meldeschluss gibt es keinen eigenen Stichtag für Meldungen. Nach der Vereinsprüffrist werden ungeprüfte Reservierungen wieder zu Entwürfen.</p>
+             <p>Anmeldebeginn und Meldeschluss zählen mit (deutsche Zeit). Nach der Vereinsprüffrist werden ungeprüfte Reservierungen wieder zu Entwürfen.</p>
             <div className="fields">
                {fields('event', [['reportFrom', 'Anmeldebeginn'], ['reportUntil', 'Meldeschluss'], ['reviewUntil', 'Vereinsprüfung bis'], ['submitUntil', 'Offizielle Abgabe'], ['resultsUntil', 'Ergebnisabgabe']]
                 .map(([key, label]) => [key, label, 'date', { required: false, defaultValue: values[`event.${key}`] ?? config.event[key] ?? '' }]))}
             </div>
+             <details className="config-options"><summary>Was gilt ohne Anmeldebeginn oder Meldeschluss?</summary>
+              <p>Ohne Anmeldebeginn öffnet die Anmeldung mit der Freigabe. Ohne Meldeschluss gibt es keinen eigenen Stichtag für Meldungen.</p>
+            </details>
           </section>
           <section className="panel spaced" data-section="Stände" hidden={section !== 'Stände'}>
             <h2>Standbereiche</h2>
@@ -1004,17 +1014,11 @@ export default function Configuration({ demo, saveConfig, saveMembers, validateM
            </details>
           <RuleReview report={locked && demo.ruleReview || inspectRules(profile, preview)} config={preview}
             previous={demo.ruleReview} locked={locked} value={review} change={setReview} />
-           {!locked && <details className="config-options">
-             <summary>Einstellungen erneut bearbeiten</summary>
-             <div className="config-nav">{sections.slice(0, 6).map((name) =>
-               <button type="button" key={name} onClick={() => go(name)}>{name} ändern</button>)}</div>
-           </details>}
         </section>}
         {notice && <p className="notice" role="status">{notice}</p>}
         <div className="panel-actions">
-           <button type="button" className="text-button" onClick={() => initialSection || !step ? navigate('overview') : go(sections[step - 1])}>
-             ← Zurück{(initialSection || !step) && ' zur Verwaltung'}
-          </button>
+          {step === 6 ? <button type="button" className="text-button" onClick={() => go(beforeReview)}>← Zurück zu {beforeReview}</button>
+            : !initialSection && step > 0 && <button type="button" className="text-button" onClick={() => go(sections[step - 1])}>← Zurück</button>}
           {step < 6 ? initialSection ? <button className="button" type="button" onClick={() => advance(true)}>{locked ? 'Übersicht ansehen' : 'Zur Prüfung und Freigabe'}</button>
             : <button className="button" type="submit">Weiter: {sections[step + 1]} →</button>
             : !locked && <button className="button" type="button" onClick={publish}>{demo.unpublished ? 'Termin veröffentlichen' : 'Änderungen speichern'}</button>}

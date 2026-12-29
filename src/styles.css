@@ -241,12 +241,15 @@ th { background: var(--page); color: var(--ink); }
 .event-switch label { display: grid; gap: 6px; min-width: 0; font-weight: 650; }
 .event-switch select { width: 100%; }
 .calendar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 12px; }
-.admin-context, .admin-settings, .task-help { max-width: 760px; }
-.admin-context label { display: grid; gap: 6px; font-weight: 650; }
-.admin-context select { width: 100%; }
+.admin-context, .admin-settings, .new-event { max-width: 760px; }
+.admin-context label, .quick-search, .step-jump, .new-event label { display: grid; gap: 6px; font-weight: 650; min-width: 0; }
+.admin-context select, .quick-search input, .new-event select { width: 100%; }
+.new-event form > label { margin: 14px 0 6px; }
+.new-event form > p { margin: 14px 0; }
+.step-jump { color: var(--accent); }
+.open-event { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.open-event + .open-event { border-top: 1px solid var(--line); padding-top: 16px; }
 .admin-lock { display: block; margin-top: 6px; color: var(--muted); }
-.task-help { margin-top: 12px; padding-block: 14px; }
-.task-help summary { color: var(--accent); cursor: pointer; font-weight: 650; }
 .award-workspace { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 20px; }
 .award-paper { display: block; overflow: hidden; width: 100%; height: auto; margin: 8px 0; background: white; border: 1px solid var(--line); }
 .award-movable { cursor: grab; touch-action: none; user-select: none; }
@@ -518,7 +521,7 @@ a.button { color: white; text-decoration: none; }
   .content { padding: 14px; }
   .panel { padding: 16px; }
   .page-heading h1, .content h1 { font-size: 1.65rem; }
-  .panel-actions > *, .day-actions, .event-switch label, .import-form label, .panel .button { width: 100%; }
+  .panel-actions > *, .day-actions, .event-switch label, .import-form label, .panel .button, .admin-actions button, .step-jump { width: 100%; }
   .personal .sidebar nav button { flex: 1 1 auto; }
   .fields { grid-template-columns: minmax(0, 1fr); }
   .time-list > div { padding: 4px; }

@@ -81,13 +81,14 @@ function AuditChange({ value }) {
 }
 
 export function Calendar({ demo, command, selectDay, navigate, busy }) {
-  const { event } = demo.config;
   const admin = demo.session?.role === 'admin';
   const [target, setTarget] = useState('');
+  const [templateId, setTemplateId] = useState(demo.eventId);
   const groups = championshipGroups(demo);
-  const currentGroups = championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   const selected = groups.find((c) => c.id === target);
-  const active = groups.find((c) => c.id === demo.series);
+  const template = demo.events.find((day) => day.id === templateId);
+  const source = groups.find((c) => c.id === demo.series);
+  const currentGroups = !admin && championshipGroups({ ...demo, events: demo.events.filter((day) => !inEventArchive(day)) });
   return <>
     <div className="page-heading"><h1>{admin ? 'Wettkampf anlegen' : 'Meisterschaften'}</h1></div>
     {!admin && currentGroups.map((group) => <section key={group.id} className="spaced">
@@ -101,18 +102,15 @@ export function Calendar({ demo, command, selectDay, navigate, busy }) {
         </button>
       ))}</div>
     </section>)}
-    {admin && <>
-      <section className="panel spaced">
-         <h2>{selected ? 'Weiteren Wettkampftag anlegen' : 'Neue Meisterschaft mit erstem Wettkampftag anlegen'}</h2>
-         <p>Erster Tag? Lass bei <strong>Gehört zu</strong> „Neue Meisterschaft“ stehen. Für einen zusätzlichen Tag wähle dort die bestehende Meisterschaft.</p>
-         <p>Aus der Vorlage oben werden Disziplinen, Zeiten, Stände und Rechnungsdaten übernommen.</p>
-         <p>Mit <strong>Als Entwurf anlegen und weiter</strong> startest du die Einrichtung. Mitglieder sehen den Termin erst nach der Veröffentlichung.</p>
-        <form onSubmit={async (e) => {
-          const values = data(e);
-          if (!selected && !values.title.trim()) values.title = values.name.trim();
-          const next = await command('/copy', values);
-          if (next) navigate('configuration');
-        }}>
+    {admin && <section className="panel spaced new-event">
+         <h2>{selected ? 'Weiterer Wettkampftag' : 'Erster Wettkampftag'}</h2>
+         <form onSubmit={async (e) => {
+           const values = data(e);
+           if (!selected && !values.title.trim()) values.title = values.name.trim();
+           const next = await command('/copy', values, 'POST', templateId);
+           if (next) navigate('configuration');
+         }}>
+          <p>Für einen weiteren Tag wähle hier die bestehende Meisterschaft.</p>
           <label>Gehört zu <select name="championshipId" value={target} onChange={(e) => setTarget(e.target.value)}>
             <option value="">Neue Meisterschaft</option>
              {groups.filter((c) => c.kind !== 'Sonstiger Wettkampf' && c.days.some((d) => !d.archived) &&
@@ -121,31 +119,29 @@ export function Calendar({ demo, command, selectDay, navigate, busy }) {
           </select></label>
           {!selected ? <div className="fields">
             <label>Name der Meisterschaft<input name="name" required maxLength={250} placeholder="z. B. Landesmeisterschaft 2027" /></label>
-            <label>Art<select name="kind" defaultValue={active?.kind}>
+            <label>Art<select name="kind" defaultValue={source?.kind}>
               {['Landesmeisterschaft', 'Bundesmeisterschaft'].map((kind) => <option key={kind}>{kind}</option>)}
             </select></label>
-          </div> : <p className="notice">Gemeinsame Wertung mit {selected.days.length} weiteren Terminen. Pro Person und Disziplin ist ein Start möglich.</p>}
+          </div> : <p>Alle Tage werden gemeinsam gewertet. Pro Person und Disziplin ist ein Start möglich.</p>}
           <div className="fields">
-            <label>Titel des Wettkampftags<input required={!!selected} name="title"
-              placeholder={selected ? 'z. B. Landesmeisterschaft Siegen' : 'Optional: übernimmt den Namen der Meisterschaft'} /></label>
-            <label>Ort<input required name="place" defaultValue={event.place} /></label>
+            <label>Ort<input required name="place" defaultValue={demo.config.event.place} /></label>
             <label>Neuer Wettkampftag<input required type="date" name="date" min={selected && `${selected.year}-01-01`} max={selected && `${selected.year}-12-31`} /></label>
           </div>
-          <button className="button" disabled={busy}>Als Entwurf anlegen und weiter</button>
+          <label>Titel des Wettkampftags{!selected && ' (optional)'}<input required={!!selected} name="title"
+            placeholder={selected ? 'z. B. Landesmeisterschaft Siegen' : 'Sonst wie Name der Meisterschaft'} /></label>
+          <label>Vorlage für den neuen Termin
+            <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+              {!template && <option value={templateId} disabled>Bitte Vorlage wählen</option>}
+              {groups.map((group) => <optgroup key={group.id} label={group.name}>
+                {group.days.map((day) => <option key={day.id} value={day.id}>{formatDate(day.date)} · {day.title}</option>)}
+              </optgroup>)}
+            </select>
+          </label>
+          <small>Übernimmt Disziplinen, Zeiten, Stände und Rechnungsdaten. Fristen legst du neu fest.</small>
+          <p>Nur die Verwaltung sieht den Entwurf, bis du ihn veröffentlichst.</p>
+          <button className="button" disabled={busy || !template}>Als Entwurf anlegen und weiter</button>
         </form>
-      </section>
-       {currentGroups.map((group) => <details className="panel spaced" key={group.id} open={group.id === demo.series}>
-        <summary>{group.name} · {group.days.length} {group.days.length === 1 ? 'Termin' : 'Termine'}</summary>
-        {group.days.map((day) => <div key={day.id} className="office-row">
-          <strong>{formatDate(day.date)} · {day.title}</strong><p>{day.place}{day.archived && ' · Archiv'}</p>
-          <button className="text-button" onClick={() => selectDay(day.id, 'configuration')}>
-            {day.unpublished ? 'Entwurf fortsetzen' : 'Einstellungen ansehen'}</button>
-        </div>)}
-      </details>)}
-       <button className="secondary" onClick={() => navigate('archive')}>Wettkampfarchiv öffnen</button>
-       <EventDocuments demo={demo} command={command} />
-      <AuditLog demo={demo} />
-    </>}
+    </section>}
   </>;
 }
 
@@ -347,12 +343,54 @@ export function Qualifications({ demo, command }) {
   </section>;
 }
 
+function ProxyStart({ demo, disciplines, entries, entry, index, change, remove }) {
+  const { disciplineId, slotId, lane } = entry;
+  const discipline = disciplines.find((d) => d.id === disciplineId);
+  const slots = discipline ? demo.config.slots.filter((slot) => slot.disciplineId === disciplineId)
+    .sort((a, b) => a.minutes - b.minutes) : [];
+  function freeLanes(id) {
+    const taken = new Set(demo.occupiedBySlot[id]);
+    return Array.from({ length: discipline.capacity }, (_, i) => (discipline.firstLane ?? 1) + i)
+      .filter((n) => !taken.has(n));
+  }
+  const slot = slots.find((s) => s.id === slotId);
+  const free = slot ? freeLanes(slot.id) : [];
+  const stale = lane && !free.includes(lane);
+  return <fieldset className="discipline-settings">
+    <legend>Start {index + 1}</legend>
+    <div className="fields">
+      <label>Disziplin<select required name={`discipline${index}`} value={discipline?.id ?? ''}
+        onChange={(e) => change({ disciplineId: e.target.value, slotId: '', lane: null })}>
+        <option value="" disabled>Bitte auswählen</option>
+        {disciplines.map((d) => <option key={d.id} value={d.id}
+          disabled={entries.some((other) => other !== entry && other.disciplineId === d.id)}>{d.name}</option>)}
+      </select></label>
+      <label>Durchgang<select required name={`slot${index}`} disabled={!discipline} value={slot?.id ?? ''}
+        onChange={(e) => change({ slotId: e.target.value, lane: freeLanes(e.target.value)[0] })}>
+        <option value="" disabled>Startzeit wählen</option>
+        {slots.map(({ id, minutes }) => {
+          const count = freeLanes(id).length;
+          return <option key={id} value={id} disabled={!count}>{formatTime(minutes)} Uhr · {count ? `${count} frei` : 'belegt'}</option>;
+        })}
+      </select></label>
+      <label>Stand<select required name={`lane${index}`} disabled={!slot} value={stale ? '' : lane ?? ''}
+        onChange={(e) => change({ lane: Number(e.target.value) })}>
+        <option value="" disabled>Stand wählen</option>
+        {free.map((n) => <option key={n} value={n}>Stand {n}</option>)}
+      </select></label>
+      <label>Gemeinsame Kennung (optional)<input name={`weapon${index}`} /></label>
+      <label className="checkbox"><input type="checkbox" name={`team${index}`} />Mannschaft gewünscht</label>
+      <button type="button" className="text-button" onClick={remove}>Start entfernen</button>
+    </div>
+    {stale && <p className="notice" role="alert">Stand {lane} ist nicht mehr frei. Bitte erneut wählen.</p>}
+  </fieldset>;
+}
+
 export function ProxyForm({ demo, command }) {
   const [entries, setEntries] = useState([]);
   const [notice, setNotice] = useState('');
   const [number, setNumber] = useState('');
   const [qualified, setQualified] = useState(null);
-  const qualificationRequired = demo.requireLmQualification || demo.requireParticipation;
   const available = demo.members.filter((member) => !member.inactive && !demo.registrations[member.number]);
   const selectedNumber = available.some((m) => m.number === number) ? number : '';
   useEffect(() => {
@@ -364,7 +402,7 @@ export function ProxyForm({ demo, command }) {
     }
   }, [number, selectedNumber]);
   useEffect(() => {
-    if (!qualificationRequired || !number || number !== selectedNumber) return;
+    if (!number || number !== selectedNumber) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ event: demo.eventId, number });
     fetch(`/api/proxy-disciplines?${params}`, { signal: controller.signal }).then(async (response) => {
@@ -374,14 +412,14 @@ export function ProxyForm({ demo, command }) {
       if (!controller.signal.aborted) setNotice(error.message);
     });
     return () => controller.abort();
-  }, [demo.eventId, qualificationRequired, number, selectedNumber]);
+  }, [demo.eventId, demo.configVersion, number, selectedNumber]);
   if (!available.length || demo.closed || demo.outages.some((outage) => !outage.range)) return null;
   if (demo.registrationUpcoming || (demo.session.role === 'club' && demo.expired)) {
     return <p className="notice spaced">{demo.registrationUpcoming ? `${registrationPeriod(demo.config.event)}.` : 'Die Meldefrist ist abgelaufen.'}</p>;
   }
   const eligible = qualified?.number === selectedNumber && qualified.event === demo.eventId ? qualified.ids : [];
   const championship = demo.championships.find((c) => c.id === demo.series);
-  const disciplines = demo.config.disciplines.filter((d) => !qualificationRequired || eligible.includes(d.id));
+  const disciplines = demo.config.disciplines.filter((d) => eligible.includes(d.id) && !demo.blockedDisciplines?.includes(d.id));
   return <details className="panel spaced">
     <summary>{demo.session.role === 'state' ? 'Nachmeldung erfassen' : 'Mitglied ohne Portalzugang melden'}</summary>
     <form onSubmit={async (e) => {
@@ -401,25 +439,17 @@ export function ProxyForm({ demo, command }) {
         <option value="">Bitte auswählen</option>
         {available.map((m) => <option key={m.number} value={m.number}>{m.name} · {m.club}</option>)}
       </select></label>
-      {qualificationRequired && number && qualified && !eligible.length && <p>Für dieses Mitglied ist noch keine Disziplin freigegeben.</p>}
+      {number && qualified && !disciplines.length && <p>Für dieses Mitglied ist noch keine Disziplin freigegeben.</p>}
       {!!disciplines.length && <details className="office-row">
         <summary>Disziplinen nachlesen</summary>
         {disciplines.map((discipline) => <DisciplineGuide key={discipline.id} discipline={discipline} championship={championship} />)}
       </details>}
-      {entries.map((key, i) => <div className="fields" key={key}>
-        <label>Durchgang<select required name={`slot${i}`}>{demo.config.slots.filter((slot) => !qualificationRequired || eligible.includes(slot.disciplineId)).map((slot) => {
-          const { discipline: d } = resolveEntry({ slotId: slot.id }, demo.config);
-          if (demo.blockedDisciplines?.includes(d.id)) return <option key={slot.id} disabled>{d.name} · Regeln in Prüfung</option>;
-          const free = Array.from({ length: d.capacity }, (_, j) => j + (d.firstLane ?? 1)).filter((lane) => !demo.occupiedBySlot[slot.id].includes(lane));
-          return <option key={slot.id} value={slot.id} disabled={!free.length}>{d.name} · {formatTime(slot.minutes)} · frei: {free.join(', ')}</option>;
-        })}</select></label>
-        <label>Stand<input type="number" name={`lane${i}`} min="1" required /></label>
-        <label>Gemeinsame Kennung (optional)<input name={`weapon${i}`} /></label>
-        <label>Mannschaft gewünscht<input type="checkbox" name={`team${i}`} /></label>
-        <button type="button" className="text-button" onClick={() => setEntries(entries.filter((k) => k !== key))}>Entfernen</button>
-      </div>)}
+      {entries.map((entry, i) => <ProxyStart key={entry.key} demo={demo} disciplines={disciplines} entries={entries}
+        entry={entry} index={i} change={(patch) => setEntries(entries.map((item) => item === entry ? { ...item, ...patch } : item))}
+        remove={() => setEntries(entries.filter((item) => item !== entry))} />)}
       <div className="import-form">
-        <button type="button" className="text-button" disabled={!selectedNumber || !disciplines.length} onClick={() => setEntries([...entries, crypto.randomUUID()])}>+ Start hinzufügen</button>
+        <button type="button" className="text-button" disabled={!selectedNumber || entries.length >= disciplines.length}
+          onClick={() => setEntries([...entries, { key: crypto.randomUUID() }])}>+ Start hinzufügen</button>
         <button className="button" disabled={!selectedNumber || !entries.length}>Einreichen</button>
       </div>
       <p role="status">{notice}</p>
@@ -610,12 +640,12 @@ export function Operations({ demo, command, offline }) {
       .some((value) => value.toLowerCase().includes(search)));
   return <>
     <div className="page-heading"><h1>{admin || role === 'state' ? 'Wettkampfbüro' : roleNames[role]}</h1></div>
+    {admin && <nav className="config-nav spaced" aria-label="Wettkampfbüro">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
+      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
     {view === 'Standplan' && canPlan && <StandPlanning demo={demo} rows={rows} command={command} />}
     {view === 'Standplan' && canPlan && !demo.archived && !demo.cancelled && <WaitingList demo={demo} command={command} />}
-    {(admin || role === 'state') && <ClubReports demo={demo} />}
-    {(admin || role === 'state') && <KingInterest demo={demo} />}
-    {admin && <nav className="config-nav spaced">{['Standplan', 'Kontrolle & Ringe', 'Rechnungen', 'Qualifikation'].map((name) =>
-      <button key={name} aria-current={view === name ? 'page' : undefined} onClick={() => setView(name)}>{name}</button>)}</nav>}
+    {view === 'Standplan' && canPlan && <ClubReports demo={demo} />}
+    {view === 'Standplan' && canPlan && <KingInterest demo={demo} />}
     {view === 'Kontrolle & Ringe' && active.length !== released.length && <p className="notice">
       {released.length - active.length} Starts sind wegen eines Ausfalls gesperrt.
     </p>}
